@@ -7,14 +7,14 @@ import { PageHeader } from "@/components/AppShell";
 import { membersQuery, type MemberStatus } from "@/lib/members";
 
 const searchSchema = z.object({
-  page: z.coerce.number().int().min(1).catch(1),
-  q: z.string().catch(""),
-  status: z.string().catch(""),
+  page: z.coerce.number().int().min(1).optional().catch(undefined),
+  q: z.string().optional().catch(undefined),
+  status: z.string().optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/members")({
   validateSearch: (s) => searchSchema.parse(s),
-  loaderDeps: ({ search }) => ({ page: search.page, q: search.q, status: search.status }),
+  loaderDeps: ({ search }) => norm(search),
   loader: ({ context, deps }) => context.queryClient.ensureQueryData(membersQuery(deps)),
   head: () => ({
     meta: [
@@ -25,9 +25,13 @@ export const Route = createFileRoute("/members")({
     ],
   }),
   component: Members,
-  errorComponent: ({ error }) => <p role="alert" className="text-destructive">{error.message}</p>,
+  errorComponent: ({ error }) => <p role="alert" className="text-destructive">{error instanceof Error ? error.message : String(error)}</p>,
   notFoundComponent: () => <p>No members found.</p>,
 });
+
+function norm(s: z.infer<typeof searchSchema>) {
+  return { page: s.page ?? 1, q: s.q ?? "", status: s.status ?? "" };
+}
 
 const statusStyle: Record<MemberStatus, string> = {
   Active: "bg-primary/10 text-primary",
@@ -37,7 +41,7 @@ const statusStyle: Record<MemberStatus, string> = {
 };
 
 function Members() {
-  const search = Route.useSearch();
+  const search = norm(Route.useSearch());
   const navigate = useNavigate({ from: "/members" });
   const qc = useQueryClient();
   const { data, isFetching } = useQuery(membersQuery(search));

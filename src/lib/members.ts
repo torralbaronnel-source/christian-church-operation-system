@@ -29,9 +29,9 @@ const statuses: MemberStatus[] = ["Active", "Active", "Active", "Pending", "Inac
 
 // Sample data only — replaced by the real member directory once the backend is connected.
 const ALL: Member[] = Array.from({ length: 487 }, (_, i) => {
-  const f = first[(i * 7) % first.length];
-  const l = last[(i * 5) % last.length];
-  const c = churches[i % churches.length];
+  const f = first[(i * 7) % first.length]!;
+  const l = last[(i * 5) % last.length]!;
+  const c = churches[i % churches.length]!;
   return {
     id: `M-${String(1000 + i)}`,
     name: `${f} ${l}`,
@@ -40,8 +40,8 @@ const ALL: Member[] = Array.from({ length: 487 }, (_, i) => {
     church: c[0],
     district: c[1],
     region: c[2],
-    team: teams[(i * 3) % teams.length],
-    status: statuses[(i * 11) % statuses.length],
+    team: teams[(i * 3) % teams.length]!,
+    status: statuses[(i * 11) % statuses.length]!,
     joined: new Date(2019, i % 12, (i % 27) + 1).toISOString().slice(0, 10),
   };
 });
