@@ -1,24 +1,45 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { PageHeader } from "@/components/AppShell";
+import { statsQuery } from "@/lib/members";
 
-// No head() here: the home route inherits title/description/og/twitter from
-// __root.tsx, and ships no og:image so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
 export const Route = createFileRoute("/")({
+  loader: ({ context }) => context.queryClient.ensureQueryData(statsQuery()),
+  head: () => ({
+    meta: [
+      { title: "Koinonia Church CRM — Overview" },
+      { name: "description", content: "Membership, registrations, events and attendance across your church organization." },
+      { property: "og:title", content: "Koinonia Church CRM — Overview" },
+      { property: "og:description", content: "Membership, registrations, events and attendance across your church organization." },
+    ],
+  }),
   component: Index,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
 function Index() {
+  const { data } = useSuspenseQuery(statsQuery());
+  const cards = [
+    { label: "Total members", value: data.total },
+    { label: "Active", value: data.active },
+    { label: "Awaiting approval", value: data.pending },
+    { label: "Local churches", value: data.churches },
+  ];
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
+    <>
+      <PageHeader title="Overview" subtitle="Your assigned scope at a glance">
+        <Link to="/members" className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+          Open directory
+        </Link>
+      </PageHeader>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {cards.map((c) => (
+          <div key={c.label} className="rounded-lg border border-border bg-card p-6">
+            <p className="text-xs uppercase tracking-wider text-muted-foreground">{c.label}</p>
+            <p className="mt-3 font-display text-4xl text-foreground">{c.value.toLocaleString()}</p>
+          </div>
+        ))}
+      </div>
+      <p className="mt-8 text-sm text-muted-foreground">Figures shown are sample data until the database is connected.</p>
+    </>
   );
 }
