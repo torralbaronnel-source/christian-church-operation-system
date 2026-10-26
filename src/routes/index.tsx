@@ -33,9 +33,9 @@ function Index() {
       </PageHeader>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((c) => (
-          <div key={c.label} className="rounded-lg border border-border bg-card p-6">
+          <div key={c.label} className="rounded-xl border border-border bg-card shadow-sm p-6">
             <p className="text-xs uppercase tracking-wider text-muted-foreground">{c.label}</p>
-            <p className="mt-3 font-display text-4xl text-foreground">{c.value.toLocaleString()}</p>
+            <p className="mt-3 text-3xl font-semibold tracking-tight text-foreground">{c.value.toLocaleString()}</p>
           </div>
         ))}
       </div>
