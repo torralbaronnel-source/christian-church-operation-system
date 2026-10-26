@@ -72,13 +72,13 @@ function Members() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search name, email, church or ID"
-            className="h-10 w-full rounded-md border border-input bg-card pl-9 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+            className="h-10 w-full rounded-lg border border-input bg-card pl-9 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring"
           />
         </label>
         <select
           value={search.status}
           onChange={(e) => navigate({ search: (p) => ({ ...p, status: e.target.value, page: 1 }) })}
-          className="h-10 rounded-md border border-input bg-card px-3 text-sm"
+          className="h-10 rounded-lg border border-input bg-card px-3 text-sm"
         >
           <option value="">All statuses</option>
           {(["Active", "Pending", "Inactive", "Transferred"] as const).map((s) => (
@@ -87,9 +87,9 @@ function Members() {
         </select>
       </div>
 
-      <div className={`overflow-x-auto rounded-lg border border-border bg-card transition-opacity ${isFetching ? "opacity-70" : ""}`}>
+      <div className={`overflow-x-auto rounded-xl border border-border bg-card shadow-sm transition-opacity ${isFetching ? "opacity-70" : ""}`}>
         <table className="w-full text-sm">
-          <thead className="bg-muted text-left text-xs uppercase tracking-wider text-muted-foreground">
+          <thead className="bg-muted/60 text-left text-xs font-medium text-muted-foreground">
             <tr>
               {["ID", "Name", "Home church", "Team / Batch", "Status", "Joined"].map((h) => (
                 <th key={h} className="px-4 py-3 font-medium">{h}</th>
@@ -125,10 +125,10 @@ function Members() {
       <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
         <span>Page {data.page} of {data.pageCount}</span>
         <div className="flex gap-2">
-          <button disabled={data.page <= 1} onClick={() => go(data.page - 1)} className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-3 py-1.5 disabled:opacity-40">
+          <button disabled={data.page <= 1} onClick={() => go(data.page - 1)} className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-3 py-1.5 disabled:opacity-40">
             <ChevronLeft className="h-4 w-4" /> Prev
           </button>
-          <button disabled={data.page >= data.pageCount} onClick={() => go(data.page + 1)} className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-3 py-1.5 disabled:opacity-40">
+          <button disabled={data.page >= data.pageCount} onClick={() => go(data.page + 1)} className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-3 py-1.5 disabled:opacity-40">
             Next <ChevronRight className="h-4 w-4" />
           </button>
         </div>
