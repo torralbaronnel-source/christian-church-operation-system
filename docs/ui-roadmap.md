@@ -54,3 +54,35 @@ Current state: Overview, Members list, Events, Attendance are built. Registratio
 
 ## Order
 Phases 1 → 2 → 3 → 6 → 4 → 5 → 7. Each phase is shippable on its own.
+
+---
+
+# Appendix A — What's built vs missing (snapshot)
+
+| Module | Built | Missing |
+|---|---|---|
+| Overview | 4 stat cards | Quick actions, charts, recent activity feed |
+| Members | Paginated list, search, status filter (URL params, prefetch) | Profile panel, add/edit form, bulk actions, sorting, church/team filters |
+| Events | Card grid, type filter, capacity bars | Calendar view, create form, detail page |
+| Attendance | Event picker, search, check-in toggle, live stats | Kiosk mode, headcount, undo, walk-ins, absentee follow-up |
+| Registrations | Placeholder | Approve/reject queue, duplicate comparison/merge, import, history |
+| Reports | Placeholder | Charts, filters, export |
+| Users & Audit | Placeholder | Leaders/roles, org tree (region > district > church), activity log |
+| Global | Sidebar, mobile tab bar | Account menu, notifications, church picker, Ctrl+K search, loading/empty/error states, phone layouts |
+
+# Appendix B — Earlier 6-phase UI/UX roadmap (superseded by the 7 phases above)
+1. App shell & global nav — church switcher, Ctrl+K, notifications, mobile drawer.
+2. Member profiles & pastoral lifecycle — slide-over panel with 4 tabs (Profile, Attendance, Notes, History), multi-step add/edit form.
+3. Registration queue & duplicate resolution.
+4. Advanced attendance — kiosk mode, headcount, absentee follow-up.
+5. Reports & analytics.
+6. Admin — roles, hierarchy, audit.
+
+# Appendix C — Design rules
+- Manrope font, light neutral background, white sidebar, emerald primary, rounded cards (0.75rem), soft shadows. No serif display fonts.
+- Colors only via theme tokens in src/styles.css.
+- Follow the saved ui-ux-pro-max skill for dashboard/CRM patterns.
+
+# Appendix D — Constraints
+- Lovable Cloud is currently disabled: all data is in-memory sample data and resets on refresh. Database, sign-in, and saving need Cloud enabled (Settings → Agent permissions → Lovable Cloud).
+- How to resume: say "continue Phase N from the roadmap".
