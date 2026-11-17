@@ -1,45 +1,51 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import { Users, UserCheck, Church, CalendarDays, Activity } from "lucide-react";
 import { PageHeader } from "@/components/AppShell";
-import { statsQuery } from "@/lib/members";
 
 export const Route = createFileRoute("/")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(statsQuery()),
   head: () => ({
     meta: [
-      { title: "Koinonia Church CRM — Overview" },
-      { name: "description", content: "Membership, registrations, events and attendance across your church organization." },
-      { property: "og:title", content: "Koinonia Church CRM — Overview" },
-      { property: "og:description", content: "Membership, registrations, events and attendance across your church organization." },
+      { title: "Dashboard — Church OS" },
+      { name: "description", content: "Overview of members, attendance, ministries and events in your church." },
+      { property: "og:title", content: "Dashboard — Church OS" },
+      { property: "og:description", content: "Overview of members, attendance, ministries and events in your church." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
-  component: Index,
+  component: Dashboard,
 });
 
-function Index() {
-  const { data } = useSuspenseQuery(statsQuery());
-  const cards = [
-    { label: "Total members", value: data.total },
-    { label: "Active", value: data.active },
-    { label: "Awaiting approval", value: data.pending },
-    { label: "Local churches", value: data.churches },
-  ];
+const kpis = [
+  { label: "Members", icon: Users },
+  { label: "Attendance this week", icon: UserCheck },
+  { label: "Ministries", icon: Church },
+  { label: "Upcoming events", icon: CalendarDays },
+];
+
+function Dashboard() {
+  const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
   return (
     <>
-      <PageHeader title="Overview" subtitle="Your assigned scope at a glance">
-        <Link to="/members" className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
-          Open directory
-        </Link>
-      </PageHeader>
+      <PageHeader title="Dashboard" subtitle={today} />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {cards.map((c) => (
-          <div key={c.label} className="rounded-xl border border-border bg-card shadow-sm p-6">
-            <p className="text-xs uppercase tracking-wider text-muted-foreground">{c.label}</p>
-            <p className="mt-3 text-3xl font-semibold tracking-tight text-foreground">{c.value.toLocaleString()}</p>
+        {kpis.map(({ label, icon: Icon }) => (
+          <div key={label} className="rounded-lg border border-border bg-card p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-muted-foreground">{label}</p>
+              <Icon className="h-4 w-4 text-muted-foreground" />
+            </div>
+            <p className="mt-3 text-3xl font-bold tracking-tight text-foreground">0</p>
           </div>
         ))}
       </div>
-      <p className="mt-8 text-sm text-muted-foreground">Figures shown are sample data until the database is connected.</p>
+      <section className="mt-6 rounded-lg border border-border bg-card">
+        <h2 className="border-b border-border px-5 py-4 text-sm font-semibold text-foreground">Recent activity</h2>
+        <div className="flex flex-col items-center px-5 py-14 text-center">
+          <Activity className="h-5 w-5 text-muted-foreground" />
+          <p className="mt-3 text-sm text-muted-foreground">No activity yet. New members, check-ins and schedules will show here.</p>
+        </div>
+      </section>
     </>
   );
 }

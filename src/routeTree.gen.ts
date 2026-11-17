@@ -10,23 +10,20 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AttendanceRouteImport } from './routes/attendance'
 import { Route as EventsRouteImport } from './routes/events'
+import { Route as FinanceRouteImport } from './routes/finance'
 import { Route as MembersRouteImport } from './routes/members'
+import { Route as MinistriesRouteImport } from './routes/ministries'
+import { Route as PastoralCareRouteImport } from './routes/pastoral-care'
 import { Route as PlatformRouteImport } from './routes/platform'
-import { Route as RegistrationsRouteImport } from './routes/registrations'
-import { Route as ReportsRouteImport } from './routes/reports'
+import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as UsersRolesRouteImport } from './routes/users-roles'
 import { Route as ApiTursoStatusRouteImport } from './routes/api/turso-status'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminRoute = AdminRouteImport.update({
-  id: '/admin',
-  path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AttendanceRoute = AttendanceRouteImport.update({
@@ -39,9 +36,24 @@ const EventsRoute = EventsRouteImport.update({
   path: '/events',
   getParentRoute: () => rootRouteImport,
 } as any)
+const FinanceRoute = FinanceRouteImport.update({
+  id: '/finance',
+  path: '/finance',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MembersRoute = MembersRouteImport.update({
   id: '/members',
   path: '/members',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MinistriesRoute = MinistriesRouteImport.update({
+  id: '/ministries',
+  path: '/ministries',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PastoralCareRoute = PastoralCareRouteImport.update({
+  id: '/pastoral-care',
+  path: '/pastoral-care',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PlatformRoute = PlatformRouteImport.update({
@@ -49,14 +61,14 @@ const PlatformRoute = PlatformRouteImport.update({
   path: '/platform',
   getParentRoute: () => rootRouteImport,
 } as any)
-const RegistrationsRoute = RegistrationsRouteImport.update({
-  id: '/registrations',
-  path: '/registrations',
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ReportsRoute = ReportsRouteImport.update({
-  id: '/reports',
-  path: '/reports',
+const UsersRolesRoute = UsersRolesRouteImport.update({
+  id: '/users-roles',
+  path: '/users-roles',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiTursoStatusRoute = ApiTursoStatusRouteImport.update({
@@ -67,83 +79,97 @@ const ApiTursoStatusRoute = ApiTursoStatusRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
   '/attendance': typeof AttendanceRoute
   '/events': typeof EventsRoute
+  '/finance': typeof FinanceRoute
   '/members': typeof MembersRoute
+  '/ministries': typeof MinistriesRoute
+  '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
-  '/registrations': typeof RegistrationsRoute
-  '/reports': typeof ReportsRoute
+  '/settings': typeof SettingsRoute
+  '/users-roles': typeof UsersRolesRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
   '/attendance': typeof AttendanceRoute
   '/events': typeof EventsRoute
+  '/finance': typeof FinanceRoute
   '/members': typeof MembersRoute
+  '/ministries': typeof MinistriesRoute
+  '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
-  '/registrations': typeof RegistrationsRoute
-  '/reports': typeof ReportsRoute
+  '/settings': typeof SettingsRoute
+  '/users-roles': typeof UsersRolesRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/admin': typeof AdminRoute
   '/attendance': typeof AttendanceRoute
   '/events': typeof EventsRoute
+  '/finance': typeof FinanceRoute
   '/members': typeof MembersRoute
+  '/ministries': typeof MinistriesRoute
+  '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
-  '/registrations': typeof RegistrationsRoute
-  '/reports': typeof ReportsRoute
+  '/settings': typeof SettingsRoute
+  '/users-roles': typeof UsersRolesRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/admin'
     | '/attendance'
     | '/events'
+    | '/finance'
     | '/members'
+    | '/ministries'
+    | '/pastoral-care'
     | '/platform'
-    | '/registrations'
-    | '/reports'
+    | '/settings'
+    | '/users-roles'
     | '/api/turso-status'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/admin'
     | '/attendance'
     | '/events'
+    | '/finance'
     | '/members'
+    | '/ministries'
+    | '/pastoral-care'
     | '/platform'
-    | '/registrations'
-    | '/reports'
+    | '/settings'
+    | '/users-roles'
     | '/api/turso-status'
   id:
     | '__root__'
     | '/'
-    | '/admin'
     | '/attendance'
     | '/events'
+    | '/finance'
     | '/members'
+    | '/ministries'
+    | '/pastoral-care'
     | '/platform'
-    | '/registrations'
-    | '/reports'
+    | '/settings'
+    | '/users-roles'
     | '/api/turso-status'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AdminRoute: typeof AdminRoute
   AttendanceRoute: typeof AttendanceRoute
   EventsRoute: typeof EventsRoute
+  FinanceRoute: typeof FinanceRoute
   MembersRoute: typeof MembersRoute
+  MinistriesRoute: typeof MinistriesRoute
+  PastoralCareRoute: typeof PastoralCareRoute
   PlatformRoute: typeof PlatformRoute
-  RegistrationsRoute: typeof RegistrationsRoute
-  ReportsRoute: typeof ReportsRoute
+  SettingsRoute: typeof SettingsRoute
+  UsersRolesRoute: typeof UsersRolesRoute
   ApiTursoStatusRoute: typeof ApiTursoStatusRoute
 }
 
@@ -154,13 +180,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin': {
-      id: '/admin'
-      path: '/admin'
-      fullPath: '/admin'
-      preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/attendance': {
@@ -177,11 +196,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EventsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/finance': {
+      id: '/finance'
+      path: '/finance'
+      fullPath: '/finance'
+      preLoaderRoute: typeof FinanceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/members': {
       id: '/members'
       path: '/members'
       fullPath: '/members'
       preLoaderRoute: typeof MembersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ministries': {
+      id: '/ministries'
+      path: '/ministries'
+      fullPath: '/ministries'
+      preLoaderRoute: typeof MinistriesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pastoral-care': {
+      id: '/pastoral-care'
+      path: '/pastoral-care'
+      fullPath: '/pastoral-care'
+      preLoaderRoute: typeof PastoralCareRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/platform': {
@@ -191,18 +231,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/registrations': {
-      id: '/registrations'
-      path: '/registrations'
-      fullPath: '/registrations'
-      preLoaderRoute: typeof RegistrationsRouteImport
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/reports': {
-      id: '/reports'
-      path: '/reports'
-      fullPath: '/reports'
-      preLoaderRoute: typeof ReportsRouteImport
+    '/users-roles': {
+      id: '/users-roles'
+      path: '/users-roles'
+      fullPath: '/users-roles'
+      preLoaderRoute: typeof UsersRolesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/turso-status': {
@@ -217,13 +257,15 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AdminRoute: AdminRoute,
   AttendanceRoute: AttendanceRoute,
   EventsRoute: EventsRoute,
+  FinanceRoute: FinanceRoute,
   MembersRoute: MembersRoute,
+  MinistriesRoute: MinistriesRoute,
+  PastoralCareRoute: PastoralCareRoute,
   PlatformRoute: PlatformRoute,
-  RegistrationsRoute: RegistrationsRoute,
-  ReportsRoute: ReportsRoute,
+  SettingsRoute: SettingsRoute,
+  UsersRolesRoute: UsersRolesRoute,
   ApiTursoStatusRoute: ApiTursoStatusRoute,
 }
 export const routeTree = rootRouteImport

@@ -13,4 +13,4 @@ Full UI/UX plan: see docs/ui-roadmap.md
 - [ ] Phase 5 — Reports
 - [ ] Phase 7 — Quality pass
 
-- [ ] Apply Church OS design system (docs/church-os-design-spec.md): Inter, navy palette, grouped sidebar
+- [x] Apply Church OS design system (fresh shell + modules) (docs/church-os-design-spec.md): Inter, navy palette, grouped sidebar
