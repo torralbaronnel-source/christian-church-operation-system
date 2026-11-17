@@ -14,6 +14,7 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AttendanceRouteImport } from './routes/attendance'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as MembersRouteImport } from './routes/members'
+import { Route as PlatformRouteImport } from './routes/platform'
 import { Route as RegistrationsRouteImport } from './routes/registrations'
 import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as ApiTursoStatusRouteImport } from './routes/api/turso-status'
@@ -43,6 +44,11 @@ const MembersRoute = MembersRouteImport.update({
   path: '/members',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlatformRoute = PlatformRouteImport.update({
+  id: '/platform',
+  path: '/platform',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RegistrationsRoute = RegistrationsRouteImport.update({
   id: '/registrations',
   path: '/registrations',
@@ -65,6 +71,7 @@ export interface FileRoutesByFullPath {
   '/attendance': typeof AttendanceRoute
   '/events': typeof EventsRoute
   '/members': typeof MembersRoute
+  '/platform': typeof PlatformRoute
   '/registrations': typeof RegistrationsRoute
   '/reports': typeof ReportsRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
@@ -75,6 +82,7 @@ export interface FileRoutesByTo {
   '/attendance': typeof AttendanceRoute
   '/events': typeof EventsRoute
   '/members': typeof MembersRoute
+  '/platform': typeof PlatformRoute
   '/registrations': typeof RegistrationsRoute
   '/reports': typeof ReportsRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
@@ -86,6 +94,7 @@ export interface FileRoutesById {
   '/attendance': typeof AttendanceRoute
   '/events': typeof EventsRoute
   '/members': typeof MembersRoute
+  '/platform': typeof PlatformRoute
   '/registrations': typeof RegistrationsRoute
   '/reports': typeof ReportsRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
@@ -98,6 +107,7 @@ export interface FileRouteTypes {
     | '/attendance'
     | '/events'
     | '/members'
+    | '/platform'
     | '/registrations'
     | '/reports'
     | '/api/turso-status'
@@ -108,6 +118,7 @@ export interface FileRouteTypes {
     | '/attendance'
     | '/events'
     | '/members'
+    | '/platform'
     | '/registrations'
     | '/reports'
     | '/api/turso-status'
@@ -118,6 +129,7 @@ export interface FileRouteTypes {
     | '/attendance'
     | '/events'
     | '/members'
+    | '/platform'
     | '/registrations'
     | '/reports'
     | '/api/turso-status'
@@ -129,6 +141,7 @@ export interface RootRouteChildren {
   AttendanceRoute: typeof AttendanceRoute
   EventsRoute: typeof EventsRoute
   MembersRoute: typeof MembersRoute
+  PlatformRoute: typeof PlatformRoute
   RegistrationsRoute: typeof RegistrationsRoute
   ReportsRoute: typeof ReportsRoute
   ApiTursoStatusRoute: typeof ApiTursoStatusRoute
@@ -171,6 +184,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MembersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/platform': {
+      id: '/platform'
+      path: '/platform'
+      fullPath: '/platform'
+      preLoaderRoute: typeof PlatformRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/registrations': {
       id: '/registrations'
       path: '/registrations'
@@ -201,6 +221,7 @@ const rootRouteChildren: RootRouteChildren = {
   AttendanceRoute: AttendanceRoute,
   EventsRoute: EventsRoute,
   MembersRoute: MembersRoute,
+  PlatformRoute: PlatformRoute,
   RegistrationsRoute: RegistrationsRoute,
   ReportsRoute: ReportsRoute,
   ApiTursoStatusRoute: ApiTursoStatusRoute,
