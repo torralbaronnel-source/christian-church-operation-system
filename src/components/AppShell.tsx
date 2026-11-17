@@ -11,12 +11,14 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Users,
+  Wallet,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ministryDirectory } from "@/lib/ministry-directory";
+import { financeSections } from "@/lib/finance-sections";
 
 type FixedRoute = "/" | "/events" | "/members" | "/certificates";
 
@@ -40,6 +42,9 @@ function Navigation({
   onNavigate?: () => void;
 }) {
   const ministryActive = activePath.startsWith("/ministries");
+  const activeSection = useRouterState({
+    select: (state) => ((state.location.search as { section?: string }).section ?? "overview"),
+  });
   const itemClass = (active: boolean) =>
     `flex min-h-8 items-center gap-2.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
       active
@@ -130,6 +135,28 @@ function Navigation({
           </div>
         )}
       </div>
+      <div className="mt-5">
+        {!collapsed ? (
+          <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase text-muted-foreground">Finance</p>
+        ) : (
+          <div className="mx-2 mb-1 flex justify-center text-muted-foreground"><Wallet className="h-3 w-3" /></div>
+        )}
+        <div className="space-y-0.5">
+          {financeSections.map(({ id, label, icon: Icon }) => (
+            <Link
+              key={id}
+              to="/finance"
+              search={{ section: id === "overview" ? undefined : id }}
+              onClick={onNavigate}
+              title={collapsed ? label : undefined}
+              className={itemClass(activePath === "/finance" && activeSection === id)}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              {!collapsed && <span className="truncate">{label}</span>}
+            </Link>
+          ))}
+        </div>
+      </div>
     </nav>
   );
 }
@@ -142,7 +169,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const currentMinistry = ministryDirectory.find((ministry) => pathname === `/ministries/${ministry.id}`);
   const currentLabel = currentMinistry?.name ??
     (administrationLinks.find((item) => item.to === pathname)?.label ??
-      (pathname === "/" ? "Dashboard" : pathname === "/ministries" ? "Ministries" : "Page"));
+      (pathname === "/finance" ? "Finance" : pathname === "/" ? "Dashboard" : pathname === "/ministries" ? "Ministries" : "Page"));
 
   return (
     <div className="flex min-h-screen w-full bg-background">
