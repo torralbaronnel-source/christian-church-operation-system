@@ -2,8 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { CalendarCheck, QrCode, Globe, ShieldCheck, Check, X, ArrowRight, Lock, Zap, Server, Church } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-const title = "Church OS — The operating system for growing churches";
-const desc = "Members, Sunday ministry lineups, QR attendance and finance in one fast, secure platform for churches and multi-branch organizations.";
+const title = "CCOS — Christian Church Operation System";
+const desc = "A shared, white-label system for church membership, ministry schedules, permanent QR attendance, and church operations.";
 
 export const Route = createFileRoute("/platform")({
   head: () => ({
@@ -37,10 +37,10 @@ function Landing() {
     <div className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-20 border-b border-border bg-card/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3">
-          <span className="flex items-center gap-2 font-bold"><span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground"><Church className="h-4 w-4" /></span>Church OS</span>
+          <span className="flex items-center gap-2 font-bold"><span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground"><Church className="h-4 w-4" /></span>CCOS</span>
           <nav className="hidden gap-6 text-sm text-muted-foreground md:flex">
             <a href="#features" className="hover:text-foreground">Features</a>
-            <a href="#compare" className="hover:text-foreground">Why Church OS</a>
+            <a href="#compare" className="hover:text-foreground">Why CCOS</a>
             <a href="#pricing" className="hover:text-foreground">Pricing</a>
           </nav>
           <div className="flex gap-2">
@@ -52,7 +52,7 @@ function Landing() {
 
       <section className="mx-auto max-w-6xl px-6 pb-16 pt-20 text-center">
         <p className="mx-auto mb-5 inline-flex rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground">Built for Philippine churches · RA 10173 ready</p>
-        <h1 className="mx-auto max-w-3xl text-4xl font-bold tracking-tight sm:text-5xl">The modern operating system for growing churches</h1>
+        <h1 className="mx-auto max-w-3xl text-4xl font-bold tracking-tight sm:text-5xl">Christian Church Operation System</h1>
         <p className="mx-auto mt-5 max-w-2xl text-base text-muted-foreground">Replace scattered spreadsheets and group chats. Manage members, Sunday ministry lineups, QR attendance and finances in one fast, secure platform.</p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Button asChild size="lg" className="bg-brand text-brand-foreground hover:bg-brand/90"><a href="#pricing">Get started free <ArrowRight className="h-4 w-4" /></a></Button>
@@ -92,14 +92,14 @@ function Landing() {
       </section>
 
       <section id="compare" className="mx-auto max-w-6xl px-6 pb-20">
-        <h2 className="text-2xl font-semibold tracking-tight">The old way vs the Church OS way</h2>
+        <h2 className="text-2xl font-semibold tracking-tight">The old way vs the CCOS way</h2>
         <div className="mt-8 grid gap-4 md:grid-cols-2">
           <div className="rounded-lg border border-border bg-card p-6">
             <p className="font-semibold">Before</p>
             {["Five separate chat groups for lineups", "Paper attendance sheets", "Lost spreadsheet files", "Manual text blasts"].map((x) => <p key={x} className="mt-3 flex gap-2 text-sm text-muted-foreground"><X className="h-4 w-4 text-destructive" />{x}</p>)}
           </div>
           <div className="rounded-lg border border-brand/30 bg-accent p-6">
-            <p className="font-semibold">With Church OS</p>
+            <p className="font-semibold">With CCOS</p>
             {["One-click service slot broadcast", "Real-time readiness dashboard", "Instant QR check-in", "Automatic reports"].map((x) => <p key={x} className="mt-3 flex gap-2 text-sm"><Check className="h-4 w-4 text-brand" />{x}</p>)}
           </div>
         </div>
@@ -126,7 +126,7 @@ function Landing() {
           <Button asChild size="lg" variant="secondary"><Link to="/">Try the live demo</Link></Button>
         </div>
       </section>
-      <footer className="mx-auto max-w-6xl px-6 py-8 text-sm text-muted-foreground">© 2026 Church OS</footer>
+      <footer className="mx-auto max-w-6xl px-6 py-8 text-sm text-muted-foreground">© 2026 CCOS — Christian Church Operation System</footer>
     </div>
   );
 }

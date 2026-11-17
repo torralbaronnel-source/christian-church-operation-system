@@ -37,8 +37,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-screen w-full bg-background">
       <aside className={`hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] md:flex ${collapsed ? "w-16" : "w-60"}`}>
         <div className="flex h-14 items-center gap-2 border-b border-sidebar-border px-4">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">OS</span>
-          {!collapsed && <span className="text-sm font-bold tracking-tight">Church OS</span>}
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">YC</span>
+          {!collapsed && <span className="text-sm font-bold tracking-tight">Your Church</span>}
         </div>
         <nav className="flex-1 overflow-y-auto px-2 py-4">
           {navGroups.map((g) => (
@@ -72,7 +72,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 items-center justify-between gap-4 border-b border-border bg-card px-4 md:px-8">
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Church OS</span>
+            <span className="text-muted-foreground">Your Church</span>
             <span className="text-muted-foreground">/</span>
             <span className="font-medium text-foreground">{current?.label ?? "Page"}</span>
           </div>
