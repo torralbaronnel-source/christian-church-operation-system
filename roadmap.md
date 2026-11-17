@@ -3,6 +3,8 @@
 Full UI/UX plan: see docs/ui-roadmap.md
 
 - [x] Save UI/UX plan as markdown (docs/ui-roadmap.md)
+- [x] Connect Turso database (src/lib/turso.server.ts, /api/turso-status health check) — connected, no tables yet
+- [ ] Create Turso schema (members, events, attendance, registrations, users/roles) and swap sample data in src/lib for real queries
 - [ ] Phase 1 — Foundation (top bar, quick search, shared table/badges, mobile menu)
 - [ ] Phase 2 — Members (profile panel, add/edit form, row actions)
 - [ ] Phase 3 — Registrations & approvals

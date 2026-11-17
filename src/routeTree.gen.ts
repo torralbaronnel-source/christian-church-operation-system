@@ -16,6 +16,7 @@ import { Route as EventsRouteImport } from './routes/events'
 import { Route as MembersRouteImport } from './routes/members'
 import { Route as RegistrationsRouteImport } from './routes/registrations'
 import { Route as ReportsRouteImport } from './routes/reports'
+import { Route as ApiTursoStatusRouteImport } from './routes/api/turso-status'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -52,6 +53,11 @@ const ReportsRoute = ReportsRouteImport.update({
   path: '/reports',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTursoStatusRoute = ApiTursoStatusRouteImport.update({
+  id: '/api/turso-status',
+  path: '/api/turso-status',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -61,6 +67,7 @@ export interface FileRoutesByFullPath {
   '/members': typeof MembersRoute
   '/registrations': typeof RegistrationsRoute
   '/reports': typeof ReportsRoute
+  '/api/turso-status': typeof ApiTursoStatusRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -70,6 +77,7 @@ export interface FileRoutesByTo {
   '/members': typeof MembersRoute
   '/registrations': typeof RegistrationsRoute
   '/reports': typeof ReportsRoute
+  '/api/turso-status': typeof ApiTursoStatusRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -80,6 +88,7 @@ export interface FileRoutesById {
   '/members': typeof MembersRoute
   '/registrations': typeof RegistrationsRoute
   '/reports': typeof ReportsRoute
+  '/api/turso-status': typeof ApiTursoStatusRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -91,6 +100,7 @@ export interface FileRouteTypes {
     | '/members'
     | '/registrations'
     | '/reports'
+    | '/api/turso-status'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -100,6 +110,7 @@ export interface FileRouteTypes {
     | '/members'
     | '/registrations'
     | '/reports'
+    | '/api/turso-status'
   id:
     | '__root__'
     | '/'
@@ -109,6 +120,7 @@ export interface FileRouteTypes {
     | '/members'
     | '/registrations'
     | '/reports'
+    | '/api/turso-status'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -119,6 +131,7 @@ export interface RootRouteChildren {
   MembersRoute: typeof MembersRoute
   RegistrationsRoute: typeof RegistrationsRoute
   ReportsRoute: typeof ReportsRoute
+  ApiTursoStatusRoute: typeof ApiTursoStatusRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -172,6 +185,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ReportsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/turso-status': {
+      id: '/api/turso-status'
+      path: '/api/turso-status'
+      fullPath: '/api/turso-status'
+      preLoaderRoute: typeof ApiTursoStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -183,6 +203,7 @@ const rootRouteChildren: RootRouteChildren = {
   MembersRoute: MembersRoute,
   RegistrationsRoute: RegistrationsRoute,
   ReportsRoute: ReportsRoute,
+  ApiTursoStatusRoute: ApiTursoStatusRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
