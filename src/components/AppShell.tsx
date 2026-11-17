@@ -35,15 +35,15 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen w-full bg-background">
-      <aside className={`hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] md:flex ${collapsed ? "w-16" : "w-60"}`}>
-        <div className="flex h-14 items-center gap-2 border-b border-sidebar-border px-4">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">YC</span>
-          {!collapsed && <span className="text-sm font-bold tracking-tight">Your Church</span>}
+      <aside className={`hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] md:flex ${collapsed ? "w-14" : "w-56"}`}>
+        <div className="flex h-12 items-center gap-2 border-b border-sidebar-border px-3">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary text-[11px] font-bold text-primary-foreground">YC</span>
+          {!collapsed && <span className="text-[13px] font-semibold">Your Church</span>}
         </div>
-        <nav className="flex-1 overflow-y-auto px-2 py-4">
+        <nav className="flex-1 overflow-y-auto px-2 py-3">
           {navGroups.map((g) => (
-            <div key={g.label} className="mb-5">
-              {!collapsed && <p className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{g.label}</p>}
+            <div key={g.label} className="mb-4">
+              {!collapsed && <p className="mb-1 px-3 text-[10px] font-semibold uppercase text-muted-foreground">{g.label}</p>}
               {g.items.map(({ to, label, icon: Icon }) => (
                 <Link
                   key={to}
@@ -51,9 +51,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                   preload="intent"
                   title={label}
                   activeOptions={{ exact: to === "/" }}
-                  className="flex items-center gap-3 rounded-md px-3 py-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground data-[status=active]:bg-accent data-[status=active]:text-accent-foreground"
+                  className="flex items-center gap-2.5 rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground data-[status=active]:bg-accent data-[status=active]:text-accent-foreground"
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
                   {!collapsed && label}
                 </Link>
               ))}
@@ -62,7 +62,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
         <button
           onClick={() => setCollapsed((c) => !c)}
-          className="flex items-center gap-2 border-t border-sidebar-border px-5 py-3 text-xs text-muted-foreground hover:text-foreground"
+          className="flex items-center gap-2 border-t border-sidebar-border px-4 py-2.5 text-[11px] text-muted-foreground hover:text-foreground"
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
         >
           {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <><PanelLeftClose className="h-4 w-4" /> Collapse</>}
@@ -70,18 +70,18 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between gap-4 border-b border-border bg-card px-4 md:px-8">
-          <div className="flex items-center gap-2 text-sm">
+        <header className="flex h-12 items-center justify-between gap-4 border-b border-border bg-card px-4 md:px-6">
+          <div className="flex items-center gap-2 text-xs">
             <span className="text-muted-foreground">Your Church</span>
             <span className="text-muted-foreground">/</span>
             <span className="font-medium text-foreground">{current?.label ?? "Page"}</span>
           </div>
-          <div className="flex items-center gap-3">
-            <div className="hidden items-center gap-2 rounded-md border border-border bg-background px-3 py-1.5 text-xs text-muted-foreground sm:flex">
-              <Search className="h-3.5 w-3.5" /> Search
+          <div className="flex items-center gap-2.5">
+            <div className="hidden items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-muted-foreground sm:flex">
+              <Search className="h-3 w-3" /> Search
             </div>
-            <Bell className="h-4 w-4 text-muted-foreground" />
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground">RT</span>
+            <Bell className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="grid h-7 w-7 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">RT</span>
           </div>
         </header>
         <nav className="flex gap-1 overflow-x-auto border-b border-border bg-card px-3 py-2 md:hidden">
@@ -91,7 +91,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Link>
           ))}
         </nav>
-        <main className="flex-1 px-4 py-8 md:px-8">{children}</main>
+        <main className="flex-1 px-4 py-6 md:px-6">{children}</main>
       </div>
     </div>
   );
@@ -99,10 +99,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 export function PageHeader({ title, subtitle, children }: { title: string; subtitle?: string; children?: ReactNode }) {
   return (
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
+        <h1 className="text-xl font-bold text-foreground">{title}</h1>
+        {subtitle && <p className="mt-1 text-[13px] text-muted-foreground">{subtitle}</p>}
       </div>
       {children}
     </div>

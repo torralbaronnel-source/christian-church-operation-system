@@ -35,12 +35,12 @@ function Dashboard() {
               <p className="text-xs font-medium text-muted-foreground">{label}</p>
               <Icon className="h-4 w-4 text-muted-foreground" />
             </div>
-            <p className="mt-3 text-3xl font-bold tracking-tight text-foreground">0</p>
+            <p className="mt-2 text-2xl font-bold text-foreground">0</p>
           </div>
         ))}
       </div>
       <section className="mt-6 rounded-lg border border-border bg-card">
-        <h2 className="border-b border-border px-5 py-4 text-sm font-semibold text-foreground">Recent activity</h2>
+        <h2 className="border-b border-border px-5 py-3 text-[13px] font-semibold text-foreground">Recent activity</h2>
         <div className="flex flex-col items-center px-5 py-14 text-center">
           <Activity className="h-5 w-5 text-muted-foreground" />
           <p className="mt-3 text-sm text-muted-foreground">No activity yet. New members, check-ins and schedules will show here.</p>
