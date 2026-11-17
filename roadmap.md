@@ -10,3 +10,5 @@ Full UI/UX plan: see docs/ui-roadmap.md
 - [ ] Phase 4 — Events & attendance polish
 - [ ] Phase 5 — Reports
 - [ ] Phase 7 — Quality pass
+
+- [ ] Apply Church OS design system (docs/church-os-design-spec.md): Inter, navy palette, grouped sidebar
