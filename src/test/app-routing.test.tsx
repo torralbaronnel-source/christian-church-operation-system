@@ -28,6 +28,6 @@ describe("App routing", () => {
 
     const matches = router.matchRoutes("/ministries/dance");
 
-    expect(matches.at(-1)?.routeId).toBe("/ministries/$ministryId");
+    expect(matches.at(-1)?.routeId).toBe("/ministries_/$ministryId");
   });
 });

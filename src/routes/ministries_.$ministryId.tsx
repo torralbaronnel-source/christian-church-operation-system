@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/AppShell";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ministryDirectory } from "@/lib/ministry-directory";
 
-export const Route = createFileRoute("/ministries/$ministryId")({
+export const Route = createFileRoute("/ministries_/$ministryId")({
   head: ({ params }) => {
     const ministry = ministryDirectory.find((item) => item.id === params.ministryId);
     const title = ministry ? `${ministry.name} — Your Church` : "Ministry — Your Church";
