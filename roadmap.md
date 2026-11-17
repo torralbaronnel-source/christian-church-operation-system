@@ -14,3 +14,5 @@ Full UI/UX plan: see docs/ui-roadmap.md
 - [ ] Phase 7 — Quality pass
 
 - [x] Apply Church OS design system (fresh shell + modules) (docs/church-os-design-spec.md): Inter, navy palette, grouped sidebar
+- [ ] UI-first sidebar refresh: central administration links, certificate page, and reusable ministry hub with schedule, members, leadership, and resources tabs
+- [x] UI-first sidebar structure and reusable ministry hub (frontend sample/empty states only; no database or access-control logic)

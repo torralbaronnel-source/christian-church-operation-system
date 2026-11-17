@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AttendanceRouteImport } from './routes/attendance'
+import { Route as CertificatesRouteImport } from './routes/certificates'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as FinanceRouteImport } from './routes/finance'
 import { Route as MembersRouteImport } from './routes/members'
@@ -20,6 +21,7 @@ import { Route as PlatformRouteImport } from './routes/platform'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as UsersRolesRouteImport } from './routes/users-roles'
 import { Route as ApiTursoStatusRouteImport } from './routes/api/turso-status'
+import { Route as MinistriesMinistryIdRouteImport } from './routes/ministries.$ministryId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -29,6 +31,11 @@ const IndexRoute = IndexRouteImport.update({
 const AttendanceRoute = AttendanceRouteImport.update({
   id: '/attendance',
   path: '/attendance',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CertificatesRoute = CertificatesRouteImport.update({
+  id: '/certificates',
+  path: '/certificates',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EventsRoute = EventsRouteImport.update({
@@ -76,52 +83,64 @@ const ApiTursoStatusRoute = ApiTursoStatusRouteImport.update({
   path: '/api/turso-status',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MinistriesMinistryIdRoute = MinistriesMinistryIdRouteImport.update({
+  id: '/$ministryId',
+  path: '/$ministryId',
+  getParentRoute: () => MinistriesRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/attendance': typeof AttendanceRoute
+  '/certificates': typeof CertificatesRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
   '/members': typeof MembersRoute
-  '/ministries': typeof MinistriesRoute
+  '/ministries': typeof MinistriesRouteWithChildren
   '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
   '/settings': typeof SettingsRoute
   '/users-roles': typeof UsersRolesRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
+  '/ministries/$ministryId': typeof MinistriesMinistryIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/attendance': typeof AttendanceRoute
+  '/certificates': typeof CertificatesRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
   '/members': typeof MembersRoute
-  '/ministries': typeof MinistriesRoute
+  '/ministries': typeof MinistriesRouteWithChildren
   '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
   '/settings': typeof SettingsRoute
   '/users-roles': typeof UsersRolesRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
+  '/ministries/$ministryId': typeof MinistriesMinistryIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/attendance': typeof AttendanceRoute
+  '/certificates': typeof CertificatesRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
   '/members': typeof MembersRoute
-  '/ministries': typeof MinistriesRoute
+  '/ministries': typeof MinistriesRouteWithChildren
   '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
   '/settings': typeof SettingsRoute
   '/users-roles': typeof UsersRolesRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
+  '/ministries/$ministryId': typeof MinistriesMinistryIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/attendance'
+    | '/certificates'
     | '/events'
     | '/finance'
     | '/members'
@@ -131,10 +150,12 @@ export interface FileRouteTypes {
     | '/settings'
     | '/users-roles'
     | '/api/turso-status'
+    | '/ministries/$ministryId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/attendance'
+    | '/certificates'
     | '/events'
     | '/finance'
     | '/members'
@@ -144,10 +165,12 @@ export interface FileRouteTypes {
     | '/settings'
     | '/users-roles'
     | '/api/turso-status'
+    | '/ministries/$ministryId'
   id:
     | '__root__'
     | '/'
     | '/attendance'
+    | '/certificates'
     | '/events'
     | '/finance'
     | '/members'
@@ -157,15 +180,17 @@ export interface FileRouteTypes {
     | '/settings'
     | '/users-roles'
     | '/api/turso-status'
+    | '/ministries/$ministryId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AttendanceRoute: typeof AttendanceRoute
+  CertificatesRoute: typeof CertificatesRoute
   EventsRoute: typeof EventsRoute
   FinanceRoute: typeof FinanceRoute
   MembersRoute: typeof MembersRoute
-  MinistriesRoute: typeof MinistriesRoute
+  MinistriesRoute: typeof MinistriesRouteWithChildren
   PastoralCareRoute: typeof PastoralCareRoute
   PlatformRoute: typeof PlatformRoute
   SettingsRoute: typeof SettingsRoute
@@ -187,6 +212,13 @@ declare module '@tanstack/react-router' {
       path: '/attendance'
       fullPath: '/attendance'
       preLoaderRoute: typeof AttendanceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/certificates': {
+      id: '/certificates'
+      path: '/certificates'
+      fullPath: '/certificates'
+      preLoaderRoute: typeof CertificatesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/events': {
@@ -252,16 +284,36 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTursoStatusRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/ministries/$ministryId': {
+      id: '/ministries/$ministryId'
+      path: '/$ministryId'
+      fullPath: '/ministries/$ministryId'
+      preLoaderRoute: typeof MinistriesMinistryIdRouteImport
+      parentRoute: typeof MinistriesRoute
+    }
   }
 }
+
+interface MinistriesRouteChildren {
+  MinistriesMinistryIdRoute: typeof MinistriesMinistryIdRoute
+}
+
+const MinistriesRouteChildren: MinistriesRouteChildren = {
+  MinistriesMinistryIdRoute: MinistriesMinistryIdRoute,
+}
+
+const MinistriesRouteWithChildren = MinistriesRoute._addFileChildren(
+  MinistriesRouteChildren,
+)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AttendanceRoute: AttendanceRoute,
+  CertificatesRoute: CertificatesRoute,
   EventsRoute: EventsRoute,
   FinanceRoute: FinanceRoute,
   MembersRoute: MembersRoute,
-  MinistriesRoute: MinistriesRoute,
+  MinistriesRoute: MinistriesRouteWithChildren,
   PastoralCareRoute: PastoralCareRoute,
   PlatformRoute: PlatformRoute,
   SettingsRoute: SettingsRoute,

@@ -14,4 +14,20 @@ describe("App routing", () => {
 
     expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
   });
+
+  it("matches the new certificate page", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    const matches = router.matchRoutes("/certificates");
+
+    expect(matches.at(-1)?.routeId).toBe("/certificates");
+  });
+
+  it("matches individual ministry workspaces", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    const matches = router.matchRoutes("/ministries/dance");
+
+    expect(matches.at(-1)?.routeId).toBe("/ministries/$ministryId");
+  });
 });

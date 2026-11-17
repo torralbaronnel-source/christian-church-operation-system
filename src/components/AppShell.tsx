@@ -1,97 +1,220 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import {
-  LayoutDashboard, Users, UserCheck, Church, CalendarDays, Wallet, HeartHandshake,
-  ShieldCheck, Settings, PanelLeftClose, PanelLeftOpen, Bell, Search, type LucideIcon,
+  Award,
+  CalendarDays,
+  ChevronDown,
+  ChevronRight,
+  Church,
+  LayoutDashboard,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Users,
+  X,
+  type LucideIcon,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { ministryDirectory } from "@/lib/ministry-directory";
 
-type NavItem = { to: string; label: string; icon: LucideIcon };
-export const navGroups: { label: string; items: NavItem[] }[] = [
-  {
-    label: "Workspace",
-    items: [
-      { to: "/", label: "Overview", icon: LayoutDashboard },
-      { to: "/members", label: "Members", icon: Users },
-      { to: "/attendance", label: "Attendance", icon: UserCheck },
-      { to: "/ministries", label: "Ministries", icon: Church },
-      { to: "/events", label: "Events", icon: CalendarDays },
-      { to: "/finance", label: "Finance", icon: Wallet },
-      { to: "/pastoral-care", label: "Pastoral Care", icon: HeartHandshake },
-    ],
-  },
-  {
-    label: "Administration",
-    items: [
-      { to: "/users-roles", label: "Users & Roles", icon: ShieldCheck },
-      { to: "/settings", label: "Settings", icon: Settings },
-    ],
-  },
+type FixedRoute = "/" | "/events" | "/members" | "/certificates";
+
+const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
+  { to: "/events", label: "Schedule an Event", icon: CalendarDays },
+  { to: "/members", label: "List of Membership", icon: Users },
+  { to: "/certificates", label: "Certificates", icon: Award },
 ];
+
+function Navigation({
+  collapsed,
+  ministriesOpen,
+  activePath,
+  onToggleMinistries,
+  onNavigate,
+}: {
+  collapsed: boolean;
+  ministriesOpen: boolean;
+  activePath: string;
+  onToggleMinistries: () => void;
+  onNavigate?: () => void;
+}) {
+  const ministryActive = activePath.startsWith("/ministries");
+  const itemClass = (active: boolean) =>
+    `flex min-h-8 items-center gap-2.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
+      active
+        ? "bg-accent text-accent-foreground"
+        : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+    }`;
+
+  return (
+    <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-2 py-3">
+      <Link
+        to="/"
+        onClick={onNavigate}
+        title={collapsed ? "Dashboard" : undefined}
+        className={itemClass(activePath === "/")}
+      >
+        <LayoutDashboard className="h-4 w-4 shrink-0" />
+        {!collapsed && <span>Dashboard</span>}
+      </Link>
+
+      <div className="mt-5">
+        {!collapsed && (
+          <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase text-muted-foreground">
+            Administration
+          </p>
+        )}
+        <div className="space-y-0.5">
+          {administrationLinks.map(({ to, label, icon: Icon }) => (
+            <Link
+              key={to}
+              to={to}
+              onClick={onNavigate}
+              title={collapsed ? label : undefined}
+              className={itemClass(activePath === to)}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              {!collapsed && <span className="truncate">{label}</span>}
+            </Link>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-5">
+        <div className="flex items-center gap-1">
+          <Link
+            to="/ministries"
+            onClick={onNavigate}
+            title={collapsed ? "Ministries" : undefined}
+            className={`${itemClass(ministryActive)} min-w-0 flex-1`}
+          >
+            <Church className="h-4 w-4 shrink-0" />
+            {!collapsed && <span className="truncate">Ministries</span>}
+          </Link>
+          {!collapsed && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={ministriesOpen ? "Collapse ministries" : "Expand ministries"}
+              aria-expanded={ministriesOpen}
+              title={ministriesOpen ? "Collapse ministries" : "Expand ministries"}
+              className="h-7 w-7 shrink-0 text-muted-foreground"
+              onClick={onToggleMinistries}
+            >
+              {ministriesOpen ? <ChevronDown /> : <ChevronRight />}
+            </Button>
+          )}
+        </div>
+
+        {ministriesOpen && !collapsed && (
+          <div className="ml-4 mt-1 space-y-0.5 border-l border-border pl-2">
+            {ministryDirectory.map(({ id, name, icon: Icon }) => (
+              <Link
+                key={id}
+                to="/ministries/$ministryId"
+                params={{ ministryId: id }}
+                onClick={onNavigate}
+                title={name}
+                className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                  activePath === `/ministries/${id}`
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{name}</span>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
+    </nav>
+  );
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const current = navGroups.flatMap((g) => g.items).find((i) => i.to === pathname);
+  const [ministriesOpen, setMinistriesOpen] = useState(true);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const currentMinistry = ministryDirectory.find((ministry) => pathname === `/ministries/${ministry.id}`);
+  const currentLabel = currentMinistry?.name ??
+    (administrationLinks.find((item) => item.to === pathname)?.label ??
+      (pathname === "/" ? "Dashboard" : pathname === "/ministries" ? "Ministries" : "Page"));
 
   return (
     <div className="flex min-h-screen w-full bg-background">
-      <aside className={`hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] md:flex ${collapsed ? "w-14" : "w-56"}`}>
-        <div className="flex h-12 items-center gap-2 border-b border-sidebar-border px-3">
-          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary text-[11px] font-bold text-primary-foreground">YC</span>
-          {!collapsed && <span className="text-[13px] font-semibold">Your Church</span>}
+      <aside
+        className={`hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] md:flex ${collapsed ? "w-14" : "w-56"}`}
+      >
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-sidebar-border px-3">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground">
+            <Church className="h-4 w-4" />
+          </span>
+          {!collapsed && <span className="truncate text-[13px] font-semibold">Your Church</span>}
         </div>
-        <nav className="flex-1 overflow-y-auto px-2 py-3">
-          {navGroups.map((g) => (
-            <div key={g.label} className="mb-4">
-              {!collapsed && <p className="mb-1 px-3 text-[10px] font-semibold uppercase text-muted-foreground">{g.label}</p>}
-              {g.items.map(({ to, label, icon: Icon }) => (
-                <Link
-                  key={to}
-                  to={to}
-                  preload="intent"
-                  title={label}
-                  activeOptions={{ exact: to === "/" }}
-                  className="flex items-center gap-2.5 rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground data-[status=active]:bg-accent data-[status=active]:text-accent-foreground"
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  {!collapsed && label}
-                </Link>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <button
-          onClick={() => setCollapsed((c) => !c)}
-          className="flex items-center gap-2 border-t border-sidebar-border px-4 py-2.5 text-[11px] text-muted-foreground hover:text-foreground"
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <><PanelLeftClose className="h-4 w-4" /> Collapse</>}
-        </button>
+        <Navigation
+          collapsed={collapsed}
+          ministriesOpen={ministriesOpen}
+          activePath={pathname}
+          onToggleMinistries={() => setMinistriesOpen((open) => !open)}
+        />
+        <div className="border-t border-sidebar-border p-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setCollapsed((value) => !value)}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className={`h-8 text-[11px] text-muted-foreground hover:text-foreground ${collapsed ? "w-full px-0" : "w-full justify-start px-2"}`}
+          >
+            {collapsed ? <PanelLeftOpen /> : <><PanelLeftClose /> Collapse menu</>}
+          </Button>
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 items-center justify-between gap-4 border-b border-border bg-card px-4 md:px-6">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-muted-foreground">Your Church</span>
-            <span className="text-muted-foreground">/</span>
-            <span className="font-medium text-foreground">{current?.label ?? "Page"}</span>
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3 md:px-5">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+              <SheetTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" className="h-8 w-8 md:hidden" aria-label="Open menu">
+                  <Menu />
+                </Button>
+              </SheetTrigger>
+              <SheetContent side="left" className="flex w-72 flex-col gap-0 p-0 sm:max-w-xs">
+                <div className="flex h-12 items-center gap-2 border-b border-border px-3">
+                  <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground">
+                    <Church className="h-4 w-4" />
+                  </span>
+                  <SheetTitle className="text-[13px]">Your Church</SheetTitle>
+                  <SheetClose asChild>
+                    <Button type="button" variant="ghost" size="icon" aria-label="Close menu" className="ml-auto h-8 w-8">
+                      <X />
+                    </Button>
+                  </SheetClose>
+                </div>
+                <Navigation
+                  collapsed={false}
+                  ministriesOpen={ministriesOpen}
+                  activePath={pathname}
+                  onToggleMinistries={() => setMinistriesOpen((open) => !open)}
+                  onNavigate={() => setMobileOpen(false)}
+                />
+              </SheetContent>
+            </Sheet>
+            <span className="hidden text-muted-foreground sm:inline">Your Church</span>
+            <span className="hidden text-muted-foreground sm:inline">/</span>
+            <span className="truncate font-medium text-foreground">{currentLabel}</span>
           </div>
-          <div className="flex items-center gap-2.5">
-            <div className="hidden items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-muted-foreground sm:flex">
-              <Search className="h-3 w-3" /> Search
-            </div>
-            <Bell className="h-3.5 w-3.5 text-muted-foreground" />
-            <span className="grid h-7 w-7 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">RT</span>
-          </div>
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
+            RT
+          </span>
         </header>
-        <nav className="flex gap-1 overflow-x-auto border-b border-border bg-card px-3 py-2 md:hidden">
-          {navGroups.flatMap((g) => g.items).map(({ to, label }) => (
-            <Link key={to} to={to} activeOptions={{ exact: to === "/" }} className="whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground data-[status=active]:bg-accent data-[status=active]:text-accent-foreground">
-              {label}
-            </Link>
-          ))}
-        </nav>
-        <main className="flex-1 px-4 py-6 md:px-6">{children}</main>
+        <main className="flex-1 px-4 py-5 md:px-6 md:py-6">{children}</main>
       </div>
     </div>
   );
@@ -99,7 +222,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 export function PageHeader({ title, subtitle, children }: { title: string; subtitle?: string; children?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 className="text-xl font-bold text-foreground">{title}</h1>
         {subtitle && <p className="mt-1 text-[13px] text-muted-foreground">{subtitle}</p>}
@@ -111,10 +234,12 @@ export function PageHeader({ title, subtitle, children }: { title: string; subti
 
 export function EmptyModule({ icon: Icon, title, text }: { icon: LucideIcon; title: string; text: string }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-card px-6 py-20 text-center">
-      <span className="grid h-12 w-12 place-items-center rounded-lg bg-accent text-accent-foreground"><Icon className="h-5 w-5" /></span>
-      <h2 className="mt-4 text-base font-semibold text-foreground">{title}</h2>
-      <p className="mt-1 max-w-sm text-sm text-muted-foreground">{text}</p>
+    <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-card px-6 py-16 text-center">
+      <span className="grid h-11 w-11 place-items-center rounded-lg bg-accent text-accent-foreground">
+        <Icon className="h-5 w-5" />
+      </span>
+      <h2 className="mt-4 text-sm font-semibold text-foreground">{title}</h2>
+      <p className="mt-1 max-w-sm text-xs text-muted-foreground">{text}</p>
     </div>
   );
 }
