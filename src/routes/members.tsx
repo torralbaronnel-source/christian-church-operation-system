@@ -5,14 +5,12 @@ import { CalendarDays, Download, Eye, HeartHandshake, Home, Mail, Pencil, Phone,
 import { PageHeader, EmptyModule } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { MemberProfileForm } from "@/components/MemberProfileForm";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ministryDirectory } from "@/lib/ministry-directory";
-import { formatMemberNo, memberStatuses, sampleMembers, type MemberRecord, type MemberStatus } from "@/lib/member-directory";
+import { formatMemberNo, normalizeMinistry, updateMemberRecord, sampleMembers, type MemberRecord, type MemberStatus } from "@/lib/member-directory";
 
 export const Route = createFileRoute("/members")({
   head: () => ({
@@ -46,12 +44,12 @@ function Page() {
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
     if (!s) return members;
-    return members.filter((m) => `${m.memberNo} ${m.firstName} ${m.lastName} ${m.email} ${m.ministry}`.toLowerCase().includes(s));
+    return members.filter((m) => `${m.memberNo} ${m.firstName} ${m.lastName} ${m.email} ${m.ministry ?? ""}`.toLowerCase().includes(s));
   }, [members, q]);
 
   const save = (data: Omit<MemberRecord, "memberNo">) => {
-    if (mode?.kind === "edit") setMembers((p) => p.map((x) => (x.memberNo === mode.m.memberNo ? { ...x, ...data } : x)));
-    else { setMembers((p) => [{ ...data, memberNo: formatMemberNo(nextSeq) }, ...p]); setNextSeq((n) => n + 1); }
+    if (mode?.kind === "edit") setMembers((p) => p.map((x) => (x.memberNo === mode.m.memberNo ? updateMemberRecord(x, data) : x)));
+    else { setMembers((p) => [{ ...data, ministry: normalizeMinistry(data.ministry), memberNo: formatMemberNo(nextSeq) }, ...p]); setNextSeq((n) => n + 1); }
     setMode(null);
   };
 
@@ -98,7 +96,7 @@ function Page() {
                       </div>
                     </td>
                     <td className="px-3 py-2 text-xs text-muted-foreground"><div>{m.phone}</div><div>{m.email}</div></td>
-                    <td className="px-3 py-2 text-xs">{m.ministry}</td>
+                    <td className="px-3 py-2 text-xs">{normalizeMinistry(m.ministry)}</td>
                     <td className="px-3 py-2"><Badge variant="outline" className={`text-[11px] ${statusTone[m.status]}`}>{m.status}</Badge></td>
                     <td className="px-3 py-2">
                       <div className="flex justify-end gap-0.5">
@@ -117,17 +115,16 @@ function Page() {
       </div>
 
       <Dialog open={mode?.kind === "add" || mode?.kind === "edit"} onOpenChange={(o) => !o && setMode(null)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>{mode?.kind === "edit" ? "Edit Member" : "Add Member"}</DialogTitle></DialogHeader>
+        <DialogContent className="flex max-h-[88dvh] w-[calc(100%-2rem)] max-w-4xl flex-col gap-0 overflow-hidden rounded-lg bg-card p-0">
           {(mode?.kind === "add" || mode?.kind === "edit") && (
-            <MemberForm key={mode.kind === "edit" ? mode.m.memberNo : "new"} initial={mode.kind === "edit" ? mode.m : undefined} previewNo={formatMemberNo(nextSeq)} onCancel={() => setMode(null)} onSave={save} />
+            <MemberProfileForm key={mode.kind === "edit" ? mode.m.memberNo : "new"} initial={mode.kind === "edit" ? mode.m : undefined} previewNo={formatMemberNo(nextSeq)} onCancel={() => setMode(null)} onSave={save} />
           )}
         </DialogContent>
       </Dialog>
 
       <Dialog open={mode?.kind === "view"} onOpenChange={(o) => !o && setMode(null)}>
         <DialogContent className="max-h-[88vh] max-w-4xl overflow-y-auto p-0">
-          {mode?.kind === "view" && <MemberProfile m={mode.m} onQr={() => setMode({ kind: "qr", m: mode.m })} />}
+          {mode?.kind === "view" && <MemberProfile m={mode.m} onEdit={() => setMode({ kind: "edit", m: mode.m })} onQr={() => setMode({ kind: "qr", m: mode.m })} />}
         </DialogContent>
       </Dialog>
 
@@ -164,55 +161,8 @@ function IconBtn({ label, onClick, danger, children }: { label: string; onClick:
   );
 }
 
-function MemberForm({ initial, previewNo, onSave, onCancel }: { initial?: MemberRecord | undefined; previewNo: string; onSave: (d: Omit<MemberRecord, "memberNo">) => void; onCancel: () => void }) {
-  const [f, setF] = useState({ firstName: initial?.firstName ?? "", lastName: initial?.lastName ?? "", phone: initial?.phone ?? "", email: initial?.email ?? "", ministry: initial?.ministry ?? "Unassigned", status: initial?.status ?? ("Active" as MemberStatus) });
-  const [err, setErr] = useState("");
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!f.firstName.trim() || !f.lastName.trim()) return setErr("First and last name are required.");
-    if (f.email && !/^\S+@\S+\.\S+$/.test(f.email)) return setErr("Enter a valid email.");
-    onSave({ ...f, firstName: f.firstName.trim(), lastName: f.lastName.trim() });
-  };
-  return (
-    <form onSubmit={submit} className="space-y-3">
-      <p className="text-xs text-muted-foreground">Permanent No.: <span className="font-mono text-primary">{initial?.memberNo ?? previewNo}</span></p>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="First name *"><Input value={f.firstName} onChange={set("firstName")} /></Field>
-        <Field label="Last name *"><Input value={f.lastName} onChange={set("lastName")} /></Field>
-        <Field label="Phone"><Input value={f.phone} onChange={set("phone")} /></Field>
-        <Field label="Email"><Input value={f.email} onChange={set("email")} /></Field>
-        <Field label="Ministry">
-          <Select value={f.ministry} onValueChange={(v) => setF({ ...f, ministry: v })}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="Unassigned">Unassigned</SelectItem>
-              {ministryDirectory.map((m) => <SelectItem key={m.id} value={m.name}>{m.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field label="Status">
-          <Select value={f.status} onValueChange={(v) => setF({ ...f, status: v as MemberStatus })}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>{memberStatuses.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
-          </Select>
-        </Field>
-      </div>
-      {err && <p className="text-xs text-destructive">{err}</p>}
-      <DialogFooter>
-        <Button type="button" variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" size="sm">{initial ? "Save changes" : "Add Member"}</Button>
-      </DialogFooter>
-    </form>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div className="space-y-1"><Label className="text-xs">{label}</Label>{children}</div>;
-}
-
-function MemberProfile({ m, onQr }: { m: MemberRecord; onQr: () => void }) {
-  const milestones = ["First visit", "Salvation", "Water baptism", "Membership class"];
+function MemberProfile({ m, onQr, onEdit }: { m: MemberRecord; onQr: () => void; onEdit: () => void }) {
+  const milestones = [{ label: "First visit", date: m.firstVisit }, { label: "Salvation", date: m.salvation }, { label: "Water baptism", date: m.waterBaptism }, { label: "Membership class", date: m.membershipClass }];
 
   return (
     <>
@@ -228,6 +178,7 @@ function MemberProfile({ m, onQr }: { m: MemberRecord; onQr: () => void }) {
             </div>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{m.memberNo}</p>
           </div>
+          <Button size="sm" variant="outline" onClick={onEdit}><Pencil className="h-4 w-4" /> Edit Profile</Button>
           <Button size="sm" variant="outline" onClick={onQr}><QrCode className="h-4 w-4" /> QR ID</Button>
         </div>
       </DialogHeader>
@@ -245,18 +196,19 @@ function MemberProfile({ m, onQr }: { m: MemberRecord; onQr: () => void }) {
             <ProfileSection title="Contact information">
               <ProfileField icon={Phone} label="Phone" value={m.phone} />
               <ProfileField icon={Mail} label="Email" value={m.email} />
-              <ProfileField icon={Home} label="Home address" value="Not recorded" />
-              <ProfileField icon={CalendarDays} label="Birthday" value="Not recorded" />
+              <ProfileField icon={Home} label="Home address" value={m.homeAddress} />
+              <ProfileField icon={CalendarDays} label="Birthday" value={m.birthday} />
+              <ProfileField label="Civil status" value={m.civilStatus} />
             </ProfileSection>
             <ProfileSection title="Church record">
               <ProfileField label="Member number" value={m.memberNo} mono />
               <ProfileField label="Status" value={m.status} />
-              <ProfileField label="Ministry" value={m.ministry} />
-              <ProfileField label="First visit" value="Not recorded" />
+              <ProfileField label="Ministry" value={normalizeMinistry(m.ministry)} blank />
+              <ProfileField label="First visit" value={m.firstVisit} />
             </ProfileSection>
             <ProfileSection title="Emergency contact">
-              <ProfileField label="Contact person" value="Not recorded" />
-              <ProfileField label="Phone" value="Not recorded" />
+              <ProfileField label="Contact person" value={m.emergencyContact} />
+              <ProfileField label="Phone" value={m.emergencyPhone} />
             </ProfileSection>
             <ProfileSection title="Attendance">
               <p className="text-xs text-muted-foreground">No attendance history recorded.</p>
@@ -266,11 +218,13 @@ function MemberProfile({ m, onQr }: { m: MemberRecord; onQr: () => void }) {
 
         <TabsContent value="family" className="mt-5">
           <ProfileSection title="Family & household">
-            <div className="flex min-h-36 flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-8 text-center">
+            <ProfileField label="Household" value={m.household} />
+            {m.familyNotes && <p className="whitespace-pre-wrap break-words text-sm">{m.familyNotes}</p>}
+            {!m.household && !m.familyNotes && <div className="flex min-h-36 flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-8 text-center">
               <Users className="h-5 w-5 text-muted-foreground" />
               <p className="text-sm font-medium">No family members linked</p>
               <p className="text-xs text-muted-foreground">Household relationships have not been recorded.</p>
-            </div>
+            </div>}
           </ProfileSection>
         </TabsContent>
 
@@ -278,12 +232,12 @@ function MemberProfile({ m, onQr }: { m: MemberRecord; onQr: () => void }) {
           <ProfileSection title="Spiritual milestones">
             <div className="divide-y">
               {milestones.map((milestone) => (
-                <div key={milestone} className="flex items-center justify-between gap-4 py-3 first:pt-0">
+                <div key={milestone.label} className="flex items-center justify-between gap-4 py-3 first:pt-0">
                   <div className="flex items-center gap-3">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-muted-foreground"><CalendarDays className="h-4 w-4" /></span>
-                    <span className="text-sm font-medium">{milestone}</span>
+                    <span className="text-sm font-medium">{milestone.label}</span>
                   </div>
-                  <span className="text-xs text-muted-foreground">Not recorded</span>
+                  <span className="text-xs text-muted-foreground">{milestone.date || "Not recorded"}</span>
                 </div>
               ))}
             </div>
@@ -292,10 +246,10 @@ function MemberProfile({ m, onQr }: { m: MemberRecord; onQr: () => void }) {
 
         <TabsContent value="pastoral" className="mt-5">
           <ProfileSection title="Pastoral care notes">
-            <div className="flex min-h-36 flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-8 text-center">
+            {m.pastoralNotes ? <p className="whitespace-pre-wrap break-words text-sm">{m.pastoralNotes}</p> : <div className="flex min-h-36 flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-8 text-center">
               <HeartHandshake className="h-5 w-5 text-muted-foreground" />
               <p className="text-sm font-medium">No pastoral notes on file</p>
-            </div>
+            </div>}
           </ProfileSection>
         </TabsContent>
       </Tabs>
@@ -312,12 +266,12 @@ function ProfileSection({ title, children }: { title: string; children: React.Re
   );
 }
 
-function ProfileField({ icon: Icon, label, value, mono = false }: { icon?: typeof Phone; label: string; value: string; mono?: boolean }) {
+function ProfileField({ icon: Icon, label, value, mono = false, blank = false }: { icon?: typeof Phone; label: string; value?: string | null | undefined; mono?: boolean; blank?: boolean }) {
   return (
     <div className="flex items-start gap-2.5 border-b py-2.5 last:border-b-0">
       {Icon && <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
       <dt className="w-28 shrink-0 text-xs text-muted-foreground">{label}</dt>
-      <dd className={`min-w-0 break-words text-xs font-medium ${mono ? "font-mono" : ""}`}>{value || "Not recorded"}</dd>
+      <dd className={`min-w-0 break-words text-xs font-medium ${mono ? "font-mono" : ""}`}>{value || (blank ? "" : "Not recorded")}</dd>
     </div>
   );
 }
@@ -326,18 +280,20 @@ function ProfileField({ icon: Icon, label, value, mono = false }: { icon?: typeo
 function buildCard(qr: HTMLCanvasElement, m: MemberRecord) {
   const c = document.createElement("canvas");
   c.width = 600; c.height = 760;
-  const g = c.getContext("2d")!;
-  g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = "#172B4D"; g.fillRect(0, 0, c.width, 70);
-  g.fillStyle = "#FFFFFF"; g.font = "600 22px Inter, sans-serif"; g.textAlign = "center";
+  const g = c.getContext("2d");
+  if (!g) throw new Error("Unable to create membership card");
+  const tokens = getComputedStyle(document.documentElement);
+  g.fillStyle = tokens.getPropertyValue("--card").trim(); g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = tokens.getPropertyValue("--primary").trim(); g.fillRect(0, 0, c.width, 70);
+  g.fillStyle = tokens.getPropertyValue("--card").trim(); g.font = "600 22px Inter, sans-serif"; g.textAlign = "center";
   g.fillText("OFFICIAL MEMBERSHIP ID", 300, 44);
   g.drawImage(qr, 100, 110, 400, 400);
-  g.fillStyle = "#202938"; g.font = "700 34px Inter, sans-serif";
+  g.fillStyle = tokens.getPropertyValue("--foreground").trim(); g.font = "700 34px Inter, sans-serif";
   g.fillText(`${m.firstName} ${m.lastName}`.toUpperCase(), 300, 580);
-  g.fillStyle = "#315EAB"; g.font = "600 26px monospace";
+  g.fillStyle = tokens.getPropertyValue("--brand").trim(); g.font = "600 26px monospace";
   g.fillText(m.memberNo, 300, 630);
-  g.fillStyle = "#737D8C"; g.font = "20px Inter, sans-serif";
-  g.fillText(m.ministry, 300, 670);
+  g.fillStyle = tokens.getPropertyValue("--muted-foreground").trim(); g.font = "20px Inter, sans-serif";
+  if (normalizeMinistry(m.ministry)) g.fillText(normalizeMinistry(m.ministry) ?? "", 300, 670);
   return c.toDataURL("image/png");
 }
 
@@ -364,7 +320,7 @@ function QrCard({ m }: { m: MemberRecord }) {
           <QRCodeCanvas ref={ref} value={m.memberNo} size={400} marginSize={1} style={{ width: 176, height: 176 }} />
           <p className="text-center text-sm font-bold uppercase">{m.firstName} {m.lastName}</p>
           <p className="font-mono text-xs text-primary">{m.memberNo}</p>
-          <p className="text-[11px] text-muted-foreground">{m.ministry}</p>
+          {normalizeMinistry(m.ministry) && <p className="text-center text-[11px] text-muted-foreground">{m.ministry}</p>}
         </div>
       </div>
       <div className="flex justify-center gap-2">

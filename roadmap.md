@@ -2,6 +2,8 @@
 
 Full UI/UX plan: see docs/ui-roadmap.md
 
+- [x] Expand membership Edit to match View tabs, support CRM fields and blank ministry, and verify changes in the profile (UI-only; changes reset on refresh).
+
 - [x] Save UI/UX plan as markdown (docs/ui-roadmap.md)
 - [x] Connect Turso database (src/lib/turso.server.ts, /api/turso-status health check) — connected, no tables yet
 - [ ] Create Turso schema (members, events, attendance, registrations, users/roles) and swap sample data in src/lib for real queries
