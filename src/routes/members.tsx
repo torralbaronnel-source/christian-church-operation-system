@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
-import { Download, Eye, Pencil, Plus, Printer, QrCode, Search, Trash2, Users } from "lucide-react";
+import { CalendarDays, Download, Eye, HeartHandshake, Home, Mail, Pencil, Phone, Plus, Printer, QrCode, Search, Trash2, Users } from "lucide-react";
 import { PageHeader, EmptyModule } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ministryDirectory } from "@/lib/ministry-directory";
 import { formatMemberNo, memberStatuses, sampleMembers, type MemberRecord, type MemberStatus } from "@/lib/member-directory";
 
@@ -125,15 +126,8 @@ function Page() {
       </Dialog>
 
       <Dialog open={mode?.kind === "view"} onOpenChange={(o) => !o && setMode(null)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>Member Profile</DialogTitle></DialogHeader>
-          {mode?.kind === "view" && (
-            <dl className="grid grid-cols-3 gap-y-2 text-[13px]">
-              {([["Member No.", mode.m.memberNo], ["Name", `${mode.m.firstName} ${mode.m.lastName}`], ["Phone", mode.m.phone], ["Email", mode.m.email], ["Ministry", mode.m.ministry], ["Status", mode.m.status]] as const).map(([k, v]) => (
-                <div key={k} className="contents"><dt className="text-xs text-muted-foreground">{k}</dt><dd className="col-span-2 font-medium">{v || "—"}</dd></div>
-              ))}
-            </dl>
-          )}
+        <DialogContent className="max-h-[88vh] max-w-4xl overflow-y-auto p-0">
+          {mode?.kind === "view" && <MemberProfile m={mode.m} onQr={() => setMode({ kind: "qr", m: mode.m })} />}
         </DialogContent>
       </Dialog>
 
@@ -215,6 +209,117 @@ function MemberForm({ initial, previewNo, onSave, onCancel }: { initial?: Member
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <div className="space-y-1"><Label className="text-xs">{label}</Label>{children}</div>;
+}
+
+function MemberProfile({ m, onQr }: { m: MemberRecord; onQr: () => void }) {
+  const milestones = ["First visit", "Salvation", "Water baptism", "Membership class"];
+
+  return (
+    <>
+      <DialogHeader className="border-b px-5 py-4 text-left">
+        <div className="flex flex-wrap items-center gap-3 pr-7">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-semibold text-primary">
+            {m.firstName[0]}{m.lastName[0]}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <DialogTitle className="text-base">{m.firstName} {m.lastName}</DialogTitle>
+              <Badge variant="outline" className={`text-[11px] ${statusTone[m.status]}`}>{m.status}</Badge>
+            </div>
+            <p className="mt-1 font-mono text-xs text-muted-foreground">{m.memberNo}</p>
+          </div>
+          <Button size="sm" variant="outline" onClick={onQr}><QrCode className="h-4 w-4" /> QR ID</Button>
+        </div>
+      </DialogHeader>
+
+      <Tabs defaultValue="overview" className="px-5 pb-5">
+        <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b bg-transparent p-0">
+          <TabsTrigger value="overview" className="rounded-none border-b-2 border-transparent px-3 py-2 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">Overview</TabsTrigger>
+          <TabsTrigger value="family" className="rounded-none border-b-2 border-transparent px-3 py-2 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">Family</TabsTrigger>
+          <TabsTrigger value="milestones" className="rounded-none border-b-2 border-transparent px-3 py-2 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">Spiritual Milestones</TabsTrigger>
+          <TabsTrigger value="pastoral" className="rounded-none border-b-2 border-transparent px-3 py-2 text-xs data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">Pastoral Notes</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="mt-5">
+          <div className="grid gap-x-10 gap-y-6 md:grid-cols-2">
+            <ProfileSection title="Contact information">
+              <ProfileField icon={Phone} label="Phone" value={m.phone} />
+              <ProfileField icon={Mail} label="Email" value={m.email} />
+              <ProfileField icon={Home} label="Home address" value="Not recorded" />
+              <ProfileField icon={CalendarDays} label="Birthday" value="Not recorded" />
+            </ProfileSection>
+            <ProfileSection title="Church record">
+              <ProfileField label="Member number" value={m.memberNo} mono />
+              <ProfileField label="Status" value={m.status} />
+              <ProfileField label="Ministry" value={m.ministry} />
+              <ProfileField label="First visit" value="Not recorded" />
+            </ProfileSection>
+            <ProfileSection title="Emergency contact">
+              <ProfileField label="Contact person" value="Not recorded" />
+              <ProfileField label="Phone" value="Not recorded" />
+            </ProfileSection>
+            <ProfileSection title="Attendance">
+              <p className="text-xs text-muted-foreground">No attendance history recorded.</p>
+            </ProfileSection>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="family" className="mt-5">
+          <ProfileSection title="Family & household">
+            <div className="flex min-h-36 flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-8 text-center">
+              <Users className="h-5 w-5 text-muted-foreground" />
+              <p className="text-sm font-medium">No family members linked</p>
+              <p className="text-xs text-muted-foreground">Household relationships have not been recorded.</p>
+            </div>
+          </ProfileSection>
+        </TabsContent>
+
+        <TabsContent value="milestones" className="mt-5">
+          <ProfileSection title="Spiritual milestones">
+            <div className="divide-y">
+              {milestones.map((milestone) => (
+                <div key={milestone} className="flex items-center justify-between gap-4 py-3 first:pt-0">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-muted-foreground"><CalendarDays className="h-4 w-4" /></span>
+                    <span className="text-sm font-medium">{milestone}</span>
+                  </div>
+                  <span className="text-xs text-muted-foreground">Not recorded</span>
+                </div>
+              ))}
+            </div>
+          </ProfileSection>
+        </TabsContent>
+
+        <TabsContent value="pastoral" className="mt-5">
+          <ProfileSection title="Pastoral care notes">
+            <div className="flex min-h-36 flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-8 text-center">
+              <HeartHandshake className="h-5 w-5 text-muted-foreground" />
+              <p className="text-sm font-medium">No pastoral notes on file</p>
+            </div>
+          </ProfileSection>
+        </TabsContent>
+      </Tabs>
+    </>
+  );
+}
+
+function ProfileSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function ProfileField({ icon: Icon, label, value, mono = false }: { icon?: typeof Phone; label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="flex items-start gap-2.5 border-b py-2.5 last:border-b-0">
+      {Icon && <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+      <dt className="w-28 shrink-0 text-xs text-muted-foreground">{label}</dt>
+      <dd className={`min-w-0 break-words text-xs font-medium ${mono ? "font-mono" : ""}`}>{value || "Not recorded"}</dd>
+    </div>
+  );
 }
 
 /** Renders a card image (QR + name below + number) for PNG download/print. */
