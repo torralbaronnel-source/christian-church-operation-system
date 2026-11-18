@@ -10,6 +10,8 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
+  ShieldCheck,
   Users,
   Wallet,
   X,
@@ -20,7 +22,12 @@ import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/com
 import { ministryDirectory } from "@/lib/ministry-directory";
 import { financeSections } from "@/lib/finance-sections";
 
-type FixedRoute = "/" | "/events" | "/members" | "/certificates";
+type FixedRoute = "/" | "/events" | "/members" | "/certificates" | "/users-roles" | "/settings";
+
+const systemLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
+  { to: "/users-roles", label: "Users & Roles", icon: ShieldCheck },
+  { to: "/settings", label: "Settings", icon: Settings },
+];
 
 const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
   { to: "/events", label: "Schedule an Event", icon: CalendarDays },
@@ -157,6 +164,26 @@ function Navigation({
           ))}
         </div>
       </div>
+
+      <div className="mt-5">
+        {!collapsed && (
+          <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase text-muted-foreground">System</p>
+        )}
+        <div className="space-y-0.5">
+          {systemLinks.map(({ to, label, icon: Icon }) => (
+            <Link
+              key={to}
+              to={to}
+              onClick={onNavigate}
+              title={collapsed ? label : undefined}
+              className={itemClass(activePath === to)}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              {!collapsed && <span className="truncate">{label}</span>}
+            </Link>
+          ))}
+        </div>
+      </div>
     </nav>
   );
 }
@@ -169,7 +196,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const currentMinistry = ministryDirectory.find((ministry) => pathname === `/ministries/${ministry.id}`);
   const currentLabel = currentMinistry?.name ??
     (administrationLinks.find((item) => item.to === pathname)?.label ??
-      (pathname === "/finance" ? "Finance" : pathname === "/" ? "Dashboard" : pathname === "/ministries" ? "Ministries" : "Page"));
+      (systemLinks.find((item) => item.to === pathname)?.label ??
+        (pathname === "/finance" ? "Finance" : pathname === "/" ? "Dashboard" : pathname === "/ministries" ? "Ministries" : "Page")));
 
   return (
     <div className="flex min-h-screen w-full bg-background">

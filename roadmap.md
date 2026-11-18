@@ -10,7 +10,9 @@ Full UI/UX plan: see docs/ui-roadmap.md
 - [ ] Phase 1 — Foundation (top bar, quick search, shared table/badges, mobile menu)
 - [ ] Phase 2 — Members (profile panel, add/edit form, row actions)
 - [ ] Phase 3 — Registrations & approvals
-- [ ] Phase 6 — Users, roles & audit
+- [x] Member Title/Position + Serving Title fields (form, directory, profile, QR card)
+- [x] Users & Roles module UI (custom roles, read/write/delete permission matrix per module; in-memory, resets on refresh)
+- [ ] Phase 6 — Users, roles & audit (user accounts table, invite flow, audit log)
 - [ ] Phase 4 — Events & attendance polish
 - [ ] Phase 5 — Reports
 - [ ] Phase 7 — Quality pass

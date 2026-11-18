@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatMemberNo, normalizeMinistry, updateMemberRecord, sampleMembers, type MemberRecord, type MemberStatus } from "@/lib/member-directory";
+import { formatMemberNo, fullName, normalizeMinistry, updateMemberRecord, sampleMembers, type MemberRecord, type MemberStatus } from "@/lib/member-directory";
 
 export const Route = createFileRoute("/members")({
   head: () => ({
@@ -92,7 +92,7 @@ function Page() {
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-2">
                         <div className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-[11px] font-semibold text-primary">{m.firstName[0]}{m.lastName[0]}</div>
-                        <span className="font-medium">{m.firstName} {m.lastName}</span>
+                        <span className="font-medium">{fullName(m)}</span>
                       </div>
                     </td>
                     <td className="px-3 py-2 text-xs text-muted-foreground"><div>{m.phone}</div><div>{m.email}</div></td>
@@ -140,7 +140,7 @@ function Page() {
           <AlertDialogHeader>
             <AlertDialogTitle>Remove this member?</AlertDialogTitle>
             <AlertDialogDescription>
-              {mode?.kind === "remove" && `${mode.m.firstName} ${mode.m.lastName} (${mode.m.memberNo}) will be removed from the list. Their permanent number will not be reused.`}
+              {mode?.kind === "remove" && `${fullName(mode.m)} (${mode.m.memberNo}) will be removed from the list. Their permanent number will not be reused.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -173,7 +173,7 @@ function MemberProfile({ m, onQr, onEdit }: { m: MemberRecord; onQr: () => void;
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <DialogTitle className="text-base">{m.firstName} {m.lastName}</DialogTitle>
+              <DialogTitle className="text-base">{fullName(m)}</DialogTitle>
               <Badge variant="outline" className={`text-[11px] ${statusTone[m.status]}`}>{m.status}</Badge>
             </div>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{m.memberNo}</p>
@@ -203,7 +203,9 @@ function MemberProfile({ m, onQr, onEdit }: { m: MemberRecord; onQr: () => void;
             <ProfileSection title="Church record">
               <ProfileField label="Member number" value={m.memberNo} mono />
               <ProfileField label="Status" value={m.status} />
+              <ProfileField label="Title / Position" value={m.title} blank />
               <ProfileField label="Ministry" value={normalizeMinistry(m.ministry)} blank />
+              <ProfileField label="Serving title" value={m.servingTitle} blank />
               <ProfileField label="First visit" value={m.firstVisit} />
             </ProfileSection>
             <ProfileSection title="Emergency contact">
@@ -289,11 +291,12 @@ function buildCard(qr: HTMLCanvasElement, m: MemberRecord) {
   g.fillText("OFFICIAL MEMBERSHIP ID", 300, 44);
   g.drawImage(qr, 100, 110, 400, 400);
   g.fillStyle = tokens.getPropertyValue("--foreground").trim(); g.font = "700 34px Inter, sans-serif";
-  g.fillText(`${m.firstName} ${m.lastName}`.toUpperCase(), 300, 580);
+  g.fillText(fullName(m).toUpperCase(), 300, 580);
   g.fillStyle = tokens.getPropertyValue("--brand").trim(); g.font = "600 26px monospace";
   g.fillText(m.memberNo, 300, 630);
   g.fillStyle = tokens.getPropertyValue("--muted-foreground").trim(); g.font = "20px Inter, sans-serif";
   if (normalizeMinistry(m.ministry)) g.fillText(normalizeMinistry(m.ministry) ?? "", 300, 670);
+  if (m.servingTitle) g.fillText(m.servingTitle, 300, 700);
   return c.toDataURL("image/png");
 }
 
@@ -318,9 +321,10 @@ function QrCard({ m }: { m: MemberRecord }) {
         <div className="bg-primary py-2 text-center text-[11px] font-semibold tracking-wide text-primary-foreground">OFFICIAL MEMBERSHIP ID</div>
         <div className="flex flex-col items-center gap-2 p-4">
           <QRCodeCanvas ref={ref} value={m.memberNo} size={400} marginSize={1} style={{ width: 176, height: 176 }} />
-          <p className="text-center text-sm font-bold uppercase">{m.firstName} {m.lastName}</p>
+          <p className="text-center text-sm font-bold uppercase">{fullName(m)}</p>
           <p className="font-mono text-xs text-primary">{m.memberNo}</p>
           {normalizeMinistry(m.ministry) && <p className="text-center text-[11px] text-muted-foreground">{m.ministry}</p>}
+          {m.servingTitle && <p className="text-center text-[11px] text-muted-foreground">{m.servingTitle}</p>}
         </div>
       </div>
       <div className="flex justify-center gap-2">
