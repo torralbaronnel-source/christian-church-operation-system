@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
-import { CalendarDays, Download, Eye, HeartHandshake, Home, Mail, Pencil, Phone, Plus, Printer, QrCode, Search, Trash2, Users } from "lucide-react";
+import { CalendarDays, Download, Eye, HeartHandshake, Home, Link2, Mail, Pencil, Phone, Plus, Printer, QrCode, Search, Trash2, Users } from "lucide-react";
 import { PageHeader, EmptyModule } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -197,6 +197,7 @@ function MemberProfile({ m, onQr, onEdit }: { m: MemberRecord; onQr: () => void;
               <ProfileField icon={Phone} label="Phone" value={m.phone} />
               <ProfileField icon={Mail} label="Email" value={m.email} />
               <ProfileField icon={Home} label="Home address" value={m.homeAddress} />
+              <ProfileField icon={Link2} label="Social media" value={m.socialMedia} />
               <ProfileField icon={CalendarDays} label="Birthday" value={m.birthday} />
               <ProfileField label="Civil status" value={m.civilStatus} />
             </ProfileSection>

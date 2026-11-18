@@ -16,6 +16,12 @@ dist-ssr
 .nitro
 *.local
 
+# Secrets: never commit environment files (keep a .env.example if you need to share the keys)
+.env
+.env.*
+*.env
+!.env.example
+
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
@@ -30,3 +36,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# HORMACHUELOS: the AI's notes about this project stay on this PC
+.hormachuelos/memory.md

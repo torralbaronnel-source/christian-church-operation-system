@@ -47,7 +47,7 @@ export function MemberProfileForm({ initial, previewNo, onSave, onCancel }: { in
           </TabsList></div>
           <TabsContent value="overview" className="mt-5 space-y-6">
             <section className="space-y-3"><h3 className="text-sm font-semibold">Personal information</h3><div className="grid gap-3 sm:grid-cols-2">{field("firstName", "First name *")}{field("lastName", "Last name *")}{field("birthday", "Birthday", "date")}{field("civilStatus", "Civil status")}</div></section>
-            <section className="space-y-3"><h3 className="text-sm font-semibold">Contact information</h3><div className="grid gap-3 sm:grid-cols-2">{field("phone", "Phone", "tel")}{field("email", "Email", "email")}<div className="sm:col-span-2">{field("homeAddress", "Home address")}</div></div></section>
+            <section className="space-y-3"><h3 className="text-sm font-semibold">Contact information</h3><div className="grid gap-3 sm:grid-cols-2">{field("phone", "Phone", "tel")}{field("email", "Email", "email")}<div className="sm:col-span-2">{field("homeAddress", "Home address")}</div>{field("socialMedia", "Social media link")}</div></section>
             <section className="space-y-3"><h3 className="text-sm font-semibold">Church record</h3><div className="grid gap-3 sm:grid-cols-2">
               {field("title", "Title / Position (e.g. Ptr., Elder, Deacon)")}
               {field("servingTitle", "Serving title (role in ministry)")}

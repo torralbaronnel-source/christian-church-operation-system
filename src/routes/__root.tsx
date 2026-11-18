@@ -123,11 +123,13 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isMarketing = pathname === "/platform";
+  // Platform-level pages bring their own full-screen frame, not the church app shell.
+  const isPlatformLevel = pathname === "/platform" || pathname === "/dev" || pathname.startsWith("/dev/");
 
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      {isMarketing ? (
+      {isPlatformLevel ? (
         <Outlet />
       ) : (
         <AppShell>

@@ -12,6 +12,7 @@ export type MemberRecord = {
   ministry: string | null;
   status: MemberStatus;
   homeAddress?: string;
+  socialMedia?: string;
   birthday?: string;
   civilStatus?: string;
   emergencyContact?: string;

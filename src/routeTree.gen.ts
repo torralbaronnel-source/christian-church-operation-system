@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AttendanceRouteImport } from './routes/attendance'
 import { Route as CertificatesRouteImport } from './routes/certificates'
+import { Route as DevRouteImport } from './routes/dev'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as FinanceRouteImport } from './routes/finance'
 import { Route as MembersRouteImport } from './routes/members'
@@ -20,6 +21,8 @@ import { Route as PastoralCareRouteImport } from './routes/pastoral-care'
 import { Route as PlatformRouteImport } from './routes/platform'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as UsersRolesRouteImport } from './routes/users-roles'
+import { Route as ApiSplatRouteImport } from './routes/api/$'
+import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiTursoStatusRouteImport } from './routes/api/turso-status'
 import { Route as MinistriesMinistryIdRouteImport } from './routes/ministries_.$ministryId'
 
@@ -36,6 +39,11 @@ const AttendanceRoute = AttendanceRouteImport.update({
 const CertificatesRoute = CertificatesRouteImport.update({
   id: '/certificates',
   path: '/certificates',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DevRoute = DevRouteImport.update({
+  id: '/dev',
+  path: '/dev',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EventsRoute = EventsRouteImport.update({
@@ -78,6 +86,16 @@ const UsersRolesRoute = UsersRolesRouteImport.update({
   path: '/users-roles',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSplatRoute = ApiSplatRouteImport.update({
+  id: '/api/$',
+  path: '/api/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTursoStatusRoute = ApiTursoStatusRouteImport.update({
   id: '/api/turso-status',
   path: '/api/turso-status',
@@ -93,6 +111,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/attendance': typeof AttendanceRoute
   '/certificates': typeof CertificatesRoute
+  '/dev': typeof DevRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
   '/members': typeof MembersRoute
@@ -101,6 +120,8 @@ export interface FileRoutesByFullPath {
   '/platform': typeof PlatformRoute
   '/settings': typeof SettingsRoute
   '/users-roles': typeof UsersRolesRoute
+  '/api/$': typeof ApiSplatRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
   '/ministries/$ministryId': typeof MinistriesMinistryIdRoute
 }
@@ -108,6 +129,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/attendance': typeof AttendanceRoute
   '/certificates': typeof CertificatesRoute
+  '/dev': typeof DevRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
   '/members': typeof MembersRoute
@@ -116,6 +138,8 @@ export interface FileRoutesByTo {
   '/platform': typeof PlatformRoute
   '/settings': typeof SettingsRoute
   '/users-roles': typeof UsersRolesRoute
+  '/api/$': typeof ApiSplatRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
   '/ministries/$ministryId': typeof MinistriesMinistryIdRoute
 }
@@ -124,6 +148,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/attendance': typeof AttendanceRoute
   '/certificates': typeof CertificatesRoute
+  '/dev': typeof DevRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
   '/members': typeof MembersRoute
@@ -132,6 +157,8 @@ export interface FileRoutesById {
   '/platform': typeof PlatformRoute
   '/settings': typeof SettingsRoute
   '/users-roles': typeof UsersRolesRoute
+  '/api/$': typeof ApiSplatRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/turso-status': typeof ApiTursoStatusRoute
   '/ministries_/$ministryId': typeof MinistriesMinistryIdRoute
 }
@@ -141,6 +168,7 @@ export interface FileRouteTypes {
     | '/'
     | '/attendance'
     | '/certificates'
+    | '/dev'
     | '/events'
     | '/finance'
     | '/members'
@@ -149,6 +177,8 @@ export interface FileRouteTypes {
     | '/platform'
     | '/settings'
     | '/users-roles'
+    | '/api/$'
+    | '/api/health'
     | '/api/turso-status'
     | '/ministries/$ministryId'
   fileRoutesByTo: FileRoutesByTo
@@ -156,6 +186,7 @@ export interface FileRouteTypes {
     | '/'
     | '/attendance'
     | '/certificates'
+    | '/dev'
     | '/events'
     | '/finance'
     | '/members'
@@ -164,6 +195,8 @@ export interface FileRouteTypes {
     | '/platform'
     | '/settings'
     | '/users-roles'
+    | '/api/$'
+    | '/api/health'
     | '/api/turso-status'
     | '/ministries/$ministryId'
   id:
@@ -171,6 +204,7 @@ export interface FileRouteTypes {
     | '/'
     | '/attendance'
     | '/certificates'
+    | '/dev'
     | '/events'
     | '/finance'
     | '/members'
@@ -179,6 +213,8 @@ export interface FileRouteTypes {
     | '/platform'
     | '/settings'
     | '/users-roles'
+    | '/api/$'
+    | '/api/health'
     | '/api/turso-status'
     | '/ministries_/$ministryId'
   fileRoutesById: FileRoutesById
@@ -187,6 +223,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AttendanceRoute: typeof AttendanceRoute
   CertificatesRoute: typeof CertificatesRoute
+  DevRoute: typeof DevRoute
   EventsRoute: typeof EventsRoute
   FinanceRoute: typeof FinanceRoute
   MembersRoute: typeof MembersRoute
@@ -195,6 +232,8 @@ export interface RootRouteChildren {
   PlatformRoute: typeof PlatformRoute
   SettingsRoute: typeof SettingsRoute
   UsersRolesRoute: typeof UsersRolesRoute
+  ApiSplatRoute: typeof ApiSplatRoute
+  ApiHealthRoute: typeof ApiHealthRoute
   ApiTursoStatusRoute: typeof ApiTursoStatusRoute
   MinistriesMinistryIdRoute: typeof MinistriesMinistryIdRoute
 }
@@ -220,6 +259,13 @@ declare module '@tanstack/react-router' {
       path: '/certificates'
       fullPath: '/certificates'
       preLoaderRoute: typeof CertificatesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dev': {
+      id: '/dev'
+      path: '/dev'
+      fullPath: '/dev'
+      preLoaderRoute: typeof DevRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/events': {
@@ -278,6 +324,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UsersRolesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/$': {
+      id: '/api/$'
+      path: '/api/$'
+      fullPath: '/api/$'
+      preLoaderRoute: typeof ApiSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/turso-status': {
       id: '/api/turso-status'
       path: '/api/turso-status'
@@ -299,6 +359,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AttendanceRoute: AttendanceRoute,
   CertificatesRoute: CertificatesRoute,
+  DevRoute: DevRoute,
   EventsRoute: EventsRoute,
   FinanceRoute: FinanceRoute,
   MembersRoute: MembersRoute,
@@ -307,6 +368,8 @@ const rootRouteChildren: RootRouteChildren = {
   PlatformRoute: PlatformRoute,
   SettingsRoute: SettingsRoute,
   UsersRolesRoute: UsersRolesRoute,
+  ApiSplatRoute: ApiSplatRoute,
+  ApiHealthRoute: ApiHealthRoute,
   ApiTursoStatusRoute: ApiTursoStatusRoute,
   MinistriesMinistryIdRoute: MinistriesMinistryIdRoute,
 }

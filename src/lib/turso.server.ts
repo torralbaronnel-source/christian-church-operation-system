@@ -7,8 +7,15 @@ let cached: Client | undefined;
 export function getTurso(): Client {
   if (cached) return cached;
 
-  const rawUrl = process.env["URL_DATABASE"];
-  const authToken = process.env["TORSO_DATABASE_TOKEN"];
+  // Accept both the legacy names and the ones used in .env.txt.
+  // Values copied from a .env file often keep their surrounding quotes, so trim them.
+  const envValue = (name: string) => {
+    const raw = process.env[name];
+    if (!raw) return undefined;
+    return raw.trim().replace(/"/g, "").replace(/'/g, "") || undefined;
+  };
+  const rawUrl = envValue("URL_DATABASE") ?? envValue("TURSO_DATABASE_URL");
+  const authToken = envValue("TORSO_DATABASE_TOKEN") ?? envValue("TURSO_AUTH_TOKEN");
   if (!rawUrl || !authToken) {
     throw new Error("Turso credentials are not configured (URL_DATABASE / TORSO_DATABASE_TOKEN).");
   }
