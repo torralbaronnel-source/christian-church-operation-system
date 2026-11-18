@@ -17,5 +17,7 @@ Full UI/UX plan: see docs/ui-roadmap.md
 - [ ] Phase 5 — Reports
 - [ ] Phase 7 — Quality pass
 
+- [x] Finance module (docs plan in chat): funds & accounts, offering batches with the 2-counter rule, donations into restricted funds, expense request → approve → disburse → void with segregation of duties and audit trail, ledger with running balance, budgets with colour warnings, reports and finance-duty assignments (src/features/finance, real Turso tables)
+
 - [x] Apply Church OS design system (fresh shell + modules) (docs/church-os-design-spec.md): Inter, navy palette, grouped sidebar
 - [x] UI-first sidebar structure and reusable ministry hub (frontend sample/empty states only; no database or access-control logic)

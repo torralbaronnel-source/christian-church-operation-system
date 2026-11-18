@@ -6,7 +6,15 @@
 import { z } from "zod";
 import type { ChurchStatus } from "./church-directory";
 
-export const devSections = ["overview", "churches", "admins", "domains", "themes"] as const;
+export const devSections = [
+  "overview",
+  "churches",
+  "admins",
+  "people",
+  "domains",
+  "themes",
+  "audit",
+] as const;
 export type DevSection = (typeof devSections)[number];
 
 export const devStatusFilters = ["all", "active", "pending", "suspended"] as const;
@@ -18,6 +26,13 @@ export const devSearchSchema = z.object({
   q: z.string().catch(""),
   status: z.enum(devStatusFilters).catch("all"),
   church: z.string().catch(""),
+  // People Desk state
+  pplStatus: z.enum(["all", "active", "invited", "suspended"]).catch("all"),
+  pplRole: z.string().catch("all"),
+  pplChurch: z.string().catch(""),
+  person: z.string().catch(""),
+  // Audit log state
+  auditAction: z.enum(["all", "create", "update", "delete"]).catch("all"),
 });
 
 export type DevSearch = z.infer<typeof devSearchSchema>;
@@ -26,16 +41,20 @@ export const sectionTitles: Record<DevSection, string> = {
   overview: "Overview",
   churches: "Churches",
   admins: "Admins",
+  people: "People Desk",
   domains: "Domains & DNS",
   themes: "Branding",
+  audit: "Audit log",
 };
 
 export const sectionBlurbs: Record<DevSection, string> = {
   overview: "The whole platform at a glance — tenants, admins and billing-ready modules.",
   churches: "Every church running on CCOS. Open one to edit its domain, branding and modules.",
   admins: "Who was provisioned for each church. Credentials live in WorkOS, never in Turso.",
+  people: "Admins, pastors, staff and volunteers across every church — roles and status only.",
   domains: "Free subdomains, custom domains and the DNS records each church must publish.",
   themes: "White-label each church: logo, favicon, colours and portal identity.",
+  audit: "Every change made in this console, with before and after snapshots.",
 };
 
 /** Filter the tenant list by the search box and the status chip row. */

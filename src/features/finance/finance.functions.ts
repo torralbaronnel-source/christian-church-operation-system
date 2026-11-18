@@ -1,0 +1,193 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { loadFinance } from "./finance.server";
+import type { FinanceSnapshot } from "./finance-directory";
+
+// Client-callable server functions for the Church Finance module.
+// They validate input only; database work stays in finance.server.ts.
+// Money arrives as a decimal string ("1250.50") and is validated there.
+
+export const loadFinanceFn = createServerFn({ method: "GET" })
+  .inputValidator((data: unknown) =>
+    z.object({ churchId: z.string().min(1).nullish() }).catch({ churchId: undefined }).parse(data ?? {}),
+  )
+  .handler(async ({ data }): Promise<FinanceSnapshot> => loadFinance(data.churchId));
+
+const churchRef = z.string().min(1).nullish();
+
+const newBatch = z.object({
+  serviceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a service date."),
+  serviceCategory: z.string().min(1, "Choose the service."),
+  counter1: z.string().trim().min(1, "Name the first counter."),
+  counter2: z.string().trim().min(1, "Name the second counter."),
+  lines: z.array(z.object({ value: z.number().int().min(1), count: z.number().int().min(0).max(9999) })).max(20),
+  onlineMinor: z.number().int().min(0).default(0),
+  checksMinor: z.number().int().min(0).default(0),
+  notes: z.string().optional(),
+  churchId: churchRef,
+});
+
+export const createBatchFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => newBatch.parse(data))
+  .handler(async ({ data }) => {
+    const { createBatch } = await import("./finance.server");
+    return createBatch(data);
+  });
+
+export const lockBatchFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => z.object({ id: z.string().min(1) }).parse(data))
+  .handler(async ({ data }) => {
+    const { lockBatch } = await import("./finance.server");
+    return lockBatch(data.id);
+  });
+
+const newDonation = z.object({
+  campaign: z.string().min(1, "Choose a campaign."),
+  donorName: z.string().optional(),
+  anonymous: z.boolean().default(false),
+  method: z.enum(["cash", "bank-transfer", "check", "gcash", "maya", "in-kind"]),
+  reference: z.string().optional(),
+  amount: z.string().min(1, "Enter an amount."),
+  receivedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date received."),
+  fundId: z.string().optional(),
+  notes: z.string().optional(),
+  churchId: churchRef,
+});
+
+export const createDonationFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => newDonation.parse(data))
+  .handler(async ({ data }) => {
+    const { createDonation } = await import("./finance.server");
+    return createDonation(data);
+  });
+
+const newExpense = z.object({
+  payee: z.string().trim().min(1, "Enter who is being paid."),
+  purpose: z.string().trim().min(1, "Describe the expense."),
+  category: z.string().min(1, "Choose a budget category."),
+  amount: z.string().min(1, "Enter an amount."),
+  requestedBy: z.string().trim().min(1, "Name the requester."),
+  fundId: z.string().optional(),
+  attachmentUrl: z.string().optional(),
+  churchId: churchRef,
+});
+
+export const createExpenseFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => newExpense.parse(data))
+  .handler(async ({ data }) => {
+    const { createExpense } = await import("./finance.server");
+    return createExpense(data);
+  });
+
+export const approveExpenseFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z.object({ id: z.string().min(1), approver: z.string().trim().min(1, "Name the approver.") }).parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { approveExpense } = await import("./finance.server");
+    return approveExpense(data.id, data.approver);
+  });
+
+export const secondApprovalFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z.object({ id: z.string().min(1), approver: z.string().trim().min(1, "Name the second approver.") }).parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { approveExpenseAsSecond } = await import("./finance.server");
+    return approveExpenseAsSecond(data.id, data.approver);
+  });
+
+export const rejectExpenseFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        id: z.string().min(1),
+        approver: z.string().trim().min(1, "Name the approver."),
+        reason: z.string().trim().min(5, "A rejection needs a comment of at least 5 characters."),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { rejectExpense } = await import("./finance.server");
+    return rejectExpense(data.id, data.approver, data.reason);
+  });
+
+export const disburseExpenseFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        id: z.string().min(1),
+        method: z.enum(["check", "petty-cash", "bank-transfer"]),
+        checkNo: z.string().optional(),
+        accountId: z.string().optional(),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { disburseExpense } = await import("./finance.server");
+    return disburseExpense(data.id, { method: data.method, checkNo: data.checkNo, accountId: data.accountId });
+  });
+
+export const voidExpenseFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        id: z.string().min(1),
+        reason: z.string().trim().min(5, "A void needs a reason of at least 5 characters."),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { voidExpense } = await import("./finance.server");
+    return voidExpense(data.id, data.reason);
+  });
+
+export const createAccountFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        name: z.string().trim().min(1, "Give the account a name."),
+        kind: z.enum(["bank", "petty-cash", "e-wallet"]),
+        fundId: z.string().optional(),
+        openingBalance: z.string().optional(),
+        churchId: churchRef,
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { createAccount } = await import("./finance.server");
+    return createAccount(data);
+  });
+
+export const createBudgetFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        department: z.string().trim().min(1, "Choose a department."),
+        period: z.string().trim().min(1, "Choose a period."),
+        approved: z.string().min(1, "Enter the approved amount."),
+        churchId: churchRef,
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { createBudget } = await import("./finance.server");
+    return createBudget(data);
+  });
+
+export const saveAssignmentFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        fullName: z.string().trim().min(1, "Enter the person's name."),
+        email: z.string().email().optional().or(z.literal("")),
+        roleSlug: z.string().min(1, "Choose a finance role."),
+        permissions: z.record(z.string(), z.boolean()),
+        churchId: churchRef,
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { saveAssignment } = await import("./finance.server");
+    return saveAssignment({ ...data, email: data.email || undefined });
+  });

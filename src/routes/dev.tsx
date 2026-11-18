@@ -23,6 +23,17 @@ import type { ChurchPatch, ChurchRecord } from "@/lib/church-directory";
 import type { WizardDraft } from "@/components/dev/ProvisionWizard";
 import { getDevAccess, unlockDevPortal } from "@/lib/dev-portal.functions";
 import { createChurchFn, inviteChurchAdminFn, listChurchesFn, updateChurchFn } from "@/lib/churches.functions";
+import { PeopleDesk } from "@/features/people/PeopleDesk";
+import { AuditLogSection } from "@/features/audit-log/AuditLogSection";
+import type { PersonChange, PersonInput, PersonRecord } from "@/features/people/people-directory";
+import type { AuditEntry } from "@/features/audit-log/audit-directory";
+import {
+  createPersonFn,
+  deletePersonFn,
+  listPeopleFn,
+  updatePersonFn,
+} from "@/features/people/people.functions";
+import { listAuditEntriesFn } from "@/features/audit-log/audit.functions";
 
 const title = "CCOS Console — Developer & Super Admin";
 const desc =
@@ -49,6 +60,8 @@ function DevConsole() {
   const [access, setAccess] = useState<{ enforced: boolean } | null>(null);
   const [unlocked, setUnlocked] = useState(false);
   const [churches, setChurches] = useState<ChurchRecord[] | null>(null);
+  const [people, setPeople] = useState<PersonRecord[] | null>(null);
+  const [auditEntries, setAuditEntries] = useState<AuditEntry[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [inviteFor, setInviteFor] = useState<ChurchRecord | null>(null);
@@ -74,10 +87,28 @@ function DevConsole() {
         setChurches(rows);
       })
       .catch(() => live && setNotice("Could not load churches from the database."));
+    listPeopleFn()
+      .then((rows) => live && setPeople(rows))
+      .catch(() => live && setNotice("Could not load people from the database."));
+    refreshAudit(live);
     return () => {
       live = false;
     };
   }, [canLoad]);
+
+  // After the finance module is used, the console audit tab should show it too.
+  useEffect(() => {
+    if (!canLoad) return;
+    if (search.section !== "audit") return;
+    refreshAudit();
+  }, [canLoad, search.section]);
+
+  // The audit trail is refreshed after every write, so the log matches the rows.
+  function refreshAudit(live = true) {
+    listAuditEntriesFn()
+      .then((rows) => live && setAuditEntries(rows))
+      .catch(() => live && setNotice("Could not load the audit log."));
+  }
 
   // URL is the source of truth for section, search and filters.
   function patchSearch(patch: Partial<DevSearch>) {
@@ -124,6 +155,37 @@ function DevConsole() {
       setNotice(result.error);
     }
     return result.ok ? { ok: true } : { ok: false, error: result.error };
+  }
+
+  async function createPerson(input: PersonInput): Promise<{ ok: boolean; error?: string }> {
+    const result = await createPersonFn({ data: input });
+    if (!result.ok) return { ok: false, error: result.error };
+    setPeople((list) => [...(list ?? []), result.person]);
+    setNotice(result.warning ?? null);
+    refreshAudit();
+    return { ok: true };
+  }
+
+  async function updatePerson(id: string, changes: PersonChange): Promise<{ ok: boolean; error?: string }> {
+    const result = await updatePersonFn({ data: { id, changes } });
+    if (!result.ok) return { ok: false, error: result.error };
+    setPeople((list) => (list ?? []).map((person) => (person.id === id ? result.person : person)));
+    setNotice(result.warning ?? null);
+    refreshAudit();
+    return { ok: true };
+  }
+
+  async function deletePerson(id: string): Promise<{ ok: boolean; error?: string }> {
+    const result = await deletePersonFn({ data: { id } });
+    if (!result.ok) {
+      const message = result.error ?? "Could not delete the person.";
+      setNotice(message);
+      return { ok: false, error: message };
+    }
+    setPeople((list) => (list ?? []).filter((person) => person.id !== id));
+    if (search.person === id) patchSearch({ person: "" });
+    refreshAudit();
+    return { ok: true };
   }
 
   if (!access) {
@@ -205,6 +267,22 @@ function DevConsole() {
           onOpen={(churchId) => patchSearch({ section: "churches", church: churchId })}
           onInvite={(church) => setInviteFor(church)}
         />
+      )}
+
+      {section === "people" && people && (
+        <PeopleDesk
+          people={people}
+          churches={churches}
+          search={search}
+          onSearch={patchSearch}
+          onCreate={createPerson}
+          onUpdate={updatePerson}
+          onDelete={deletePerson}
+        />
+      )}
+
+      {section === "audit" && auditEntries && (
+        <AuditLogSection entries={auditEntries} search={search} onSearch={patchSearch} />
       )}
 
       {section === "domains" && (

@@ -13,6 +13,7 @@ import {
   type ChurchStatus,
 } from "./church-directory";
 import { createWorkosOrganization, inviteAdmin } from "./workos.server";
+import { saveChurchDomain } from "./church-domains.server";
 
 // Server-only database work for the platform `/dev` portal.
 // The `churches` table is the single source of truth: the page reads rows from
@@ -84,6 +85,11 @@ function toRecord(row: ChurchRow, admins: ChurchAdminRecord[]): ChurchRecord {
     legalName: row.legalName ?? undefined,
     country: row.country ?? undefined,
     customDomain: row.customDomain ?? undefined,
+    domainProvider: row.domainProvider ?? undefined,
+    hostnameId: row.hostnameId ?? undefined,
+    dnsStatus: row.dnsStatus,
+    sslStatus: row.sslStatus,
+    domainVerifiedAt: row.domainVerifiedAt ?? undefined,
     faviconUrl: row.faviconUrl ?? undefined,
     logoUrl: row.logoUrl ?? undefined,
     primaryColor: row.primaryColor,
@@ -110,6 +116,11 @@ function friendlyError(error: unknown): string {
     return "That domain is already attached to another church.";
   }
   return "Could not save to the database. Try again.";
+}
+
+/** Church row + admins → the record the console and the UI use. */
+export function toChurchRecord(row: ChurchRow, admins: ChurchAdminRecord[]): ChurchRecord {
+  return toRecord(row, admins);
 }
 
 /** Every church in the platform with its provisioned admins, oldest first. */
@@ -269,6 +280,21 @@ export async function updateChurch(id: string, changes: ChurchChange): Promise<C
     if (changes.enabledModules !== undefined) set.enabledModules = JSON.stringify(changes.enabledModules);
     if (changes.status !== undefined && (churchStatuses as string[]).includes(changes.status)) {
       set.status = changes.status;
+    }
+
+    // A new custom domain goes through the automatic path (edge hostname +
+    // certificate) instead of a plain column write.
+    if (changes.customDomain !== undefined) {
+      const current = await db
+        .select({ customDomain: churches.customDomain })
+        .from(churches)
+        .where(eq(churches.id, id))
+        .limit(1);
+      const bare = cleanDomain(changes.customDomain);
+      if (bare !== (current[0]?.customDomain ?? null)) {
+        if (Object.keys(set).length > 0) await db.update(churches).set(set).where(eq(churches.id, id));
+        return saveChurchDomain(id, bare);
+      }
     }
 
     await db.update(churches).set(set).where(eq(churches.id, id));

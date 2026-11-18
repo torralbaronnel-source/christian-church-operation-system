@@ -45,6 +45,26 @@ export function formatMemberNo(seq: number, year = 2026) {
   return `CCOS-${year}-${String(seq).padStart(5, "0")}`;
 }
 
+/** Member picker used by the attendance check-in desk. */
+export function memberOptions(query: string, members: MemberRecord[] = sampleMembers): MemberRecord[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+  return members.filter((member) =>
+    `${member.memberNo} ${member.firstName} ${member.lastName} ${member.ministry ?? ""} ${member.servingTitle ?? ""}`
+      .toLowerCase()
+      .includes(needle),
+  );
+}
+
+/** Look one member up by permanent number (e.g. CCOS-2026-0001). */
+export function findMember(
+  memberNo: string,
+  members: MemberRecord[] = sampleMembers,
+): MemberRecord | undefined {
+  const needle = memberNo.trim().toUpperCase();
+  return members.find((member) => member.memberNo.toUpperCase() === needle);
+}
+
 export const sampleMembers: MemberRecord[] = [
   { memberNo: formatMemberNo(1), title: "Ptr.", firstName: "Juan", lastName: "Dela Cruz", phone: "0917 123 4567", email: "juan@example.com", ministry: "Music Team (Worship)", servingTitle: "Lead Vocalist", status: "Active" },
   { memberNo: formatMemberNo(2), firstName: "Maria", lastName: "Santos", phone: "0918 222 3344", email: "maria@example.com", ministry: "Kids Department", servingTitle: "Kids Teacher", status: "Active" },

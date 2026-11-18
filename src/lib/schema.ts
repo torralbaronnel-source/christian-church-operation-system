@@ -43,11 +43,146 @@ export const churches = sqliteTable(
     accentColor: text("accent_color").notNull().default("#315EAB"),
     enabledModules: text("enabled_modules").notNull(),
     status: text("status").notNull().default("active"),
+    // Automatic domain state. `hostnameId` is the provider's own id for the
+    // church's custom hostname; DNS and SSL are reported by the provider and
+    // by live lookups, never typed in by hand.
+    domainProvider: text("domain_provider"), // cloudflare-saas | manual
+    hostnameId: text("hostname_id"),
+    dnsStatus: text("dns_status").notNull().default("unconfigured"),
+    sslStatus: text("ssl_status").notNull().default("none"),
+    domainVerifiedAt: text("domain_verified_at"),
     ...timestamps,
   },
   (table) => [
     uniqueIndex("churches_slug_idx").on(table.slug),
     uniqueIndex("churches_custom_domain_idx").on(table.customDomain),
+  ],
+);
+
+/**
+ * People records managed from the platform `/dev` People Desk.
+ *
+ * One row per person tied to a church tenant — admins, pastors, staff and
+ * volunteers. Credentials and sessions stay in WorkOS: this row only points at
+ * the WorkOS user by id, so CCOS never stores a password.
+ */
+export const people = sqliteTable(
+  "people",
+  {
+    id: text("id").primaryKey(), // ppl_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    workosUserId: text("workos_user_id"),
+    fullName: text("full_name").notNull(),
+    email: text("email").notNull(),
+    title: text("title"),
+    roleSlug: text("role_slug").notNull().default("member"),
+    status: text("status").notNull().default("active"), // active | invited | suspended
+    phone: text("phone"),
+    notes: text("notes"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("people_church_email_idx").on(table.churchId, table.email),
+    index("people_church_status_idx").on(table.churchId, table.status),
+    index("people_church_role_idx").on(table.churchId, table.roleSlug),
+  ],
+);
+
+/**
+ * Audit trail for the platform console.
+ *
+ * One row per change made to a record: which actor did what, to which record of
+ * which entity, and the before/after snapshots as JSON text. Read-only history —
+ * nothing in the app updates or deletes a log row.
+ */
+export const auditLogs = sqliteTable(
+  "audit_logs",
+  {
+    id: text("id").primaryKey(),
+    actor: text("actor").notNull().default("dev-console"),
+    action: text("action").notNull(), // create | update | delete
+    entity: text("entity").notNull(), // people
+    entityId: text("entity_id").notNull(),
+    churchId: text("church_id"),
+    summary: text("summary").notNull(),
+    beforeJson: text("before_json"),
+    afterJson: text("after_json"),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (table) => [
+    index("audit_logs_entity_idx").on(table.entity, table.entityId),
+    index("audit_logs_created_at_idx").on(table.createdAt),
+  ],
+);
+
+/**
+ * Scheduled events for one church tenant (services, conferences, outreach).
+ *
+ * Keyed by churchId rather than orgId so an event can be created and listed
+ * without an Organization row existing first — the churches table is the tenancy
+ * root the rest of the app already uses.
+ */
+export const churchEvents = sqliteTable(
+  "church_events",
+  {
+    id: text("id").primaryKey(), // evt_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    description: text("description"),
+    location: text("location").notNull(),
+    // Calendar date of the event (YYYY-MM-DD). The date passing is what closes
+    // check-in: an usher can mark people present up to and including that day.
+    eventDate: text("event_date").notNull(),
+    startsAt: text("starts_at"), // HH:MM
+    endsAt: text("ends_at"), // HH:MM
+    ministry: text("ministry"),
+    capacity: integer("capacity"),
+    createdByRole: text("created_by_role").notNull().default("church-admin"),
+    /** open (check-in allowed until the date passes) | completed */
+    status: text("status").notNull().default("open"),
+    ...timestamps,
+  },
+  (table) => [
+    index("church_events_church_date_idx").on(table.churchId, table.eventDate),
+    index("church_events_church_status_idx").on(table.churchId, table.status),
+  ],
+);
+
+/**
+ * One check-in of one member at one event.
+ *
+ * The member details are snapshotted at check-in time so the present list stays
+ * readable even if the member record is later edited. Unique per event + member
+ * so a double scan cannot count somebody twice.
+ */
+export const eventCheckins = sqliteTable(
+  "event_checkins",
+  {
+    id: text("id").primaryKey(), // chk_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    eventId: text("event_id")
+      .notNull()
+      .references(() => churchEvents.id, { onDelete: "cascade" }),
+    memberNo: text("member_no").notNull(),
+    memberName: text("member_name").notNull(),
+    ministry: text("ministry"),
+    /** qr-scan | manual — how the usher marked the member present */
+    method: text("method").notNull().default("manual"),
+    checkedInAt: text("checked_in_at").notNull(),
+    markedByRole: text("marked_by_role").notNull().default("usher"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("event_checkins_event_member_idx").on(table.eventId, table.memberNo),
+    index("event_checkins_event_time_idx").on(table.eventId, table.checkedInAt),
   ],
 );
 
@@ -77,6 +212,213 @@ export const churchAdmins = sqliteTable(
   (table) => [
     uniqueIndex("church_admins_church_email_idx").on(table.churchId, table.email),
     index("church_admins_church_status_idx").on(table.churchId, table.status),
+  ],
+);
+
+/**
+ * Finance — chart of funds and cash/bank accounts.
+ *
+ * Every amount in the finance tables is stored as an integer in centavos
+ * (minor units), so money maths never touches floating point. A restricted
+ * fund (building, missions) cannot be spent from the general fund.
+ */
+export const funds = sqliteTable(
+  "funds",
+  {
+    id: text("id").primaryKey(), // fnd_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    // general | building | missions | benevolence
+    kind: text("kind").notNull().default("general"),
+    // unrestricted | temporarily-restricted | designated | discretionary
+    restriction: text("restriction").notNull().default("unrestricted"),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("funds_church_name_idx").on(table.churchId, table.name)],
+);
+
+/** Cash, bank and e-wallet accounts that hold money for one fund. */
+export const financeAccounts = sqliteTable(
+  "finance_accounts",
+  {
+    id: text("id").primaryKey(), // acc_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    fundId: text("fund_id").references(() => funds.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    // bank | petty-cash | e-wallet
+    kind: text("kind").notNull().default("bank"),
+    openingBalance: integer("opening_balance").notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("finance_accounts_church_name_idx").on(table.churchId, table.name)],
+);
+
+/**
+ * One offering counting batch. Two named counters are required before a batch
+ * can be locked — the dual-custody rule. A locked batch is never edited again.
+ */
+export const offeringBatches = sqliteTable(
+  "offering_batches",
+  {
+    id: text("id").primaryKey(), // ofb_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    serviceDate: text("service_date").notNull(),
+    serviceCategory: text("service_category").notNull(),
+    counter1: text("counter1").notNull(),
+    counter2: text("counter2").notNull(),
+    cashMinor: integer("cash_minor").notNull().default(0),
+    onlineMinor: integer("online_minor").notNull().default(0),
+    checksMinor: integer("checks_minor").notNull().default(0),
+    totalMinor: integer("total_minor").notNull().default(0),
+    denominationsJson: text("denominations_json"),
+    notes: text("notes"),
+    status: text("status").notNull().default("draft"), // draft | locked
+    lockedAt: text("locked_at"),
+    ...timestamps,
+  },
+  (table) => [
+    index("offering_batches_church_date_idx").on(table.churchId, table.serviceDate),
+    index("offering_batches_church_status_idx").on(table.churchId, table.status),
+  ],
+);
+
+/** Donations and designated gifts, always routed into one fund. */
+export const donations = sqliteTable(
+  "donations",
+  {
+    id: text("id").primaryKey(), // don_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    fundId: text("fund_id").references(() => funds.id, { onDelete: "set null" }),
+    campaign: text("campaign").notNull(),
+    donorName: text("donor_name"),
+    memberNo: text("member_no"),
+    anonymous: integer("anonymous", { mode: "boolean" }).notNull().default(false),
+    method: text("method").notNull(), // cash | bank | check | gcash | maya | in-kind
+    reference: text("reference"),
+    amountMinor: integer("amount_minor").notNull(),
+    receivedAt: text("received_at").notNull(),
+    notes: text("notes"),
+    ...timestamps,
+  },
+  (table) => [
+    index("donations_church_date_idx").on(table.churchId, table.receivedAt),
+    index("donations_church_campaign_idx").on(table.churchId, table.campaign),
+  ],
+);
+
+/**
+ * Expense requests moving through request → approve → disburse.
+ * The requester can never be the approver (segregation of duties), and a
+ * rejected or paid request is never deleted — only voided with a reason.
+ */
+export const expenses = sqliteTable(
+  "expenses",
+  {
+    id: text("id").primaryKey(), // exp_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    fundId: text("fund_id").references(() => funds.id, { onDelete: "set null" }),
+    payee: text("payee").notNull(),
+    purpose: text("purpose").notNull(),
+    category: text("category").notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    requestedBy: text("requested_by").notNull(),
+    approvedBy: text("approved_by"),
+    rejectedReason: text("rejected_reason"),
+    status: text("status").notNull().default("requested"),
+    // requested | approved | rejected | paid | void
+    method: text("method"), // check | petty-cash | bank-transfer
+    checkNo: text("check_no"),
+    paidAt: text("paid_at"),
+    attachmentUrl: text("attachment_url"),
+    secondApprover: text("second_approver"),
+    ...timestamps,
+  },
+  (table) => [
+    index("expenses_church_status_idx").on(table.churchId, table.status),
+    index("expenses_church_fund_idx").on(table.churchId, table.fundId),
+  ],
+);
+
+/**
+ * The master ledger — one row per posted money movement.
+ * A voided row keeps the original and points at the reversal through
+ * `reversalOf`, so the book always balances and history is never erased.
+ */
+export const financeTransactions = sqliteTable(
+  "finance_transactions",
+  {
+    id: text("id").primaryKey(), // txn_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    accountId: text("account_id").references(() => financeAccounts.id, { onDelete: "set null" }),
+    fundId: text("fund_id").references(() => funds.id, { onDelete: "set null" }),
+    kind: text("kind").notNull(), // inflow | outflow | transfer
+    reference: text("reference").notNull(),
+    memo: text("memo"),
+    amountMinor: integer("amount_minor").notNull(),
+    occurredAt: text("occurred_at").notNull(),
+    status: text("status").notNull().default("posted"), // posted | void
+    sourceType: text("source_type"), // offering | donation | expense | transfer | adjustment
+    sourceId: text("source_id"),
+    voidReason: text("void_reason"),
+    reversalOf: text("reversal_of"),
+    ...timestamps,
+  },
+  (table) => [
+    index("finance_transactions_church_date_idx").on(table.churchId, table.occurredAt),
+    index("finance_transactions_church_status_idx").on(table.churchId, table.status),
+  ],
+);
+
+/** Department budgets with the approved amount and what has been spent. */
+export const budgets = sqliteTable(
+  "budgets",
+  {
+    id: text("id").primaryKey(), // bgt_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    department: text("department").notNull(),
+    period: text("period").notNull(), // 2026 | 2026-Q1 | 2026-01
+    approvedMinor: integer("approved_minor").notNull().default(0),
+    spentMinor: integer("spent_minor").notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("budgets_church_dept_period_idx").on(table.churchId, table.department, table.period)],
+);
+
+/**
+ * Who holds a finance responsibility in a church, and which of the five
+ * duties they may perform (count, record, approve, disburse, reconcile).
+ */
+export const financeAssignments = sqliteTable(
+  "finance_assignments",
+  {
+    id: text("id").primaryKey(), // fas_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    fullName: text("full_name").notNull(),
+    email: text("email"),
+    roleSlug: text("role_slug").notNull(),
+    permissionsJson: text("permissions_json").notNull(),
+    status: text("status").notNull().default("active"), // active | revoked
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("finance_assignments_church_name_idx").on(table.churchId, table.fullName),
+    index("finance_assignments_church_role_idx").on(table.churchId, table.roleSlug),
   ],
 );
 
@@ -237,10 +579,22 @@ export const userRoles = sqliteTable(
 export type Organization = typeof organizations.$inferSelect;
 export type ChurchRow = typeof churches.$inferSelect;
 export type ChurchAdminRow = typeof churchAdmins.$inferSelect;
+export type PersonRow = typeof people.$inferSelect;
+export type AuditLogRow = typeof auditLogs.$inferSelect;
+export type FundRow = typeof funds.$inferSelect;
+export type FinanceAccountRow = typeof financeAccounts.$inferSelect;
+export type OfferingBatchRow = typeof offeringBatches.$inferSelect;
+export type DonationRow = typeof donations.$inferSelect;
+export type ExpenseRow = typeof expenses.$inferSelect;
+export type FinanceTransactionRow = typeof financeTransactions.$inferSelect;
+export type BudgetRow = typeof budgets.$inferSelect;
+export type FinanceAssignmentRow = typeof financeAssignments.$inferSelect;
 export type MinistryRow = typeof ministries.$inferSelect;
 export type MemberRow = typeof members.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type RegistrationRow = typeof registrations.$inferSelect;
 export type AttendanceRow = typeof attendance.$inferSelect;
+export type ChurchEventRow = typeof churchEvents.$inferSelect;
+export type EventCheckinRow = typeof eventCheckins.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
 export type RoleRow = typeof roles.$inferSelect;

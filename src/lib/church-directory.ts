@@ -37,6 +37,12 @@ export type ChurchRecord = {
   accentColor: string; // #315EAB
   enabledModules: string[]; // ["membership", "finance", ...]
   status: ChurchStatus;
+  /** Custom-hostname state, filled by the platform (never typed in by hand). */
+  domainProvider?: string | undefined; // cloudflare-saas | manual
+  hostnameId?: string | undefined;
+  dnsStatus?: string | undefined;
+  sslStatus?: string | undefined;
+  domainVerifiedAt?: string | undefined;
   members: number;
   admins: number;
   adminName?: string | undefined;
@@ -124,16 +130,19 @@ export function brandingFor(church: ChurchRecord) {
 /** Default roles created automatically when a church is provisioned. */
 export const defaultChurchRoles = ["Senior Pastor", "Church Admin", "Ministry Leader", "Member"];
 
-/** DNS instructions shown to the church. Target is a placeholder until DNS is wired. */
-export function dnsRecordsFor(church: Pick<ChurchRecord, "slug" | "customDomain">) {
+/** DNS instructions shown to the church. Target is the edge host churches point at. */
+export function dnsRecordsFor(
+  church: Pick<ChurchRecord, "slug" | "customDomain">,
+  target = "edge.ccos.app",
+) {
   const records = [
-    { type: "CNAME", host: subdomainFor(church), target: "edge.ccos.app", purpose: "Free subdomain" },
+    { type: "CNAME", host: subdomainFor(church), target, purpose: "Free subdomain" },
   ];
   if (church.customDomain?.trim()) {
     records.push({
       type: "CNAME",
       host: church.customDomain.trim(),
-      target: "edge.ccos.app",
+      target,
       purpose: "Custom domain",
     });
   }

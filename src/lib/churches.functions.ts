@@ -9,6 +9,11 @@ import {
   type ChurchChange,
   type ChurchResult,
 } from "./churches.server";
+import {
+  checkChurchDomain,
+  domainReportFor,
+  type DomainReport,
+} from "./church-domains.server";
 
 // Public (client-callable) server functions for the `/dev` portal.
 // They only validate input; the database work stays in churches.server.ts.
@@ -66,3 +71,13 @@ export const inviteChurchAdminFn = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<ChurchResult> =>
     inviteChurchAdmin(data.churchId, data.admin),
   );
+
+/** Re-check a church's domain: provider verdict + live DNS, then save it. */
+export const checkChurchDomainFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => z.object({ id: z.string().min(1) }).parse(data))
+  .handler(async ({ data }): Promise<ChurchResult> => checkChurchDomain(data.id));
+
+/** Provider mode, edge target and what DNS currently says — for the Domain tab. */
+export const domainReportFn = createServerFn({ method: "GET" })
+  .inputValidator((data: unknown) => z.object({ id: z.string().min(1) }).parse(data))
+  .handler(async ({ data }): Promise<DomainReport | null> => domainReportFor(data.id));

@@ -46,6 +46,18 @@ import {
 import { filterChurches, statusCounts, type DevStatusFilter, type DevSearch } from "@/lib/dev-search";
 import { moduleCatalog } from "@/lib/roles-directory";
 import { formatAdminCount, adminStatusTone } from "@/lib/admin-view";
+import {
+  asDnsStatus,
+  asSslStatus,
+  dnsStatusLabel,
+  domainStateFor,
+  domainSteps,
+  nextStepFor,
+  sslStatusLabel,
+  statusTone,
+  type DomainMode,
+} from "@/lib/domain-status";
+import { checkChurchDomainFn, domainReportFn } from "@/lib/churches.functions";
 
 type UpdateChurch = (id: string, changes: ChurchPatch) => void;
 type InviteAdmin = (
@@ -745,6 +757,10 @@ export function DomainsSection({
   const church = churches.find((c) => c.id === selectedId) ?? churches[0];
   const [domain, setDomain] = useState(church?.customDomain ?? "");
   const [host, setHost] = useState("");
+  const [report, setReport] = useState<{ mode: DomainMode; edgeTarget: string; found: string | null } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [reportTick, setReportTick] = useState(0);
+  const [checkError, setCheckError] = useState<string | null>(null);
 
   useEffect(() => {
     setDomain(church?.customDomain ?? "");
@@ -753,6 +769,23 @@ export function DomainsSection({
   useEffect(() => {
     setHost(typeof window === "undefined" ? "" : window.location.hostname);
   }, []);
+
+  // Live provider/DNS answer for this church — refreshed on switch and on demand.
+  useEffect(() => {
+    if (!church) return;
+    let live = true;
+    domainReportFn({ data: { id: church.id } })
+      .then(
+        (next) =>
+          live &&
+          next &&
+          setReport({ mode: next.mode, edgeTarget: next.edgeTarget, found: next.found }),
+      )
+      .catch(() => live && setReport(null));
+    return () => {
+      live = false;
+    };
+  }, [church?.id, church?.dnsStatus, church?.sslStatus, reportTick]);
 
   if (!church) {
     return (
@@ -763,8 +796,25 @@ export function DomainsSection({
     );
   }
 
-  const records = dnsRecordsFor(church);
+  const edgeTarget = report?.edgeTarget ?? "edge.ccos.app";
+  const state = domainStateFor(church, report?.mode ?? "manual");
+  const records = dnsRecordsFor(church, edgeTarget);
   const detected = churchForHostname(churches, host);
+
+  const subject = church;
+
+  async function recheck() {
+    setChecking(true);
+    try {
+      const result = await checkChurchDomainFn({ data: { id: subject.id } });
+      onUpdate(subject.id, {});
+      setReportTick((n) => n + 1);
+      if (!result.ok) setCheckError(result.error);
+      else setCheckError(null);
+    } finally {
+      setChecking(false);
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -790,7 +840,7 @@ export function DomainsSection({
           </ul>
         </Panel>
 
-        <Panel title="Custom domain" description="The church's own hostname.">
+        <Panel title="Custom domain" description="The church's own hostname — DNS and the certificate are handled for them.">
           <Field label="Domain" id="domains-custom" hint="No https:// — just the hostname.">
             <Input
               id="domains-custom"
@@ -804,18 +854,67 @@ export function DomainsSection({
               }
             />
           </Field>
-          <div className="mt-3 flex items-center gap-2 text-[11px]">
-            <StatusDot ok={Boolean(church.customDomain)} />
-            <span className="text-muted-foreground">
-              {church.customDomain ? "Saved — DNS not verified yet" : "Not configured"}
-            </span>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+            <StatusDot ok={state.dnsStatus === "verified"} />
+            <span className="text-muted-foreground">{dnsStatusLabel(state.dnsStatus)}</span>
+            <span className="text-muted-foreground">·</span>
+            <StatusDot ok={state.sslStatus === "active"} />
+            <span className="text-muted-foreground">{sslStatusLabel(state.sslStatus)}</span>
           </div>
         </Panel>
       </div>
 
       <Panel
+        title="Automatic setup"
+        description={
+          report?.mode === "cloudflare-saas"
+            ? "The platform creates the hostname at the edge and issues the certificate itself."
+            : "Manual mode: the church publishes one record and the console reports what the internet says."
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {domainSteps(state).map((step) => (
+            <span
+              key={step.key}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] ${
+                step.done ? statusTone("verified") : statusTone("unconfigured")
+              }`}
+            >
+              {step.done ? <CheckCircle2 className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
+              {step.label}
+            </span>
+          ))}
+          <span className="inline-flex rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+            {report?.mode === "cloudflare-saas" ? "cloudflare for saas" : "manual"}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto h-7 text-[11px]"
+            disabled={!church.customDomain || checking}
+            onClick={recheck}
+          >
+            {checking ? "Checking…" : "Re-check DNS & SSL"}
+          </Button>
+        </div>
+        <p className="mt-3 text-[11px] text-muted-foreground">{nextStepFor(state)}</p>
+        {checkError && <p className="mt-1 text-[11px] text-destructive">{checkError}</p>}
+        {state.hostname && (
+          <p className="mt-1 text-[10px] text-muted-foreground">
+            Looking for a CNAME to <span className="font-mono text-foreground">{edgeTarget}</span>
+            {report?.found ? (
+              <>
+                {" — found "}
+                <span className="font-mono text-foreground">{report.found}</span>
+              </>
+            ) : null}
+          </p>
+        )}
+      </Panel>
+
+      <Panel
         title="DNS records to publish"
-        description="Your church's IT person adds these at their DNS provider."
+        description="One record at the church's DNS provider — nothing else is needed."
         padded={false}
       >
         <div className="overflow-x-auto">
@@ -845,7 +944,9 @@ export function DomainsSection({
           </table>
         </div>
         <p className="border-t border-border px-4 py-2 text-[10px] text-muted-foreground">
-          CNAME target is the platform placeholder — change it once the edge host is provisioned.
+          {report?.mode === "cloudflare-saas"
+            ? "Certificates are issued automatically once the record resolves — no upload, no support ticket."
+            : "Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID to create hostnames and certificates automatically."}
         </p>
       </Panel>
 

@@ -1,0 +1,82 @@
+import { desc } from "drizzle-orm";
+import { getDb } from "@/lib/db.server";
+import { auditLogs } from "@/lib/schema";
+import {
+  formatAuditId,
+  type AuditAction,
+  type AuditEntry,
+  type AuditSnapshot,
+} from "./audit-directory";
+
+// Server-only database work for the console audit trail.
+// Append-only: rows are written by the other modules and read by the UI.
+// Never import this from a route/component file.
+
+type LogRow = typeof auditLogs.$inferSelect;
+
+function parse(value: string | null): AuditSnapshot | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object") return undefined;
+    const out: AuditSnapshot = {};
+    for (const [key, raw] of Object.entries(parsed as Record<string, unknown>)) {
+      out[key] = raw === null || raw === undefined ? null : String(raw);
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
+function toEntry(row: LogRow): AuditEntry {
+  return {
+    id: row.id,
+    actor: row.actor,
+    action: row.action as AuditAction,
+    entity: row.entity,
+    entityId: row.entityId,
+    churchId: row.churchId ?? undefined,
+    summary: row.summary,
+    before: parse(row.beforeJson),
+    after: parse(row.afterJson),
+    createdAt: row.createdAt,
+  };
+}
+
+/** Every logged change, newest first. */
+export async function listAuditEntries(limit = 300): Promise<AuditEntry[]> {
+  const db = await getDb();
+  const rows = await db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(limit);
+  return rows.map(toEntry);
+}
+
+export type AuditWrite = {
+  actor?: string;
+  action: AuditAction;
+  entity: string;
+  entityId: string;
+  churchId?: string | undefined;
+  summary: string;
+  before?: AuditSnapshot | undefined;
+  after?: AuditSnapshot | undefined;
+};
+
+/**
+ * Append one change to the log. A failure here must never lose the saved
+ * record, so the caller treats logging as best-effort.
+ */
+export async function writeAudit(write: AuditWrite): Promise<void> {
+  const db = await getDb();
+  await db.insert(auditLogs).values({
+    id: formatAuditId(),
+    actor: write.actor ?? "dev-console",
+    action: write.action,
+    entity: write.entity,
+    entityId: write.entityId,
+    churchId: write.churchId ?? null,
+    summary: write.summary,
+    beforeJson: write.before ? JSON.stringify(write.before) : null,
+    afterJson: write.after ? JSON.stringify(write.after) : null,
+  });
+}
