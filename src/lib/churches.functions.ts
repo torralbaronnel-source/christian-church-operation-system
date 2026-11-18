@@ -1,0 +1,68 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { type ChurchRecord, type ChurchStatus } from "./church-directory";
+import {
+  createChurch,
+  inviteChurchAdmin,
+  listChurches,
+  updateChurch,
+  type ChurchChange,
+  type ChurchResult,
+} from "./churches.server";
+
+// Public (client-callable) server functions for the `/dev` portal.
+// They only validate input; the database work stays in churches.server.ts.
+
+export const listChurchesFn = createServerFn({ method: "GET" }).handler(
+  async (): Promise<ChurchRecord[]> => listChurches(),
+);
+
+const adminInput = z.object({
+  fullName: z.string().trim().min(1, "Admin name is required."),
+  email: z.string().trim().email("Enter a valid admin email."),
+  title: z.string().trim().default("Church Administrator"),
+});
+
+const createInput = z.object({
+  name: z.string().trim().min(1, "Church name is required."),
+  slug: z.string(),
+  legalName: z.string().optional(),
+  country: z.string().optional(),
+  enabledModules: z.array(z.string()).default([]),
+  admin: adminInput.optional(),
+});
+
+export const createChurchFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => createInput.parse(data))
+  .handler(async ({ data }): Promise<ChurchResult> => createChurch(data));
+
+const updateInput = z.object({
+  id: z.string().min(1),
+  changes: z.object({
+    name: z.string().optional(),
+    customDomain: z.string().nullable().optional(),
+    faviconUrl: z.string().nullable().optional(),
+    logoUrl: z.string().nullable().optional(),
+    primaryColor: z.string().optional(),
+    accentColor: z.string().optional(),
+    enabledModules: z.array(z.string()).optional(),
+    status: z.enum(["active", "pending", "suspended"]).optional(),
+  }),
+});
+
+export const updateChurchFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => updateInput.parse(data))
+  .handler(
+    async ({ data }): Promise<ChurchResult> =>
+      updateChurch(data.id, data.changes as ChurchChange),
+  );
+
+export type { ChurchStatus };
+
+export const inviteChurchAdminFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z.object({ churchId: z.string().min(1), admin: adminInput }).parse(data),
+  )
+  .handler(async ({ data }): Promise<ChurchResult> =>
+    inviteChurchAdmin(data.churchId, data.admin),
+  );

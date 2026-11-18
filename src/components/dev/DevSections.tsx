@@ -1,0 +1,1153 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowRight,
+  Building2,
+  CheckCircle2,
+  Clock,
+  Globe,
+  Mail,
+  Plus,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  UsersRound,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  CopyButton,
+  EmptyState,
+  Field,
+  MetaPill,
+  Mono,
+  PageHeader,
+  Panel,
+  RowAction,
+  Stat,
+  StatusPill,
+} from "@/components/dev/dev-ui";
+import { ClearSearch, InviteAdminDialog, NoChurches } from "@/components/dev/ProvisionWizard";
+import {
+  DEFAULT_ACCENT_COLOR,
+  DEFAULT_PRIMARY_COLOR,
+  brandingFor,
+  churchForHostname,
+  defaultChurchRoles,
+  dnsRecordsFor,
+  domainsFor,
+  statusTotals,
+  subdomainFor,
+  type ChurchPatch,
+  type ChurchRecord,
+} from "@/lib/church-directory";
+import { filterChurches, statusCounts, type DevStatusFilter, type DevSearch } from "@/lib/dev-search";
+import { moduleCatalog } from "@/lib/roles-directory";
+import { formatAdminCount, adminStatusTone } from "@/lib/admin-view";
+
+type UpdateChurch = (id: string, changes: ChurchPatch) => void;
+type InviteAdmin = (
+  churchId: string,
+  admin: { fullName: string; email: string; title: string },
+) => Promise<{ ok: boolean; error?: string }>;
+
+const numberFormat = new Intl.NumberFormat("en-US");
+
+/* ------------------------------------------------------------------ overview */
+
+export function OverviewSection({
+  churches,
+  onSection,
+  onSelect,
+  onCreate,
+}: {
+  churches: ChurchRecord[];
+  onSection: (section: string) => void;
+  onSelect: (churchId: string) => void;
+  onCreate: () => void;
+}) {
+  const totals = statusTotals(churches);
+  const pending = churches.filter((c) => c.status === "pending");
+  const noDomain = churches.filter((c) => !c.customDomain);
+  const noAdmin = churches.filter((c) => c.admins === 0);
+  const recent = [...churches].slice(-5).reverse();
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="Platform overview"
+        description="Every church tenant, their admins and what they have provisioned — the platform side of CCOS."
+        actions={
+          <Button size="sm" className="text-xs" onClick={onCreate}>
+            <Plus className="mr-1 h-3.5 w-3.5" />
+            Create New Church
+          </Button>
+        }
+      />
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Active churches" value={numberFormat.format(totals.active)} icon={Building2} hint={`${totals.total} tenants in total`} />
+        <Stat label="Provisioned admins" value={numberFormat.format(totals.admins)} icon={ShieldCheck} hint="WorkOS users with a seat" />
+        <Stat label="Members" value={numberFormat.format(totals.members)} icon={Users} hint="Across every tenant" />
+        <Stat
+          label="Need attention"
+          value={numberFormat.format(pending.length + noAdmin.length)}
+          icon={Clock}
+          hint={`${pending.length} pending · ${noAdmin.length} without an admin`}
+        />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-[1.6fr_1fr]">
+        <Panel
+          title="Recent tenants"
+          description="Newest first. Click a row to open their settings."
+          actions={
+            <RowAction onClick={() => onSection("churches")}>
+              All churches <ArrowRight className="ml-1 h-3 w-3" />
+            </RowAction>
+          }
+          padded={false}
+        >
+          {recent.length === 0 ? (
+            <EmptyState
+              icon={Building2}
+              title="Nothing provisioned yet"
+              text="Create the first church and it will show up here with its portal URL."
+            />
+          ) : (
+            <ul className="divide-y divide-border">
+              {recent.map((church) => (
+                <li key={church.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(church.id)}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted/40"
+                  >
+                    <ChurchAvatar church={church} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium">{church.name}</span>
+                      <span className="block truncate text-[10px] text-muted-foreground">
+                        {subdomainFor(church)}
+                      </span>
+                    </span>
+                    <span className="hidden text-[10px] text-muted-foreground sm:block">
+                      {formatAdminCount(church.admins)}
+                    </span>
+                    <StatusPill status={church.status} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <div className="space-y-4">
+          <Panel title="Setup checklist" description="What still needs doing on the platform.">
+            <ul className="space-y-2">
+              <ChecklistRow
+                done={noAdmin.length === 0}
+                text={
+                  noAdmin.length === 0
+                    ? "Every church has at least one admin"
+                    : `${noAdmin.length} church${noAdmin.length === 1 ? "" : "es"} without an admin`
+                }
+              />
+              <ChecklistRow
+                done={noDomain.length === 0}
+                text={
+                  noDomain.length === 0
+                    ? "Every church has a custom domain"
+                    : `${noDomain.length} still on the free subdomain only`
+                }
+              />
+              <ChecklistRow done={pending.length === 0} text={`${pending.length} church waiting to go live`} />
+            </ul>
+          </Panel>
+
+          <Panel title="Module adoption" description="How many churches enabled each module.">
+            <ModuleAdoption churches={churches} />
+          </Panel>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ChecklistRow({ done, text }: { done: boolean; text: string }) {
+  return (
+    <li className="flex items-start gap-2 text-[11px]">
+      {done ? (
+        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+      ) : (
+        <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+      )}
+      <span className={done ? "text-muted-foreground" : "text-foreground"}>{text}</span>
+    </li>
+  );
+}
+
+function ModuleAdoption({ churches }: { churches: ChurchRecord[] }) {
+  const rows = moduleCatalog.map((module) => ({
+    ...module,
+    count: churches.filter((c) => c.enabledModules.includes(module.id)).length,
+  }));
+  const max = Math.max(1, churches.length);
+
+  return (
+    <ul className="space-y-1.5">
+      {rows.map((row) => (
+        <li key={row.id} className="flex items-center gap-2 text-[11px]">
+          <span className="w-28 shrink-0 truncate text-muted-foreground">{row.name}</span>
+          <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+            <span
+              className="block h-full rounded-full bg-brand"
+              style={{ width: `${(row.count / max) * 100}%` }}
+            />
+          </span>
+          <span className="w-8 shrink-0 text-right tabular-nums text-muted-foreground">{row.count}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ChurchAvatar({ church }: { church: ChurchRecord }) {
+  return (
+    <span
+      className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-[10px] font-bold text-white"
+      style={{ backgroundColor: church.primaryColor || DEFAULT_PRIMARY_COLOR }}
+      aria-hidden
+    >
+      {church.name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------------- churches */
+
+const filterLabels: Record<DevStatusFilter, string> = {
+  all: "All",
+  active: "Active",
+  pending: "Pending",
+  suspended: "Suspended",
+};
+
+export function ChurchesSection({
+  churches,
+  search,
+  onSearch,
+  onStatus,
+  onOpen,
+  onCreate,
+}: {
+  churches: ChurchRecord[];
+  search: DevSearch;
+  onSearch: (patch: Partial<DevSearch>) => void;
+  onStatus: (status: DevStatusFilter) => void;
+  onOpen: (churchId: string) => void;
+  onCreate: () => void;
+}) {
+  const counts = statusCounts(churches);
+  const rows = filterChurches(churches, search.q, search.status);
+
+  if (churches.length === 0) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title="Churches" description="Tenants provisioned on this platform." />
+        <NoChurches onCreate={onCreate} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="Churches"
+        description="Every tenant on CCOS with its ID, portal URL, admins and status."
+        actions={
+          <Button size="sm" className="text-xs" onClick={onCreate}>
+            <Plus className="mr-1 h-3.5 w-3.5" />
+            Create New Church
+          </Button>
+        }
+      />
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {(Object.keys(filterLabels) as DevStatusFilter[]).map((status) => (
+          <button
+            key={status}
+            type="button"
+            onClick={() => onStatus(status)}
+            aria-pressed={search.status === status}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              search.status === status
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-card text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {filterLabels[status]}
+            <span className={search.status === status ? "text-primary-foreground/70" : "text-muted-foreground"}>
+              {counts[status]}
+            </span>
+          </button>
+        ))}
+        <span className="ml-auto text-[11px] text-muted-foreground">
+          {rows.length} of {churches.length} shown
+        </span>
+      </div>
+
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
+        {rows.length === 0 ? (
+          <EmptyState
+            icon={Search}
+            title="No church matches"
+            text={`Nothing matches “${search.q}” with this status filter.`}
+            action={
+              <ClearSearch
+                onClear={() => onSearch({ q: "", status: "all" })}
+              />
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-left text-xs">
+              <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Church</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="hidden px-3 py-2 font-medium md:table-cell">Portal URL</th>
+                  <th className="hidden px-3 py-2 font-medium lg:table-cell">First admin</th>
+                  <th className="px-3 py-2 font-medium text-right">Admins</th>
+                  <th className="px-3 py-2 font-medium text-right">Modules</th>
+                  <th className="px-3 py-2 font-medium" aria-label="Open" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {rows.map((church) => (
+                  <tr
+                    key={church.id}
+                    className="group transition-colors hover:bg-muted/30"
+                  >
+                    <td className="px-3 py-2.5">
+                      <button
+                        type="button"
+                        onClick={() => onOpen(church.id)}
+                        className="flex min-w-0 items-center gap-2 text-left"
+                      >
+                        <ChurchAvatar church={church} />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium group-hover:underline">
+                            {church.name}
+                          </span>
+                          <span className="block truncate font-mono text-[10px] text-muted-foreground">
+                            {church.id}
+                          </span>
+                        </span>
+                      </button>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <StatusPill status={church.status} />
+                    </td>
+                    <td className="hidden px-3 py-2.5 md:table-cell">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate font-mono text-[11px] text-muted-foreground">
+                          {church.customDomain ?? subdomainFor(church)}
+                        </span>
+                        {church.customDomain && <MetaPill>custom</MetaPill>}
+                      </span>
+                    </td>
+                    <td className="hidden px-3 py-2.5 lg:table-cell">
+                      {church.adminName ? (
+                        <>
+                          <span className="block truncate">{church.adminName}</span>
+                          <span className="block truncate text-[10px] text-muted-foreground">
+                            {church.adminTitle}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-muted-foreground">Not provisioned</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{church.admins}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                      {church.enabledModules.length}/{moduleCatalog.length}
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <RowAction onClick={() => onOpen(church.id)}>
+                        Manage
+                      </RowAction>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------- church detail */
+
+/**
+ * Right-hand settings pane for one church: identity, admins, domain and modules.
+ * Changes save to Turso as you leave the field.
+ */
+export function ChurchDetail({
+  church,
+  onClose,
+  onUpdate,
+  onInvite,
+}: {
+  church: ChurchRecord | null;
+  onClose: () => void;
+  onUpdate: UpdateChurch;
+  onInvite: InviteAdmin;
+}) {
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [name, setName] = useState(church?.name ?? "");
+  const [domain, setDomain] = useState(church?.customDomain ?? "");
+
+  useEffect(() => {
+    setName(church?.name ?? "");
+    setDomain(church?.customDomain ?? "");
+  }, [church?.id, church?.name, church?.customDomain]);
+
+  if (!church) return null;
+  const branding = brandingFor(church);
+
+  async function invite(churchId: string, admin: { fullName: string; email: string; title: string }) {
+    const result = await onInvite(churchId, admin);
+    if (result.ok) setInviteOpen(false);
+    return result;
+  }
+
+  return (
+    <>
+      <div className="fixed inset-0 z-40 flex justify-end">
+        <div className="absolute inset-0 bg-foreground/20" onClick={onClose} aria-hidden />
+        <aside className="relative flex h-full w-full max-w-md flex-col border-l border-border bg-card shadow-xl">
+          <header className="flex items-start gap-2 border-b border-border px-4 py-3">
+            <ChurchAvatar church={church} />
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-sm font-semibold">{church.name}</h2>
+              <p className="truncate font-mono text-[10px] text-muted-foreground">{church.id}</p>
+            </div>
+            <StatusPill status={church.status} />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0"
+              onClick={onClose}
+              aria-label="Close church settings"
+            >
+              ×
+            </Button>
+          </header>
+
+          <div className="flex-1 space-y-5 overflow-y-auto p-4">
+            <section className="space-y-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Identity
+              </p>
+              <Field label="Church name" id="detail-name">
+                <Input
+                  id="detail-name"
+                  className="h-8 text-xs"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onBlur={() => name.trim() && name !== church.name && onUpdate(church.id, { name: name.trim() })}
+                />
+              </Field>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <p className="text-[11px] font-medium">Slug</p>
+                  <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                    {church.slug}
+                    <CopyButton value={church.slug} />
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium">Portal URL</p>
+                  <p className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                    <span className="truncate">{subdomainFor(church)}</span>
+                    <CopyButton value={subdomainFor(church)} />
+                  </p>
+                </div>
+              </div>
+              {church.legalName && (
+                <p className="text-[10px] text-muted-foreground">
+                  {church.legalName}
+                  {church.country ? ` · ${church.country}` : ""}
+                </p>
+              )}
+            </section>
+
+            <section className="space-y-2 border-t border-border pt-4">
+              <div className="flex items-center justify-between">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Admins
+                </p>
+                <RowAction onClick={() => setInviteOpen(true)}>
+                  <Plus className="mr-0.5 h-3 w-3" /> Invite
+                </RowAction>
+              </div>
+              <ul className="space-y-1.5">
+                {(church.adminInvites ?? []).map((admin) => (
+                  <li
+                    key={admin.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-[11px] font-medium">
+                        {admin.fullName ?? admin.email}
+                      </span>
+                      <span className="block truncate text-[10px] text-muted-foreground">
+                        {admin.email} · {admin.title}
+                      </span>
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] capitalize ${adminStatusTone(admin.status)}`}
+                    >
+                      {admin.status}
+                    </span>
+                  </li>
+                ))}
+                {(church.adminInvites ?? []).length === 0 && (
+                  <li className="text-[11px] text-muted-foreground">
+                    No admin yet — invite the person who will run this church.
+                  </li>
+                )}
+              </ul>
+              <p className="text-[10px] text-muted-foreground">
+                Default roles: {defaultChurchRoles.join(", ")}
+              </p>
+            </section>
+
+            <section className="space-y-2 border-t border-border pt-4">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Domain
+              </p>
+              <Field label="Custom domain" id="detail-domain" hint="Leave blank to stay on the free subdomain.">
+                <Input
+                  id="detail-domain"
+                  className="h-8 font-mono text-xs"
+                  value={domain}
+                  placeholder="portal.gracechurch.ph"
+                  onChange={(e) => setDomain(e.target.value)}
+                  onBlur={() =>
+                    domain.trim() !== (church.customDomain ?? "") &&
+                    onUpdate(church.id, { customDomain: domain.trim() || null })
+                  }
+                />
+              </Field>
+              <ul className="space-y-1">
+                {domainsFor(church).map((item) => (
+                  <li key={item} className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                    <Globe className="h-3 w-3" />
+                    <span className="truncate font-mono">{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section className="space-y-2 border-t border-border pt-4">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Modules
+              </p>
+              <div className="divide-y divide-border overflow-hidden rounded-md border border-border">
+                {moduleCatalog.map((module) => (
+                  <label
+                    key={module.id}
+                    className="flex cursor-pointer items-center justify-between gap-3 px-2.5 py-1.5 text-[11px] hover:bg-muted/40"
+                  >
+                    <span className="truncate">{module.name}</span>
+                    <Switch
+                      checked={church.enabledModules.includes(module.id)}
+                      onCheckedChange={() =>
+                        onUpdate(church.id, {
+                          enabledModules: church.enabledModules.includes(module.id)
+                            ? church.enabledModules.filter((m) => m !== module.id)
+                            : [...church.enabledModules, module.id],
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+            </section>
+
+            <section className="space-y-2 border-t border-border pt-4">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Branding
+              </p>
+              <div className="flex items-center gap-2 rounded-md border border-border p-2">
+                <span
+                  className="h-6 w-6 shrink-0 rounded"
+                  style={{ backgroundColor: branding.primaryColor }}
+                  aria-hidden
+                />
+                <span
+                  className="h-6 w-6 shrink-0 rounded"
+                  style={{ backgroundColor: branding.accentColor }}
+                  aria-hidden
+                />
+                <span className="truncate text-[11px] text-muted-foreground">
+                  {branding.portalTitle}
+                </span>
+              </div>
+              <p className="text-[10px] text-muted-foreground">
+                Colours and logo are set in the Branding section.
+              </p>
+            </section>
+          </div>
+
+          <footer className="flex items-center justify-between gap-2 border-t border-border px-4 py-2.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-xs"
+              onClick={() =>
+                onUpdate(church.id, {
+                  status: church.status === "active" ? "suspended" : "active",
+                })
+              }
+            >
+              {church.status === "active" ? "Suspend church" : "Activate church"}
+            </Button>
+            <Button variant="ghost" size="sm" className="text-xs" onClick={onClose}>
+              Close
+            </Button>
+          </footer>
+        </aside>
+      </div>
+
+      <InviteAdminDialog church={inviteOpen ? church : null} onClose={() => setInviteOpen(false)} onInvite={invite} />
+    </>
+  );
+}
+
+/* --------------------------------------------------------------------- admins */
+
+export function AdminsSection({
+  churches,
+  search,
+  onOpen,
+  onInvite,
+}: {
+  churches: ChurchRecord[];
+  search: DevSearch;
+  onOpen: (churchId: string) => void;
+  onInvite: (church: ChurchRecord) => void;
+}) {
+  const rows = useMemo(() => {
+    const needle = search.q.trim().toLowerCase();
+    const flat = churches.flatMap((church) =>
+      (church.adminInvites ?? []).map((admin) => ({ church, admin })),
+    );
+    if (!needle) return flat;
+    return flat.filter(({ church, admin }) =>
+      `${admin.fullName ?? ""} ${admin.email} ${church.name} ${church.id}`
+        .toLowerCase()
+        .includes(needle),
+    );
+  }, [churches, search.q]);
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="Admins"
+        description="Every seat provisioned through WorkOS. Identity and credentials stay in WorkOS; Turso only stores the pointer."
+      />
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
+        {rows.length === 0 ? (
+          <EmptyState
+            icon={UsersRound}
+            title="No admins provisioned"
+            text="Create a church and give it a first admin — the invitation goes out from WorkOS."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-xs">
+              <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Admin</th>
+                  <th className="px-3 py-2 font-medium">Church</th>
+                  <th className="hidden px-3 py-2 font-medium md:table-cell">Seat</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="hidden px-3 py-2 font-medium lg:table-cell">WorkOS</th>
+                  <th className="px-3 py-2 font-medium" aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {rows.map(({ church, admin }) => (
+                  <tr key={admin.id} className="hover:bg-muted/30">
+                    <td className="px-3 py-2.5">
+                      <span className="block truncate font-medium">{admin.fullName ?? admin.email}</span>
+                      <span className="block truncate font-mono text-[10px] text-muted-foreground">
+                        {admin.email}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <button
+                        type="button"
+                        onClick={() => onOpen(church.id)}
+                        className="truncate text-left hover:underline"
+                      >
+                        {church.name}
+                      </button>
+                    </td>
+                    <td className="hidden px-3 py-2.5 md:table-cell">
+                      <MetaPill>{admin.title ?? "Church Administrator"}</MetaPill>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium capitalize ${adminStatusTone(admin.status)}`}
+                      >
+                        {admin.status}
+                      </span>
+                    </td>
+                    <td className="hidden px-3 py-2.5 lg:table-cell">
+                      <Mono>{admin.workosUserId ? "user linked" : admin.workosInvitationId ? "invited" : "—"}</Mono>
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <RowAction onClick={() => onInvite(church)}>
+                        <Mail className="mr-0.5 h-3 w-3" /> Invite
+                      </RowAction>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------- domains */
+
+export function DomainsSection({
+  churches,
+  selectedId,
+  onSelect,
+  onUpdate,
+}: {
+  churches: ChurchRecord[];
+  selectedId: string;
+  onSelect: (churchId: string) => void;
+  onUpdate: UpdateChurch;
+}) {
+  const church = churches.find((c) => c.id === selectedId) ?? churches[0];
+  const [domain, setDomain] = useState(church?.customDomain ?? "");
+  const [host, setHost] = useState("");
+
+  useEffect(() => {
+    setDomain(church?.customDomain ?? "");
+  }, [church?.id, church?.customDomain]);
+
+  useEffect(() => {
+    setHost(typeof window === "undefined" ? "" : window.location.hostname);
+  }, []);
+
+  if (!church) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title="Domains & DNS" description="Subdomains and custom domains per church." />
+        <EmptyState icon={Globe} title="No churches yet" text="Provision a church and its portal URL appears here." />
+      </div>
+    );
+  }
+
+  const records = dnsRecordsFor(church);
+  const detected = churchForHostname(churches, host);
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="Domains & DNS"
+        description="Each church keeps its free subdomain and can publish DNS records to point its own domain at CCOS."
+      />
+      <ChurchChips churches={churches} selectedId={church.id} onSelect={onSelect} />
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title="Free subdomain" description="Automatic from the slug — always active.">
+          <div className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2">
+            <Globe className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="truncate font-mono text-[11px]">{subdomainFor(church)}</span>
+            <span className="ml-auto flex items-center gap-1.5">
+              <MetaPill>active</MetaPill>
+              <CopyButton value={subdomainFor(church)} />
+            </span>
+          </div>
+          <ul className="mt-3 space-y-1 text-[11px] text-muted-foreground">
+            <li>Host detection matches this subdomain to {church.name}.</li>
+            <li>Both the subdomain and the custom domain load the same branding.</li>
+          </ul>
+        </Panel>
+
+        <Panel title="Custom domain" description="The church's own hostname.">
+          <Field label="Domain" id="domains-custom" hint="No https:// — just the hostname.">
+            <Input
+              id="domains-custom"
+              className="h-8 font-mono text-xs"
+              value={domain}
+              placeholder="portal.gracechurch.ph"
+              onChange={(e) => setDomain(e.target.value)}
+              onBlur={() =>
+                domain.trim() !== (church.customDomain ?? "") &&
+                onUpdate(church.id, { customDomain: domain.trim() || null })
+              }
+            />
+          </Field>
+          <div className="mt-3 flex items-center gap-2 text-[11px]">
+            <StatusDot ok={Boolean(church.customDomain)} />
+            <span className="text-muted-foreground">
+              {church.customDomain ? "Saved — DNS not verified yet" : "Not configured"}
+            </span>
+          </div>
+        </Panel>
+      </div>
+
+      <Panel
+        title="DNS records to publish"
+        description="Your church's IT person adds these at their DNS provider."
+        padded={false}
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] text-left text-xs">
+            <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
+              <tr>
+                <th className="px-4 py-2 font-medium">Type</th>
+                <th className="px-4 py-2 font-medium">Host</th>
+                <th className="px-4 py-2 font-medium">Target</th>
+                <th className="px-4 py-2 font-medium">Purpose</th>
+                <th className="px-4 py-2 font-medium" aria-label="Copy" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {records.map((record) => (
+                <tr key={`${record.type}-${record.host}`}>
+                  <td className="px-4 py-2 font-mono text-[11px]">{record.type}</td>
+                  <td className="px-4 py-2 font-mono text-[11px]">{record.host}</td>
+                  <td className="px-4 py-2 font-mono text-[11px] text-muted-foreground">{record.target}</td>
+                  <td className="px-4 py-2 text-[11px] text-muted-foreground">{record.purpose}</td>
+                  <td className="px-4 py-2 text-right">
+                    <CopyButton value={`${record.type} ${record.host} ${record.target}`} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="border-t border-border px-4 py-2 text-[10px] text-muted-foreground">
+          CNAME target is the platform placeholder — change it once the edge host is provisioned.
+        </p>
+      </Panel>
+
+      <Panel title="Host detection" description="How CCOS picks the tenant from the browser address.">
+        <div className="space-y-1 text-[11px]">
+          <p className="text-muted-foreground">
+            This page: <span className="font-mono text-foreground">{host || "server render"}</span>
+          </p>
+          <p className="text-muted-foreground">
+            Resolves to:{" "}
+            <span className="font-medium text-foreground">
+              {detected ? detected.name : "no church (platform console)"}
+            </span>
+          </p>
+          <p className="text-[10px] text-muted-foreground">
+            Try {subdomainFor(church)} on a live deployment to see it resolve automatically.
+          </p>
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+function StatusDot({ ok }: { ok: boolean }) {
+  return (
+    <span
+      className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-emerald-500" : "bg-muted-foreground/50"}`}
+      aria-hidden
+    />
+  );
+}
+
+function ChurchChips({
+  churches,
+  selectedId,
+  onSelect,
+}: {
+  churches: ChurchRecord[];
+  selectedId: string;
+  onSelect: (churchId: string) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {churches.map((church) => (
+        <button
+          key={church.id}
+          type="button"
+          onClick={() => onSelect(church.id)}
+          aria-pressed={church.id === selectedId}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors ${
+            church.id === selectedId
+              ? "border-primary bg-accent text-accent-foreground"
+              : "border-border bg-card text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: church.primaryColor }}
+            aria-hidden
+          />
+          <span className="max-w-[12rem] truncate">{church.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------------- themes */
+
+export function ThemesSection({
+  churches,
+  selectedId,
+  onSelect,
+  onUpdate,
+}: {
+  churches: ChurchRecord[];
+  selectedId: string;
+  onSelect: (churchId: string) => void;
+  onUpdate: UpdateChurch;
+}) {
+  const church = churches.find((c) => c.id === selectedId) ?? churches[0];
+  const [logo, setLogo] = useState(church?.logoUrl ?? "");
+  const [favicon, setFavicon] = useState(church?.faviconUrl ?? "");
+
+  useEffect(() => {
+    setLogo(church?.logoUrl ?? "");
+    setFavicon(church?.faviconUrl ?? "");
+  }, [church?.id, church?.logoUrl, church?.faviconUrl]);
+
+  if (!church) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title="Branding" description="White-label each church portal." />
+        <EmptyState icon={Sparkles} title="No churches yet" text="Provision a church to brand its portal." />
+      </div>
+    );
+  }
+
+  const branding = brandingFor(church);
+  const save = (field: "logoUrl" | "faviconUrl", value: string) => {
+    const current = field === "logoUrl" ? (church.logoUrl ?? "") : (church.faviconUrl ?? "");
+    if (value.trim() !== current) onUpdate(church.id, { [field]: value.trim() || null });
+  };
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="Branding"
+        description="Remove CCOS from the church's portal: their name, their logo, their colours."
+      />
+      <ChurchChips churches={churches} selectedId={church.id} onSelect={onSelect} />
+
+      <Tabs defaultValue="identity">
+        <TabsList className="h-8 bg-muted/50">
+          <TabsTrigger value="identity" className="text-[11px]">
+            Identity
+          </TabsTrigger>
+          <TabsTrigger value="colors" className="text-[11px]">
+            Colours
+          </TabsTrigger>
+          <TabsTrigger value="preview" className="text-[11px]">
+            Preview
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="identity" className="mt-3">
+          <Panel title="Logo & favicon" description="Used in the portal header and the browser tab.">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Logo URL" id="theme-logo" hint="A square PNG or SVG works best.">
+                <Input
+                  id="theme-logo"
+                  className="h-8 text-xs"
+                  value={logo}
+                  placeholder="https://…/grace-logo.png"
+                  onChange={(e) => setLogo(e.target.value)}
+                  onBlur={() => save("logoUrl", logo)}
+                />
+              </Field>
+              <Field label="Favicon URL" id="theme-favicon" hint="Shown in the browser tab and app icon.">
+                <Input
+                  id="theme-favicon"
+                  className="h-8 text-xs"
+                  value={favicon}
+                  placeholder="https://…/grace-icon.png"
+                  onChange={(e) => setFavicon(e.target.value)}
+                  onBlur={() => save("faviconUrl", favicon)}
+                />
+              </Field>
+            </div>
+            <div className="mt-3 flex items-center gap-3 rounded-md border border-border p-2">
+              {branding.faviconUrl ? (
+                <img src={branding.faviconUrl} alt="" className="h-7 w-7 rounded-sm object-cover" />
+              ) : (
+                <span className="grid h-7 w-7 place-items-center rounded-sm bg-muted text-[10px] text-muted-foreground">
+                  16
+                </span>
+              )}
+              <div className="min-w-0">
+                <p className="truncate text-[11px] font-medium">
+                  {branding.faviconUrl ? "Favicon set" : "No favicon yet"}
+                </p>
+                <p className="truncate text-[10px] text-muted-foreground">
+                  Portal title: {branding.portalTitle} — CCOS branding is removed.
+                </p>
+              </div>
+            </div>
+          </Panel>
+        </TabsContent>
+
+        <TabsContent value="colors" className="mt-3">
+          <Panel title="Brand colours" description="Primary fills the header, accent highlights the active item.">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <ColorField
+                id="theme-primary"
+                label="Primary brand colour"
+                value={church.primaryColor || DEFAULT_PRIMARY_COLOR}
+                fallback={DEFAULT_PRIMARY_COLOR}
+                onChange={(value) => onUpdate(church.id, { primaryColor: value })}
+              />
+              <ColorField
+                id="theme-accent"
+                label="Accent colour"
+                value={church.accentColor || DEFAULT_ACCENT_COLOR}
+                fallback={DEFAULT_ACCENT_COLOR}
+                onChange={(value) => onUpdate(church.id, { accentColor: value })}
+              />
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {(
+                [
+                  ["#172B4D", "#315EAB"],
+                  ["#1F2937", "#0EA5E9"],
+                  ["#3B1D5E", "#A855F7"],
+                  ["#0F3B2E", "#15803D"],
+                  ["#4A1D1D", "#DC2626"],
+                ] as [string, string][]
+              ).map(([primary, accent]) => (
+                <button
+                  key={`${primary}-${accent}`}
+                  type="button"
+                  onClick={() =>
+                    onUpdate(church.id, { primaryColor: primary, accentColor: accent })
+                  }
+                  className="flex items-center gap-1 rounded-md border border-border p-1 text-[10px] text-muted-foreground hover:text-foreground"
+                  aria-label={`Apply ${primary} and ${accent}`}
+                >
+                  <span className="h-3.5 w-3.5 rounded-sm" style={{ backgroundColor: primary }} aria-hidden />
+                  <span className="h-3.5 w-3.5 rounded-sm" style={{ backgroundColor: accent }} aria-hidden />
+                  Preset
+                </button>
+              ))}
+            </div>
+          </Panel>
+        </TabsContent>
+
+        <TabsContent value="preview" className="mt-3">
+          <Panel title="Live preview" description="Exactly what this church sees — no CCOS branding.">
+            <BrandPreview church={church} />
+            <p className="mt-2 text-[10px] text-muted-foreground">
+              Preview only — the live app shell still uses the platform theme until host detection
+              loads church branding.
+            </p>
+          </Panel>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function ColorField({
+  id,
+  label,
+  value,
+  fallback,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  fallback: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field label={label} id={id}>
+      <div className="flex items-center gap-2">
+        <input
+          id={id}
+          type="color"
+          className="h-8 w-10 cursor-pointer rounded border border-border bg-background"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <span className="font-mono text-[11px] text-muted-foreground">{value}</span>
+        {value !== fallback && (
+          <RowAction onClick={() => onChange(fallback)}>Reset</RowAction>
+        )}
+      </div>
+    </Field>
+  );
+}
+
+function BrandPreview({ church }: { church: ChurchRecord }) {
+  const branding = brandingFor(church);
+  return (
+    <div className="overflow-hidden rounded-md border border-border">
+      <div
+        className="flex items-center gap-2 px-3 py-2 text-white"
+        style={{ backgroundColor: branding.primaryColor }}
+      >
+        {branding.logoUrl ? (
+          <img src={branding.logoUrl} alt="" className="h-5 w-5 rounded object-cover" />
+        ) : (
+          <span className="grid h-5 w-5 place-items-center rounded bg-white/20 text-[10px] font-bold">
+            {branding.portalTitle.slice(0, 1)}
+          </span>
+        )}
+        <span className="truncate text-[11px] font-semibold">{branding.portalTitle}</span>
+        {branding.faviconUrl && <img src={branding.faviconUrl} alt="" className="ml-auto h-3.5 w-3.5 rounded-sm" />}
+      </div>
+      <div className="flex">
+        <div className="w-28 shrink-0 space-y-1 border-r border-border p-2">
+          {["Dashboard", "Members", "Events", "Finance", "Pastoral Care"].map((label, index) => (
+            <p
+              key={label}
+              className={`truncate rounded px-1.5 py-0.5 text-[10px] ${index === 0 ? "font-medium text-white" : "text-muted-foreground"}`}
+              style={index === 0 ? { backgroundColor: branding.accentColor } : undefined}
+            >
+              {label}
+            </p>
+          ))}
+        </div>
+        <div className="flex-1 space-y-1.5 p-2">
+          <div className="h-2 w-1/3 rounded bg-muted" />
+          <div className="h-6 w-full rounded" style={{ backgroundColor: `${branding.accentColor}22` }} />
+          <div className="h-2 w-1/2 rounded bg-muted" />
+          <div className="flex gap-1.5 pt-1">
+            <span className="h-8 flex-1 rounded border border-border" />
+            <span className="h-8 flex-1 rounded border border-border" />
+            <span className="h-8 flex-1 rounded border border-border" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

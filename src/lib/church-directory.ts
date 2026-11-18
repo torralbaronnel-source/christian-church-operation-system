@@ -9,6 +9,21 @@ import { moduleCatalog } from "./roles-directory";
 export type ChurchStatus = "active" | "pending" | "suspended";
 export const churchStatuses: ChurchStatus[] = ["active", "pending", "suspended"];
 
+export type ChurchAdminStatus = "invited" | "pending" | "active" | "revoked";
+
+/** One admin of a church. Identity lives in WorkOS; this is only the pointer. */
+export type ChurchAdminRecord = {
+  id: string; // adm_<slug>_<nn>
+  churchId: string;
+  email: string;
+  fullName?: string | undefined;
+  title?: string | undefined;
+  roleSlug: string;
+  status: string; // invited | pending | active | revoked
+  workosUserId?: string | undefined;
+  workosInvitationId?: string | undefined;
+};
+
 export type ChurchRecord = {
   id: string; // cch_<slug>_<nn>
   name: string;
@@ -27,6 +42,21 @@ export type ChurchRecord = {
   adminName?: string | undefined;
   adminEmail?: string | undefined;
   adminTitle?: string | undefined;
+  /** Every admin provisioned for this church through WorkOS. */
+  adminInvites?: ChurchAdminRecord[] | undefined;
+};
+
+/**
+ * Fields the `/dev` console can patch. Optional text fields also accept `null`,
+ * which is how a custom domain, logo or favicon gets cleared.
+ */
+export type ChurchPatch = Omit<
+  Partial<ChurchRecord>,
+  "customDomain" | "logoUrl" | "faviconUrl"
+> & {
+  customDomain?: string | null;
+  logoUrl?: string | null;
+  faviconUrl?: string | null;
 };
 
 /** Subdomain suffix every church gets for free: <slug>.ccos.app */
@@ -48,6 +78,11 @@ export function normalizeSlug(value: string): string {
 /** Permanent church id: cch_grace_01, never reused. */
 export function formatChurchId(slug: string, seq: number): string {
   return `cch_${normalizeSlug(slug).replace(/-/g, "_")}_${String(seq).padStart(2, "0")}`;
+}
+
+/** Admin id: adm_grace_01, never reused. */
+export function formatAdminId(slug: string, seq: number): string {
+  return `adm_${normalizeSlug(slug).replace(/-/g, "_")}_${String(seq).padStart(2, "0")}`;
 }
 
 export function subdomainFor(church: Pick<ChurchRecord, "slug">): string {

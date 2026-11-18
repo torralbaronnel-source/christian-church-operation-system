@@ -1,0 +1,65 @@
+// URL state for the platform `/dev` console.
+//
+// Same rule as the rest of the app: list state (section, search, status filter)
+// lives in URL search params so a view is shareable and the cache keys stay
+// deterministic. Pure module — safe to import from routes and components.
+import { z } from "zod";
+import type { ChurchStatus } from "./church-directory";
+
+export const devSections = ["overview", "churches", "admins", "domains", "themes"] as const;
+export type DevSection = (typeof devSections)[number];
+
+export const devStatusFilters = ["all", "active", "pending", "suspended"] as const;
+export type DevStatusFilter = (typeof devStatusFilters)[number];
+
+/** `.catch()` keeps a hand-typed URL working instead of throwing a 500. */
+export const devSearchSchema = z.object({
+  section: z.enum(devSections).catch("overview"),
+  q: z.string().catch(""),
+  status: z.enum(devStatusFilters).catch("all"),
+  church: z.string().catch(""),
+});
+
+export type DevSearch = z.infer<typeof devSearchSchema>;
+
+export const sectionTitles: Record<DevSection, string> = {
+  overview: "Overview",
+  churches: "Churches",
+  admins: "Admins",
+  domains: "Domains & DNS",
+  themes: "Branding",
+};
+
+export const sectionBlurbs: Record<DevSection, string> = {
+  overview: "The whole platform at a glance — tenants, admins and billing-ready modules.",
+  churches: "Every church running on CCOS. Open one to edit its domain, branding and modules.",
+  admins: "Who was provisioned for each church. Credentials live in WorkOS, never in Turso.",
+  domains: "Free subdomains, custom domains and the DNS records each church must publish.",
+  themes: "White-label each church: logo, favicon, colours and portal identity.",
+};
+
+/** Filter the tenant list by the search box and the status chip row. */
+export function filterChurches<T extends { name: string; slug: string; id: string; status: ChurchStatus; customDomain?: string | undefined }>(
+  churches: T[],
+  query: string,
+  status: DevStatusFilter,
+): T[] {
+  const needle = query.trim().toLowerCase();
+  return churches.filter((church) => {
+    if (status !== "all" && church.status !== status) return false;
+    if (!needle) return true;
+    return `${church.name} ${church.slug} ${church.id} ${church.customDomain ?? ""}`
+      .toLowerCase()
+      .includes(needle);
+  });
+}
+
+/** Counts per status, for the filter chips. */
+export function statusCounts(churches: { status: ChurchStatus }[]) {
+  return {
+    all: churches.length,
+    active: churches.filter((c) => c.status === "active").length,
+    pending: churches.filter((c) => c.status === "pending").length,
+    suspended: churches.filter((c) => c.status === "suspended").length,
+  };
+}

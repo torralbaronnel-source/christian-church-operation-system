@@ -51,6 +51,35 @@ export const churches = sqliteTable(
   ],
 );
 
+/**
+ * Church admins provisioned from the platform `/dev` portal.
+ *
+ * Identity and credentials live in WorkOS — this row only points at the WorkOS
+ * user / invitation, so CCOS never stores a password. `title` is the seat the
+ * person was given (Senior Pastor, Church Administrator, Tenant Owner).
+ */
+export const churchAdmins = sqliteTable(
+  "church_admins",
+  {
+    id: text("id").primaryKey(), // adm_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    workosUserId: text("workos_user_id"),
+    workosInvitationId: text("workos_invitation_id"),
+    email: text("email").notNull(),
+    fullName: text("full_name"),
+    title: text("title"),
+    roleSlug: text("role_slug").notNull().default("church-admin"),
+    status: text("status").notNull().default("invited"), // invited | active | revoked
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("church_admins_church_email_idx").on(table.churchId, table.email),
+    index("church_admins_church_status_idx").on(table.churchId, table.status),
+  ],
+);
+
 /** Ministries belong to one organization (Worship, Kids, Ushering, ...). */
 export const ministries = sqliteTable(
   "ministries",
@@ -207,6 +236,7 @@ export const userRoles = sqliteTable(
 
 export type Organization = typeof organizations.$inferSelect;
 export type ChurchRow = typeof churches.$inferSelect;
+export type ChurchAdminRow = typeof churchAdmins.$inferSelect;
 export type MinistryRow = typeof ministries.$inferSelect;
 export type MemberRow = typeof members.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
