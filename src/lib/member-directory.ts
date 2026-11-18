@@ -3,8 +3,10 @@ export const memberStatuses: MemberStatus[] = ["Active", "New Convert", "Visitor
 
 export type MemberRecord = {
   memberNo: string;
+  title?: string;
   firstName: string;
   lastName: string;
+  servingTitle?: string;
   phone: string;
   email: string;
   ministry: string | null;
