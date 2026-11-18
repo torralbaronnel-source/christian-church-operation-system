@@ -1,0 +1,311 @@
+import { useEffect, useState } from "react";
+import { Check, Loader2, Settings as SettingsIcon } from "lucide-react";
+import { PageHeader } from "@/components/AppShell";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  accountDensities,
+  densityLabels,
+  displayTitle,
+  landingOptions,
+  profileInitials,
+  type AccountDensity,
+  type AccountDraft,
+  type AccountProfile,
+} from "./account-directory";
+import { getAccountProfileFn, saveAccountProfileFn } from "./account.functions";
+
+const fieldClass =
+  "h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
+export function SettingsWorkspace() {
+  const [profile, setProfile] = useState<AccountProfile | undefined>(undefined);
+  const [draft, setDraft] = useState<AccountDraft | undefined>(undefined);
+  const [status, setStatus] = useState<"loading" | "ready" | "saving">("loading");
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [saved, setSaved] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    let alive = true;
+    getAccountProfileFn()
+      .then((next) => {
+        if (!alive) return;
+        setProfile(next);
+        setDraft(toDraft(next));
+        setStatus("ready");
+      })
+      .catch(() => {
+        if (!alive) return;
+        setError("Could not load your account details. Reload the page to try again.");
+        setStatus("ready");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const patch = (changes: Partial<AccountDraft>) =>
+    setDraft((current) => (current ? { ...current, ...changes } : current));
+
+  async function save() {
+    if (!draft) return;
+    setStatus("saving");
+    setError(undefined);
+    setSaved(undefined);
+    const result = await saveAccountProfileFn({ data: draft });
+    if (!result.ok) {
+      setError(result.error);
+      setStatus("ready");
+      return;
+    }
+    setProfile(result.data);
+    setDraft(toDraft(result.data));
+    setSaved("Saved. Your account card now shows these details.");
+    setStatus("ready");
+  }
+
+  if (status === "loading" || !draft) {
+    return (
+      <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-10 text-xs text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" /> Loading your account…
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Settings" subtitle="Your profile details and how the console behaves for you." />
+
+      {error && (
+        <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[11px] text-destructive">
+          {error}
+        </div>
+      )}
+      {saved && (
+        <div className="flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-800">
+          <Check className="h-3.5 w-3.5" /> {saved}
+        </div>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+        <section className="rounded-lg border border-border bg-card">
+          <div className="border-b border-border px-4 py-2.5">
+            <p className="text-xs font-semibold">Profile</p>
+            <p className="text-[10px] text-muted-foreground">
+              Your name and title appear in the sidebar and page header.
+            </p>
+          </div>
+          <div className="grid gap-3 px-4 py-3 sm:grid-cols-2">
+            <Field label="Full name" id="account-name">
+              <Input
+                id="account-name"
+                value={draft.fullName}
+                onChange={(event) => patch({ fullName: event.target.value })}
+                placeholder="Ptr. Juan Dela Cruz"
+                className={fieldClass}
+              />
+            </Field>
+            <Field label="Title / role" id="account-title">
+              <Input
+                id="account-title"
+                value={draft.jobTitle ?? ""}
+                onChange={(event) => patch({ jobTitle: event.target.value })}
+                placeholder="Senior Pastor"
+                className={fieldClass}
+              />
+            </Field>
+            <Field label="Email" id="account-email">
+              <Input
+                id="account-email"
+                type="email"
+                value={draft.email ?? ""}
+                onChange={(event) => patch({ email: event.target.value })}
+                placeholder="pastor@church.ph"
+                className={fieldClass}
+              />
+            </Field>
+            <Field label="Phone" id="account-phone">
+              <Input
+                id="account-phone"
+                value={draft.phone ?? ""}
+                onChange={(event) => patch({ phone: event.target.value })}
+                placeholder="+63 917 123 4567"
+                className={fieldClass}
+              />
+            </Field>
+            <Field label="Church name" id="account-church" hint="Shown on printed passes and reports.">
+              <Input
+                id="account-church"
+                value={draft.churchName ?? ""}
+                onChange={(event) => patch({ churchName: event.target.value })}
+                placeholder="Grace Community Church"
+                className={fieldClass}
+              />
+            </Field>
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-border bg-card">
+          <div className="border-b border-border px-4 py-2.5">
+            <p className="text-xs font-semibold">Preferences</p>
+            <p className="text-[10px] text-muted-foreground">How the console opens and reads for you.</p>
+          </div>
+          <div className="space-y-3 px-4 py-3">
+            <Field label="Table density" id="account-density">
+              <select
+                id="account-density"
+                value={draft.density}
+                onChange={(event) => patch({ density: event.target.value as AccountDensity })}
+                className={`${fieldClass} w-full`}
+              >
+                {accountDensities.map((density) => (
+                  <option key={density} value={density}>
+                    {densityLabels[density]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Start page" id="account-landing">
+              <select
+                id="account-landing"
+                value={draft.landingPath}
+                onChange={(event) => patch({ landingPath: event.target.value })}
+                className={`${fieldClass} w-full`}
+              >
+                {landingOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Toggle
+              id="account-collapsed"
+              label="Start with the sidebar collapsed"
+              text="The menu opens to icons only; the toggle stays at the top."
+              checked={draft.sidebarCollapsed}
+              onChange={(next) => patch({ sidebarCollapsed: next })}
+            />
+            <Toggle
+              id="account-clock"
+              label="Use 24-hour times"
+              text="Attendance and finance timestamps show 14:05 instead of 2:05 PM."
+              checked={draft.clock24h}
+              onChange={(next) => patch({ clock24h: next })}
+            />
+          </div>
+        </section>
+      </div>
+
+      <section className="rounded-lg border border-border bg-card">
+        <div className="border-b border-border px-4 py-2.5">
+          <p className="text-xs font-semibold">Account card preview</p>
+          <p className="text-[10px] text-muted-foreground">This is what the bottom-left of the sidebar shows.</p>
+        </div>
+        <div className="flex items-center gap-2.5 px-4 py-3">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
+            {profileInitials({ fullName: draft.fullName })}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-medium">{draft.fullName.trim() || "Your account"}</p>
+            <p className="truncate text-[10px] text-muted-foreground">
+              {displayTitle({ jobTitle: draft.jobTitle ?? null, email: draft.email ?? null })}
+            </p>
+          </div>
+          <SettingsIcon className="ml-auto h-3.5 w-3.5 text-muted-foreground" />
+        </div>
+      </section>
+
+      <div className="flex items-center gap-2">
+        <Button size="sm" className="text-xs" disabled={status === "saving"} onClick={() => void save()}>
+          {status === "saving" ? "Saving…" : "Save changes"}
+        </Button>
+        {profile && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-xs"
+            disabled={status === "saving"}
+            onClick={() => {
+              setDraft(toDraft(profile));
+              setSaved(undefined);
+              setError(undefined);
+            }}
+          >
+            Reset
+          </Button>
+        )}
+        <span className="text-[10px] text-muted-foreground">
+          Saved on the server, so it survives a reload and other devices.
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function toDraft(profile: AccountProfile): AccountDraft {
+  return {
+    fullName: profile.fullName,
+    jobTitle: profile.jobTitle,
+    email: profile.email,
+    phone: profile.phone,
+    churchName: profile.churchName,
+    density: profile.density,
+    landingPath: profile.landingPath,
+    sidebarCollapsed: profile.sidebarCollapsed,
+    clock24h: profile.clock24h,
+  };
+}
+
+function Field({
+  label,
+  id,
+  hint,
+  children,
+}: {
+  label: string;
+  id: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={id} className="text-[10px] font-medium uppercase text-muted-foreground">
+        {label}
+      </Label>
+      {children}
+      {hint && <p className="text-[10px] text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+function Toggle({
+  id,
+  label,
+  text,
+  checked,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  text: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <label htmlFor={id} className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-2">
+      <input
+        id={id}
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        className="mt-0.5 h-3.5 w-3.5 accent-[var(--primary)]"
+      />
+      <span className="min-w-0">
+        <span className="block text-[11px] font-medium">{label}</span>
+        <span className="block text-[10px] text-muted-foreground">{text}</span>
+      </span>
+    </label>
+  );
+}

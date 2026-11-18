@@ -5,7 +5,7 @@ export type ModuleDefinition = { id: string; name: string };
 /** Every module a role can be granted access to. Churches can rename these (white-label). */
 export const moduleCatalog: ModuleDefinition[] = [
   { id: "dashboard", name: "Dashboard" },
-  { id: "membership", name: "List of Membership" },
+  { id: "membership", name: "Church Membership" },
   { id: "events", name: "Schedule an Event" },
   { id: "certificates", name: "Certificates" },
   { id: "ministries", name: "Ministries" },

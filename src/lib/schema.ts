@@ -478,6 +478,67 @@ export const members = sqliteTable(
   ],
 );
 
+/**
+ * Church Membership CRM record — one row per person under the church's care,
+ * whether or not they hold a CCOS login (infants, visitors and members alike).
+ *
+ * `permanentMemberNo` is permanent and never reused: it stays bound to the
+ * person after an archive and is also the payload of their QR pass. Dates are
+ * YYYY-MM-DD text, matching the rest of the app. A member with no ministry is
+ * a true NULL, rendered as a blank dash rather than "Unassigned".
+ */
+export const churchMembers = sqliteTable(
+  "church_members",
+  {
+    id: text("id").primaryKey(), // mem_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    permanentMemberNo: text("permanent_member_no").notNull(), // CCOS-2026-00001
+
+    // Name and identity
+    title: text("title"), // Ptr., Elder, Deacon, Bro., Sis.
+    firstName: text("first_name").notNull(),
+    lastName: text("last_name").notNull(),
+    email: text("email"),
+    phone: text("phone"),
+    socialMedia: text("social_media"),
+
+    // Demographics and emergency contact
+    homeAddress: text("home_address"),
+    birthday: text("birthday"),
+    civilStatus: text("civil_status"),
+    emergencyContact: text("emergency_contact"),
+    emergencyPhone: text("emergency_phone"),
+
+    // Household and family ties
+    householdName: text("household_name"),
+    familyRole: text("family_role"),
+    familyNotes: text("family_notes"),
+
+    // Spiritual journey (the milestones the timeline renders)
+    // active | new_convert | visitor | inactive | under_care
+    status: text("status").notNull().default("active"),
+    firstVisitDate: text("first_visit_date"),
+    salvationDate: text("salvation_date"),
+    waterBaptismDate: text("water_baptism_date"),
+    membershipClassDate: text("membership_class_date"),
+
+    // Serving — NULL ministry stays NULL all the way to the screen
+    ministry: text("ministry"),
+    servingTitle: text("serving_title"),
+
+    // Confidential pastoral log — only roles allowed to read it may see it
+    pastoralNotes: text("pastoral_notes"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("church_members_no_idx").on(table.permanentMemberNo),
+    index("church_members_church_idx").on(table.churchId),
+    index("church_members_church_status_idx").on(table.churchId, table.status),
+  ],
+);
+
 /** Events (services, conferences, outreach). */
 export const events = sqliteTable(
   "events",
@@ -576,6 +637,22 @@ export const userRoles = sqliteTable(
   (table) => [uniqueIndex("user_roles_user_role_ministry_idx").on(table.userId, table.roleId, table.ministryId)],
 );
 
+/** Account display details and preferences — identity itself stays in WorkOS. */
+export const accountProfiles = sqliteTable("account_profiles", {
+  id: text("id").primaryKey(),
+  workosUserId: text("workos_user_id"),
+  fullName: text("full_name").notNull().default(""),
+  jobTitle: text("job_title"),
+  email: text("email"),
+  phone: text("phone"),
+  churchName: text("church_name"),
+  density: text("density").notNull().default("comfortable"),
+  landingPath: text("landing_path").notNull().default("/"),
+  sidebarCollapsed: integer("sidebar_collapsed", { mode: "boolean" }).notNull().default(false),
+  clock24h: integer("clock_24h", { mode: "boolean" }).notNull().default(false),
+  ...timestamps,
+});
+
 export type Organization = typeof organizations.$inferSelect;
 export type ChurchRow = typeof churches.$inferSelect;
 export type ChurchAdminRow = typeof churchAdmins.$inferSelect;
@@ -592,9 +669,11 @@ export type FinanceAssignmentRow = typeof financeAssignments.$inferSelect;
 export type MinistryRow = typeof ministries.$inferSelect;
 export type MemberRow = typeof members.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
+export type ChurchMemberRow = typeof churchMembers.$inferSelect;
 export type RegistrationRow = typeof registrations.$inferSelect;
 export type AttendanceRow = typeof attendance.$inferSelect;
 export type ChurchEventRow = typeof churchEvents.$inferSelect;
 export type EventCheckinRow = typeof eventCheckins.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
 export type RoleRow = typeof roles.$inferSelect;
+export type AccountProfileRow = typeof accountProfiles.$inferSelect;

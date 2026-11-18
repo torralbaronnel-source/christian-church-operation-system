@@ -1,17 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import {
-  ArrowLeft,
-  Camera,
-  CameraOff,
-  Check,
-  Clock,
-  ScanLine,
-  Search,
-  Trash2,
-  UserCheck,
-  Users,
-} from "lucide-react";
+import { ArrowLeft, Check, Clock, ScanLine, Search, UserCheck, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { findMember, memberOptions, type MemberRecord } from "@/lib/member-directory";
@@ -31,10 +20,10 @@ import {
   type CheckinRecord,
   type EventRecord,
 } from "./events-directory";
-import { loadAttendanceFn, loadEventsFn, markPresentFn, undoCheckinFn } from "./events.functions";
+import { loadAttendanceFn, loadEventsFn, markPresentFn } from "./events.functions";
+import { QrCamera } from "./QrCamera";
+import { lookupMemberFn } from "@/features/membership/membership.functions";
 import { Empty, Field, Notice, Panel, Pill } from "./events-ui";
-
-type CameraState = "off" | "starting" | "on" | "unavailable";
 
 export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined; role: string }) {
   const [events, setEvents] = useState<EventRecord[]>([]);
@@ -48,6 +37,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     undefined,
   );
   const [busy, setBusy] = useState(false);
+  const [resolving, setResolving] = useState(false);
   const today = localDateIso();
 
   useEffect(() => {
@@ -133,16 +123,48 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     await refresh(event.id);
   }
 
-  async function undo(entry: CheckinRecord) {
-    setBusy(true);
-    const result = await undoCheckinFn({ data: { id: entry.id } });
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error);
+  /**
+   * Turn whatever the scanner read into a person.
+   *
+   * Saved membership records are checked first so a real pass finds its member,
+   * then the demo directory, and finally the bare member number so check-in still
+   * works for someone who is not in the directory yet.
+   */
+  async function resolveScan(payload: string) {
+    const memberNo = parseMemberScan(payload);
+    if (!memberNo) {
+      setError("That QR code is not a CCOS member pass. Ask the member for their card or type the number.");
       return;
     }
-    setNotice(result.warning ?? `Removed the check-in for ${entry.memberName}.`);
-    if (event) await refresh(event.id);
+    setError(undefined);
+    setResolving(true);
+    try {
+      const saved = await lookupMemberFn({ data: { memberNo } });
+      const demo = findMember(memberNo);
+      let ref: MemberRecord | undefined = demo;
+      if (saved) {
+        ref = {
+          memberNo: saved.permanentMemberNo,
+          firstName: saved.firstName,
+          lastName: saved.lastName,
+          ministry: saved.ministry,
+          phone: saved.phone ?? "",
+          email: saved.email ?? "",
+          status: "Active",
+          ...(saved.title ? { title: saved.title } : {}),
+          ...(saved.servingTitle ? { servingTitle: saved.servingTitle } : {}),
+        };
+      }
+      if (presentNos.has(memberNo)) {
+        setError(`${[ref?.title, ref?.firstName, ref?.lastName].filter(Boolean).join(" ") || memberNo} is already marked present for this event.`);
+        return;
+      }
+      setPending({ member: ref ?? memberNo, method: "qr-scan" });
+    } catch {
+      setError("Could not look that member up. Check the connection and scan again.");
+    } finally {
+      setResolving(false);
+    }
   }
 
   if (loading) {
@@ -254,17 +276,11 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
         <div className="space-y-3">
           <Panel title="Scan or search a member" description="QR scan first, or type a name or member number.">
             <div className="space-y-3">
-              <QrScanner
+              <QrCamera
                 disabled={!open || !canMarkAttendance(role)}
-                onScan={(payload) => {
-                  const memberNo = parseMemberScan(payload);
-                  if (!memberNo) {
-                    setError("That QR code is not a CCOS member code.");
-                    return;
-                  }
-                  const member = findMember(memberNo);
-                  setPending({ member: member ?? memberNo, method: "qr-scan" });
-                }}
+                scanning={busy || resolving}
+                onError={(message) => setError(message)}
+                onScan={(payload) => void resolveScan(payload)}
               />
 
               <Field label="Member search" id="member-search" hint="Permanent number or name — e.g. CCOS-2026-0001">
@@ -364,17 +380,6 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
                     <Pill tone={entry.method === "qr-scan" ? "blue" : "gray"}>
                       {attendanceMethodLabels[entry.method]}
                     </Pill>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 px-1.5 text-[10px] text-destructive"
-                      disabled={busy}
-                      onClick={() => void undo(entry)}
-                      aria-label={`Undo check-in for ${entry.memberName}`}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
                   </div>
                 </li>
               ))}
@@ -424,117 +429,6 @@ function ConfirmationCard({
         </Button>
         <Pill tone="gray">{attendanceMethodLabels[method]}</Pill>
       </div>
-    </div>
-  );
-}
-
-/**
- * Camera QR reader. Uses the browser's own BarcodeDetector where it exists
- * (Chrome/Edge on Android, ChromeOS, macOS) and otherwise says so plainly
- * instead of pretending to scan. Typing a member number always works.
- */
-function QrScanner({ disabled, onScan }: { disabled: boolean; onScan: (payload: string) => void }) {
-  const [state, setState] = useState<CameraState>("off");
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const timerRef = useRef<number | null>(null);
-  const onScanRef = useRef(onScan);
-  onScanRef.current = onScan;
-
-  function stop() {
-    if (timerRef.current !== null) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    setState("off");
-  }
-
-  useEffect(() => stop, []);
-
-  async function start() {
-    setState("starting");
-    const detectorClass = (
-      window as unknown as {
-        BarcodeDetector?: new (options?: { formats?: string[] }) => {
-          detect: (source: CanvasImageSource) => Promise<{ rawValue: string }[]>;
-        };
-      }
-    ).BarcodeDetector;
-    if (!detectorClass) {
-      setState("unavailable");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-      const detector = new detectorClass({ formats: ["qr_code"] });
-      setState("on");
-      timerRef.current = window.setInterval(() => {
-        const video = videoRef.current;
-        if (!video || video.readyState < 2) return;
-        detector
-          .detect(video)
-          .then((codes) => {
-            const raw = codes[0]?.rawValue;
-            if (raw) {
-              stop();
-              onScanRef.current(raw);
-            }
-          })
-          .catch(() => undefined);
-      }, 700);
-    } catch {
-      setState("unavailable");
-    }
-  }
-
-  return (
-    <div className="rounded-md border border-border bg-muted/30 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="flex items-center gap-1.5 text-[11px] font-medium">
-          <Camera className="h-3.5 w-3.5" /> Camera QR scanner
-        </p>
-        {state === "on" ? (
-          <Button type="button" size="sm" variant="outline" className="h-7 text-[11px]" onClick={stop}>
-            <CameraOff className="mr-1 h-3 w-3" /> Stop camera
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 text-[11px]"
-            disabled={disabled || state === "starting"}
-            onClick={() => void start()}
-          >
-            <Camera className="mr-1 h-3 w-3" /> {state === "starting" ? "Starting…" : "Start camera"}
-          </Button>
-        )}
-      </div>
-      {state === "on" && (
-        <video
-          ref={videoRef}
-          muted
-          playsInline
-          className="mt-2 aspect-video w-full rounded-md border border-border bg-black object-cover"
-        />
-      )}
-      {state === "off" && (
-        <p className="mt-1.5 text-[10px] text-muted-foreground">
-          Point the rear camera at the member's permanent QR code.
-        </p>
-      )}
-      {state === "unavailable" && (
-        <p className="mt-1.5 text-[10px] text-amber-700">
-          This browser has no camera QR reader. Use the member search below or scan from the church kiosk.
-        </p>
-      )}
     </div>
   );
 }

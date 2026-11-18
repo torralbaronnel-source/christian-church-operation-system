@@ -231,7 +231,7 @@ export const attendanceDeniedMessage =
 /* ── Member lookup + QR payloads ─────────────────────────────────────────── */
 
 /** The permanent member number, e.g. CCOS-2026-0001. */
-const memberNoPattern = /CCOS-\d{4}-\d{5}/i;
+const memberNoPattern = /CCOS-\d{4}-\d{4,5}/i;
 
 /**
  * Pull a member number out of whatever the scanner read. A member QR may carry

@@ -1,0 +1,472 @@
+// Pure types and helpers for the Church Membership module.
+//
+// Same rule as the other *-directory.ts modules: no database, no React — only
+// types, constants and small pure functions. That keeps the rules that matter
+// testable on their own:
+//   1. the permanent member number is never reused;
+//   2. a member with no ministry stays blank (`—`), never "Unassigned";
+//   3. only the roles in the RBAC matrix may read pastoral notes, edit records
+//      or archive a member.
+import { sampleRoles, type PermissionLevel } from "@/lib/roles-directory";
+
+/* ── Statuses ────────────────────────────────────────────────────────────── */
+
+export const memberStatuses = [
+  "active",
+  "new_convert",
+  "visitor",
+  "inactive",
+  "under_care",
+] as const;
+export type MemberStatus = (typeof memberStatuses)[number];
+
+export const memberStatusLabels: Record<MemberStatus, string> = {
+  active: "Active",
+  new_convert: "New Convert",
+  visitor: "Visitor",
+  inactive: "Inactive",
+  under_care: "Under Care",
+};
+
+export const memberStatusTones: Record<MemberStatus, string> = {
+  active: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  new_convert: "bg-accent text-primary border-border",
+  visitor: "bg-amber-50 text-amber-700 border-amber-200",
+  inactive: "bg-muted text-muted-foreground border-border",
+  under_care: "bg-sky-50 text-sky-700 border-sky-200",
+};
+
+export const familyRoles = ["Head", "Spouse", "Child", "Dependent"] as const;
+export type FamilyRole = (typeof familyRoles)[number];
+
+export const civilStatuses = ["Single", "Married", "Widowed", "Separated"] as const;
+
+/* ── Records ─────────────────────────────────────────────────────────────── */
+
+/** A member as the portal sees them. Dates are YYYY-MM-DD text. */
+export type MemberRecord = {
+  id: string; // mem_<slug>_<nn>
+  churchId: string;
+  permanentMemberNo: string; // CCOS-2026-00001
+  title?: string | undefined;
+  firstName: string;
+  lastName: string;
+  email?: string | undefined;
+  phone?: string | undefined;
+  socialMedia?: string | undefined;
+
+  homeAddress?: string | undefined;
+  birthday?: string | undefined;
+  civilStatus?: string | undefined;
+  emergencyContact?: string | undefined;
+  emergencyPhone?: string | undefined;
+
+  householdName?: string | undefined;
+  familyRole?: string | undefined;
+  familyNotes?: string | undefined;
+
+  status: MemberStatus;
+  firstVisitDate?: string | undefined;
+  salvationDate?: string | undefined;
+  waterBaptismDate?: string | undefined;
+  membershipClassDate?: string | undefined;
+
+  /** NULL when the member serves in no ministry — rendered as a blank dash. */
+  ministry: string | null;
+  servingTitle?: string | undefined;
+
+  pastoralNotes?: string | undefined;
+  createdAt?: string | undefined;
+  updatedAt?: string | undefined;
+};
+
+/** What the form submits: everything except the permanent number. */
+export type MemberDraft = Omit<MemberRecord, "id" | "permanentMemberNo" | "churchId" | "createdAt" | "updatedAt">;
+
+export type MemberInput = MemberDraft & {
+  churchId?: string | null | undefined;
+  /** Which role is acting, so the server can enforce the RBAC matrix. */
+  actorRole: string;
+};
+
+export type MemberChange = Partial<MemberDraft>;
+
+export const emptyMemberDraft: MemberDraft = {
+  firstName: "",
+  lastName: "",
+  status: "active",
+  ministry: null,
+};
+
+/* ── Identity helpers ────────────────────────────────────────────────────── */
+
+/**
+ * A permanent member number. Never recomputed for an existing member and never
+ * handed to anyone else, which is why the sequence only ever grows.
+ */
+export function formatPermanentMemberNo(seq: number, year = 2026): string {
+  return `CCOS-${year}-${String(seq).padStart(5, "0")}`;
+}
+
+export function formatMemberId(slug: string, seq: number): string {
+  const clean = slug
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 26);
+  return `mem_${clean}_${String(seq).padStart(3, "0")}`;
+}
+
+export function nextSequenceFrom(memberNos: string[]): number {
+  let highest = 0;
+  for (const value of memberNos) {
+    const match = value.match(/CCOS-\d{4}-(\d+)/);
+    if (match?.[1]) highest = Math.max(highest, Number(match[1]));
+  }
+  return highest + 1;
+}
+
+/**
+ * The QR payload for a member's pass.
+ *
+ * The scanner reads the permanent number out of whatever string it finds, so
+ * this deep link, a bare number and a JSON blob all resolve to the same person.
+ */
+export function memberPassPayload(memberNo: string): string {
+  return `ccos://member/${memberNo.toUpperCase()}`;
+}
+
+/** Accept the member number from a pass or a hand-typed entry. */
+export function normalizeMemberNo(value: string): string | undefined {
+  const match = value.match(/CCOS-\d{4}-\d{4,5}/i);
+  return match ? match[0].toUpperCase() : undefined;
+}
+
+/** Display name with the optional salutation prefix, e.g. "Ptr. Juan Dela Cruz". */
+export function fullName(
+  member: Pick<MemberRecord, "title" | "firstName" | "lastName">,
+): string {
+  return [member.title, member.firstName, member.lastName]
+    .filter((part) => part && part.trim())
+    .join(" ");
+}
+
+export function initials(
+  member: Pick<MemberRecord, "firstName" | "lastName">,
+): string {
+  return `${member.firstName[0] ?? ""}${member.lastName[0] ?? ""}`.toUpperCase();
+}
+
+/**
+ * The blank-ministry rule. Empty, whitespace or the legacy "Unassigned" label
+ * all collapse to `null`, so the UI can render one clean dash.
+ */
+export function normalizeMinistry(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === "unassigned") return null;
+  return trimmed;
+}
+
+/* ── Validation ──────────────────────────────────────────────────────────── */
+
+export function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00`);
+  return !Number.isNaN(date.getTime());
+}
+
+export function isValidEmail(value: string): boolean {
+  return /^\S+@\S+\.\S+$/.test(value.trim());
+}
+
+/** Phone kept permissive: local numbers are written several ways. */
+export function isValidPhone(value: string): boolean {
+  return /^[\d+()\s-]{7,20}$/.test(value.trim());
+}
+
+export type DraftErrors = Partial<Record<keyof MemberDraft, string>>;
+
+/**
+ * Validate a draft before it leaves the form. Every message names the field the
+ * person has to fix, and dates that are impossible are rejected rather than
+ * silently stored.
+ */
+export function validateMemberDraft(draft: MemberDraft, today: string = localDateIso()): DraftErrors {
+  const errors: DraftErrors = {};
+  if (!draft.firstName.trim()) errors.firstName = "First name is required.";
+  if (!draft.lastName.trim()) errors.lastName = "Last name is required.";
+  if (draft.email?.trim() && !isValidEmail(draft.email)) errors.email = "Enter a valid email address.";
+  if (draft.phone?.trim() && !isValidPhone(draft.phone)) errors.phone = "Enter a valid phone number.";
+
+  const dates: [keyof MemberDraft, string, string][] = [
+    ["birthday", draft.birthday ?? "", "Birthday"],
+    ["firstVisitDate", draft.firstVisitDate ?? "", "First visit"],
+    ["salvationDate", draft.salvationDate ?? "", "Salvation"],
+    ["waterBaptismDate", draft.waterBaptismDate ?? "", "Water baptism"],
+    ["membershipClassDate", draft.membershipClassDate ?? "", "Membership class"],
+  ];
+  for (const [key, value, label] of dates) {
+    if (!value.trim()) continue;
+    if (!isIsoDate(value)) {
+      errors[key] = `${label} must be a real date (YYYY-MM-DD).`;
+      continue;
+    }
+    // A milestone cannot be dated in the future — it records what already happened.
+    if (value > today) errors[key] = `${label} cannot be in the future.`;
+  }
+
+  // Baptism cannot precede salvation for the same person.
+  const saved = draft.salvationDate?.trim();
+  const baptized = draft.waterBaptismDate?.trim();
+  if (saved && baptized && isIsoDate(saved) && isIsoDate(baptized) && baptized < saved) {
+    errors.waterBaptismDate = "Water baptism cannot be earlier than salvation.";
+  }
+  return errors;
+}
+
+export function firstDraftError(errors: DraftErrors): string | undefined {
+  return Object.values(errors).find((message) => Boolean(message));
+}
+
+/* ── Lifecycle tabs, search and metrics ──────────────────────────────────── */
+
+export const lifecycleTabs = ["all", "active", "new_convert", "baptized", "under_care"] as const;
+export type LifecycleTab = (typeof lifecycleTabs)[number];
+
+export const lifecycleTabLabels: Record<LifecycleTab, string> = {
+  all: "All Members",
+  active: "Active",
+  new_convert: "New Converts",
+  baptized: "Water Baptized",
+  under_care: "Under Pastoral Care",
+};
+
+export function matchesLifecycle(member: MemberRecord, tab: LifecycleTab): boolean {
+  switch (tab) {
+    case "all":
+      return true;
+    case "active":
+      return member.status === "active";
+    case "new_convert":
+      return member.status === "new_convert";
+    case "baptized":
+      return Boolean(member.waterBaptismDate?.trim());
+    case "under_care":
+      return member.status === "under_care";
+  }
+}
+
+export function lifecycleCounts(members: MemberRecord[]): Record<LifecycleTab, number> {
+  return {
+    all: members.length,
+    active: members.filter((m) => matchesLifecycle(m, "active")).length,
+    new_convert: members.filter((m) => matchesLifecycle(m, "new_convert")).length,
+    baptized: members.filter((m) => matchesLifecycle(m, "baptized")).length,
+    under_care: members.filter((m) => matchesLifecycle(m, "under_care")).length,
+  };
+}
+
+/** Case-insensitive search across name, permanent number, phone and ministry. */
+export function matchesQuery(member: MemberRecord, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return [
+    member.permanentMemberNo,
+    member.title ?? "",
+    member.firstName,
+    member.lastName,
+    member.email ?? "",
+    member.phone ?? "",
+    normalizeMinistry(member.ministry) ?? "",
+    member.servingTitle ?? "",
+  ]
+    .join(" ")
+    .toLowerCase()
+    .includes(needle);
+}
+
+export function filterMembers(
+  members: MemberRecord[],
+  options: { query?: string; tab?: LifecycleTab; ministry?: string | null } = {},
+): MemberRecord[] {
+  const { query = "", tab = "all", ministry = null } = options;
+  return members.filter((member) => {
+    if (!matchesLifecycle(member, tab)) return false;
+    if (ministry && normalizeMinistry(member.ministry) !== ministry) return false;
+    return matchesQuery(member, query);
+  });
+}
+
+/** Ministries actually in use, so the filter never lists an empty department. */
+export function ministryOptions(members: MemberRecord[]): string[] {
+  const names = new Set<string>();
+  for (const member of members) {
+    const ministry = normalizeMinistry(member.ministry);
+    if (ministry) names.add(ministry);
+  }
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+export type MemberMetrics = {
+  total: number;
+  active: number;
+  activePercent: number;
+  newConverts: number;
+  baptized: number;
+  baptizedPercent: number;
+};
+
+function percent(part: number, whole: number): number {
+  if (whole <= 0) return 0;
+  return Math.round((part / whole) * 100);
+}
+
+export function memberMetrics(members: MemberRecord[]): MemberMetrics {
+  const total = members.length;
+  const active = members.filter((m) => m.status === "active").length;
+  const newConverts = members.filter((m) => m.status === "new_convert").length;
+  const baptized = members.filter((m) => Boolean(m.waterBaptismDate?.trim())).length;
+  return {
+    total,
+    active,
+    activePercent: percent(active, total),
+    newConverts,
+    baptized,
+    baptizedPercent: percent(baptized, total),
+  };
+}
+
+/** Milestones in the order the timeline shows them. */
+export function spiritualMilestones(
+  member: MemberRecord,
+): { key: string; label: string; date?: string | undefined }[] {
+  return [
+    { key: "first-visit", label: "First visit", date: member.firstVisitDate },
+    { key: "salvation", label: "Salvation", date: member.salvationDate },
+    { key: "baptism", label: "Water baptism", date: member.waterBaptismDate },
+    { key: "class", label: "Membership class", date: member.membershipClassDate },
+  ];
+}
+
+export const milestoneBadge = {
+  baptized: "💧 Baptized",
+  saved: "✝️ Saved",
+  pending: "⏳ Pending",
+} as const;
+
+export function milestoneBadgeOf(member: MemberRecord): string {
+  if (member.waterBaptismDate?.trim()) return milestoneBadge.baptized;
+  if (member.salvationDate?.trim()) return milestoneBadge.saved;
+  return milestoneBadge.pending;
+}
+
+/* ── Permissions (RBAC matrix) ───────────────────────────────────────────── */
+
+/**
+ * The roles offered in the "Acting as" picker. `deacon` and `general-staff` are
+ * not in the shared catalog (they hold no module write power beyond notes), so
+ * they are defined here next to the matrix that uses them.
+ */
+export const actingRoles = [
+  { id: "platform-super-admin", name: "Platform Super Admin" },
+  { id: "senior-pastor", name: "Senior Pastor" },
+  { id: "church-admin", name: "Church Administrator" },
+  { id: "ministry-leader", name: "Ministry Leader" },
+  { id: "deacon", name: "Deacon / Pastoral Care" },
+  { id: "general-staff", name: "General Staff" },
+] as const;
+
+type MembershipAccess = {
+  read: boolean;
+  pastoral: boolean;
+  edit: boolean;
+  editNotesOnly: boolean;
+  delete: boolean;
+};
+
+/** The spec's RBAC table, written once so the server and the UI agree. */
+const matrix: Record<string, MembershipAccess> = {
+  "platform-super-admin": { read: true, pastoral: true, edit: true, editNotesOnly: false, delete: true },
+  "senior-pastor": { read: true, pastoral: true, edit: true, editNotesOnly: false, delete: true },
+  "church-admin": { read: true, pastoral: false, edit: true, editNotesOnly: false, delete: true },
+  "ministry-leader": { read: true, pastoral: false, edit: false, editNotesOnly: false, delete: false },
+  deacon: { read: true, pastoral: true, edit: false, editNotesOnly: true, delete: false },
+  "general-staff": { read: true, pastoral: false, edit: false, editNotesOnly: false, delete: false },
+};
+
+function modulePermission(roleSlug: string): PermissionLevel {
+  const role = sampleRoles.find((entry) => entry.id === roleSlug);
+  return role?.permissions["membership"] ?? { read: false, write: false, delete: false };
+}
+
+function accessOf(roleSlug: string): MembershipAccess {
+  const explicit = matrix[roleSlug];
+  if (explicit) return explicit;
+  // Any other catalog role follows its membership permission level.
+  const level = modulePermission(roleSlug);
+  return {
+    read: level.read,
+    pastoral: level.read && level.delete,
+    edit: level.write,
+    editNotesOnly: false,
+    delete: level.delete,
+  };
+}
+
+export function canReadDirectory(roleSlug: string): boolean {
+  return accessOf(roleSlug).read;
+}
+
+export function canViewPastoralNotes(roleSlug: string): boolean {
+  return accessOf(roleSlug).pastoral;
+}
+
+export function canEditMember(roleSlug: string): boolean {
+  return accessOf(roleSlug).edit;
+}
+
+/** A deacon may only update the pastoral log, nothing else on the record. */
+export function canEditNotesOnly(roleSlug: string): boolean {
+  return accessOf(roleSlug).editNotesOnly;
+}
+
+export function canArchiveMember(roleSlug: string): boolean {
+  return accessOf(roleSlug).delete;
+}
+
+/** Fields a role is allowed to write. Everything else is stripped server-side. */
+export function allowedFields(roleSlug: string): (keyof MemberDraft)[] | "notes-only" | "all" {
+  const access = accessOf(roleSlug);
+  if (access.edit) return "all";
+  if (access.editNotesOnly) return "notes-only";
+  return [];
+}
+
+export const directoryDeniedMessage =
+  "This role cannot open the membership directory. Ask a Church Admin for access.";
+export const editDeniedMessage =
+  "This role cannot edit member records. Ask a Church Admin for access.";
+export const archiveDeniedMessage =
+  "This role cannot archive members. Ask a Church Admin for access.";
+
+export function roleLabel(roleSlug: string): string {
+  return actingRoles.find((entry) => entry.id === roleSlug)?.name ?? roleSlug;
+}
+
+/* ── Formatting ──────────────────────────────────────────────────────────── */
+
+export function localDateIso(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function formatDate(iso?: string | null): string {
+  if (!iso) return "";
+  const date = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" });
+}

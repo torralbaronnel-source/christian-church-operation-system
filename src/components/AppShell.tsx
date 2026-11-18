@@ -1,5 +1,5 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Award,
   CalendarDays,
@@ -21,6 +21,8 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ministryDirectory } from "@/lib/ministry-directory";
 import { financeSections } from "@/lib/finance-sections";
+import { accountCard, displayTitle, profileInitials, type AccountProfile } from "@/features/account/account-directory";
+import { getAccountProfileFn } from "@/features/account/account.functions";
 
 type FixedRoute = "/" | "/events" | "/members" | "/certificates" | "/users-roles" | "/settings";
 
@@ -31,7 +33,7 @@ const systemLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
 
 const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
   { to: "/events", label: "Schedule an Event", icon: CalendarDays },
-  { to: "/members", label: "List of Membership", icon: Users },
+  { to: "/members", label: "Church Membership", icon: Users },
   { to: "/certificates", label: "Certificates", icon: Award },
 ];
 
@@ -192,7 +194,28 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [ministriesOpen, setMinistriesOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [profile, setProfile] = useState<AccountProfile | undefined>(undefined);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+
+  // The saved preferences decide how the console opens: collapsed sidebar and
+  // the account card details both come from the same row.
+  useEffect(() => {
+    let alive = true;
+    getAccountProfileFn()
+      .then((next) => {
+        if (!alive) return;
+        setProfile(next);
+        setCollapsed(next.sidebarCollapsed);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const card = profile ? accountCard(profile) : { name: "Your account", title: "Signed in", initials: "?" };
+  const subTitle = profile ? displayTitle(profile) : "Signed in";
+  const churchLabel = profile?.churchName?.trim() || "Your Church";
   const currentMinistry = ministryDirectory.find((ministry) => pathname === `/ministries/${ministry.id}`);
   const currentLabel = currentMinistry?.name ??
     (administrationLinks.find((item) => item.to === pathname)?.label ??
@@ -202,13 +225,29 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen w-full bg-background">
       <aside
-        className={`hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] md:flex ${collapsed ? "w-14" : "w-56"}`}
+        className={`hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] md:sticky md:top-0 md:flex md:h-screen ${collapsed ? "w-14" : "w-56"}`}
       >
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-sidebar-border px-3">
-          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground">
-            <Church className="h-4 w-4" />
-          </span>
-          {!collapsed && <span className="truncate text-[13px] font-semibold">Your Church</span>}
+        <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-sidebar-border px-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => setCollapsed((value) => !value)}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-expanded={!collapsed}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+          </Button>
+          {!collapsed && (
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground">
+                <Church className="h-3.5 w-3.5" />
+              </span>
+              <span className="truncate text-[13px] font-semibold">{churchLabel}</span>
+            </span>
+          )}
         </div>
         <Navigation
           collapsed={collapsed}
@@ -217,17 +256,22 @@ export function AppShell({ children }: { children: ReactNode }) {
           onToggleMinistries={() => setMinistriesOpen((open) => !open)}
         />
         <div className="border-t border-sidebar-border p-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setCollapsed((value) => !value)}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className={`h-8 text-[11px] text-muted-foreground hover:text-foreground ${collapsed ? "w-full px-0" : "w-full justify-start px-2"}`}
+          <Link
+            to="/settings"
+            title={collapsed ? `${card.name} — settings` : `Open settings for ${card.name}`}
+            className={`flex items-center gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-sidebar-accent ${collapsed ? "justify-center" : ""}`}
           >
-            {collapsed ? <PanelLeftOpen /> : <><PanelLeftClose /> Collapse menu</>}
-          </Button>
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-secondary text-[10px] font-semibold text-secondary-foreground">
+              {profileInitials({ fullName: profile?.fullName ?? "" })}
+            </span>
+            {!collapsed && (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-medium">{card.name}</span>
+                <span className="block truncate text-[10px] text-muted-foreground">{subTitle}</span>
+              </span>
+            )}
+            {!collapsed && <Settings className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+          </Link>
         </div>
       </aside>
 
@@ -245,7 +289,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground">
                     <Church className="h-4 w-4" />
                   </span>
-                  <SheetTitle className="text-[13px]">Your Church</SheetTitle>
+                  <SheetTitle className="text-[13px]">{churchLabel}</SheetTitle>
                   <SheetClose asChild>
                     <Button type="button" variant="ghost" size="icon" aria-label="Close menu" className="ml-auto h-8 w-8">
                       <X />
@@ -259,15 +303,33 @@ export function AppShell({ children }: { children: ReactNode }) {
                   onToggleMinistries={() => setMinistriesOpen((open) => !open)}
                   onNavigate={() => setMobileOpen(false)}
                 />
+                <div className="border-t border-border p-2">
+                  <Link
+                    to="/settings"
+                    onClick={() => setMobileOpen(false)}
+                    className="flex items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-accent"
+                  >
+                    <span className="grid h-7 w-7 place-items-center rounded-full bg-secondary text-[10px] font-semibold text-secondary-foreground">
+                      {profileInitials({ fullName: profile?.fullName ?? "" })}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium">{card.name}</span>
+                      <span className="block truncate text-[10px] text-muted-foreground">{subTitle}</span>
+                    </span>
+                    <Settings className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  </Link>
+                </div>
               </SheetContent>
             </Sheet>
-            <span className="hidden text-muted-foreground sm:inline">Your Church</span>
+            <span className="hidden text-muted-foreground sm:inline">{churchLabel}</span>
             <span className="hidden text-muted-foreground sm:inline">/</span>
             <span className="truncate font-medium text-foreground">{currentLabel}</span>
           </div>
-          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
-            RT
-          </span>
+          <Link to="/settings" className="shrink-0" title="Account settings">
+            <span className="grid h-7 w-7 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
+              {profileInitials({ fullName: profile?.fullName ?? "" })}
+            </span>
+          </Link>
         </header>
         <main className="flex-1 px-4 py-5 md:px-6 md:py-6">{children}</main>
       </div>
