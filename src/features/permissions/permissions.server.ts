@@ -1,0 +1,73 @@
+import { and, eq } from "drizzle-orm";
+import { getDb } from "@/lib/db.server";
+import { auditLogs, churches, moduleHeads, people, personRoleAssignments, rolePermissions, roles, userPermissionOverrides } from "@/lib/schema";
+import { grantSchema, overrideSchema, resolveAccess, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
+import type { z } from "zod";
+
+export async function accessWorkspace(churchId: string): Promise<AccessWorkspace> {
+  const db = await getDb();
+  const [church] = await db.select().from(churches).where(eq(churches.id, churchId));
+  if (!church) throw new Error("Church not found");
+  const [roleRows, grants, personRows, assignments, overrides, heads] = await Promise.all([
+    db.select().from(roles).where(eq(roles.churchId, churchId)),
+    db.select().from(rolePermissions).where(eq(rolePermissions.churchId, churchId)),
+    db.select().from(people).where(eq(people.churchId, churchId)),
+    db.select().from(personRoleAssignments).where(eq(personRoleAssignments.churchId, churchId)),
+    db.select().from(userPermissionOverrides).where(eq(userPermissionOverrides.churchId, churchId)),
+    db.select().from(moduleHeads).where(eq(moduleHeads.churchId, churchId)),
+  ]);
+  return { churchId, roles: roleRows.map(r => ({ id: r.id, slug: r.slug, name: r.name, description: r.description ?? "", grants: grants.filter(g => g.roleId === r.id).map(g => grantSchema.parse(g)) })), people: personRows.map(p => ({ id: p.id, fullName: p.fullName, status: p.status, roleSlug: p.roleSlug, roleId: assignments.find(a => a.personId === p.id)?.roleId ?? null, overrides: overrides.filter(o => o.personId === p.id).map(o => overrideSchema.parse(o)), heads: heads.filter(h => h.personId === p.id).map(h => ({ resource: h.resource, title: h.customTitle, canDelegate: h.canDelegate })) })) };
+}
+function audit(actor: string, churchId: string, entityId: string, summary: string, before: unknown, after: unknown) {
+  return { id: crypto.randomUUID(), actor, action: "update", entity: "permissions", entityId, churchId, summary, beforeJson: JSON.stringify(before), afterJson: JSON.stringify(after) };
+}
+export async function saveAccessRole(churchId: string, input: z.infer<typeof saveRoleSchema>, actor: string) {
+  const db = await getDb();
+  const workspace = await accessWorkspace(churchId);
+  const existing = input.id ? workspace.roles.find(r => r.id === input.id) : undefined;
+  if (input.id && !existing) throw new Error("Role not found in this church");
+  const id = existing?.id ?? crypto.randomUUID();
+  const grants = Array.from(new Map(input.grants.map(g => [`${g.resource}:${g.action}`, g])).values());
+  for (const g of [...grants]) if (g.action !== "read" && !grants.some(r => r.resource === g.resource && r.action === "read")) grants.push({ resource: g.resource, action: "read" });
+  await db.transaction(async tx => {
+    if (existing) await tx.update(roles).set({ name: input.name, description: input.description }).where(and(eq(roles.id, id), eq(roles.churchId, churchId)));
+    else await tx.insert(roles).values({ id, churchId, slug: `custom-${id}`, name: input.name, description: input.description });
+    await tx.delete(rolePermissions).where(and(eq(rolePermissions.churchId, churchId), eq(rolePermissions.roleId, id)));
+    if (grants.length) await tx.insert(rolePermissions).values(grants.map(g => ({ ...g, id: crypto.randomUUID(), churchId, roleId: id })));
+    await tx.insert(auditLogs).values(audit(actor, churchId, id, `Updated role ${input.name}`, existing ?? null, { ...input, grants }));
+  });
+}
+export async function savePersonAccess(churchId: string, personId: string, input: z.infer<typeof savePersonAccessSchema>, actor: string) {
+  const db = await getDb();
+  const workspace = await accessWorkspace(churchId);
+  const before = workspace.people.find(p => p.id === personId);
+  if (!before) throw new Error("Person not found in this church");
+  if (input.roleId && !workspace.roles.some(r => r.id === input.roleId)) throw new Error("Role belongs to another church");
+  await db.transaction(async tx => {
+    await tx.delete(personRoleAssignments).where(and(eq(personRoleAssignments.churchId, churchId), eq(personRoleAssignments.personId, personId)));
+    if (input.roleId) await tx.insert(personRoleAssignments).values({ id: crypto.randomUUID(), churchId, personId, roleId: input.roleId });
+    await tx.delete(userPermissionOverrides).where(and(eq(userPermissionOverrides.churchId, churchId), eq(userPermissionOverrides.personId, personId)));
+    const overrides = Array.from(new Map(input.overrides.map(o => [`${o.resource}:${o.action}`, o])).values());
+    if (overrides.length) await tx.insert(userPermissionOverrides).values(overrides.map(o => ({ ...o, id: crypto.randomUUID(), churchId, personId, reason: input.reason, updatedBy: actor })));
+    await tx.delete(moduleHeads).where(and(eq(moduleHeads.churchId, churchId), eq(moduleHeads.personId, personId)));
+    const heads = Array.from(new Map(input.heads.map(h => [h.resource, h])).values());
+    if (heads.length) await tx.insert(moduleHeads).values(heads.map(h => ({ id: crypto.randomUUID(), churchId, personId, resource: h.resource, customTitle: h.title, canDelegate: h.canDelegate })));
+    await tx.insert(auditLogs).values(audit(actor, churchId, personId, `Updated access for ${before.fullName}: ${input.reason}`, before, input));
+  });
+}
+export async function effectivePersonAccess(churchId: string, personId: string, resource: string, action: PermissionAction) {
+  const workspace = await accessWorkspace(churchId);
+  const person = workspace.people.find(p => p.id === personId);
+  if (!person || person.status !== "active") return { allowed: false, source: "Inactive or missing user" };
+  const db = await getDb();
+  const [church] = await db.select().from(churches).where(eq(churches.id, churchId));
+  if (!church || church.status !== "active") return { allowed: false, source: "Inactive church" };
+  let enabled: string[] = [];
+  try { enabled = JSON.parse(church.enabledModules); } catch { return { allowed: false, source: "Module disabled" }; }
+  const grants: Grant[] = [...(workspace.roles.find(r => r.id === person.roleId)?.grants ?? [])];
+  for (const head of person.heads) {
+    for (const key of ["read", "write", "approve", "export"] as const) grants.push({ resource: head.resource, action: key });
+    if (head.canDelegate) grants.push({ resource: head.resource, action: "delegate" });
+  }
+  return resolveAccess(grants, person.overrides, resource, action, enabled);
+}

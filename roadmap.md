@@ -1,5 +1,11 @@
 # Roadmap
 
+## Current update — granular access
+- [ ] Persist tenant-scoped roles, role permissions, user overrides, and module heads in Turso.
+- [ ] Add authenticated Hono permission endpoints and a shared effective-access resolver.
+- [ ] Connect Users & Roles and the developer People Desk to persistent permission editing.
+- [ ] Verify inheritance, explicit denials, tenant isolation, persistence, and mobile layout.
+
 Full UI/UX plan: see docs/ui-roadmap.md
 
 - [x] Expand membership Edit to match View tabs, support CRM fields and blank ministry, and verify changes in the profile (UI-only; changes reset on refresh).

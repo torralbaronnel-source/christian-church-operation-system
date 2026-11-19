@@ -13,3 +13,5 @@
 - List state (page, search, filters) lives in URL search params validated with zod, so views are shareable and cache keys are deterministic.
 - Keep ministry definitions in a shared frontend-safe catalog and render ministry workspaces through one parameterized route, so every church ministry shares the same UI without duplicate pages.
 - Membership Add/Edit uses a shared tabbed profile form and the CRM record model; normalize missing ministry centrally and preserve member IDs on updates so View and QR stay consistent.
+- Granular access uses tenant-scoped roles, person assignments, resource/action grants and explicit user overrides through the central Hono API; deny-by-default resolution prevents browser role labels from becoming authorization.
+- Developer authorization uses a signed, expiring HttpOnly cookie verified on the server; a visible console gate alone never protects privileged operations.

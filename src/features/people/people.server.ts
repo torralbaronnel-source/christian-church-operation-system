@@ -1,5 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
+import { requireDevAccess } from "@/lib/dev-access.server";
 import { churches, people } from "@/lib/schema";
 import { otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
@@ -63,6 +64,7 @@ function friendlyError(error: unknown): string {
 
 /** Everyone in one church (the tenant the console is working on), oldest first. */
 export async function listPeople(churchId?: string | null): Promise<PersonRecord[]> {
+  await requireDevAccess();
   const { church } = await resolveTenant(churchId);
   if (!church) return [];
   const db = await getDb();
@@ -89,6 +91,7 @@ async function nextPersonId(churchId: string): Promise<string> {
 }
 
 export async function createPerson(input: PersonInput): Promise<PeopleResult> {
+  await requireDevAccess();
   try {
     const db = await getDb();
     const [church] = await db
@@ -142,6 +145,7 @@ export async function updatePerson(
   changes: PersonChange,
   churchId?: string | null,
 ): Promise<PeopleResult> {
+  await requireDevAccess();
   try {
     const db = await getDb();
     const [before] = await db.select().from(people).where(eq(people.id, id)).limit(1);
@@ -190,6 +194,7 @@ export async function deletePerson(
   id: string,
   churchId?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireDevAccess();
   try {
     const db = await getDb();
     const [before] = await db.select().from(people).where(eq(people.id, id)).limit(1);

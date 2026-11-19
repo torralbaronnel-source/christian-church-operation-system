@@ -69,8 +69,8 @@ function DevConsole() {
   useEffect(() => {
     let live = true;
     getDevAccess()
-      .then((state) => live && setAccess(state))
-      .catch(() => live && setAccess({ enforced: false }));
+      .then((state) => { if (live) { setAccess(state); setUnlocked(state.authenticated); } })
+      .catch(() => live && setAccess({ enforced: true }));
     return () => {
       live = false;
     };

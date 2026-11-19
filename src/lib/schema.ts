@@ -537,6 +537,7 @@ export const users = sqliteTable(
 /** Roles a user can hold (admin, pastor, ministry leader, member, ...). */
 export const roles = sqliteTable("roles", {
   id: text("id").primaryKey(),
+  churchId: text("church_id").references(() => churches.id, { onDelete: "cascade" }),
   slug: text("slug").notNull(),
   name: text("name").notNull(),
   description: text("description"),
@@ -575,6 +576,42 @@ export const accountProfiles = sqliteTable("account_profiles", {
   clock24h: integer("clock_24h", { mode: "boolean" }).notNull().default(false),
   ...timestamps,
 });
+
+export const rolePermissions = sqliteTable("role_permissions", {
+  id: text("id").primaryKey(),
+  churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
+  roleId: text("role_id").notNull().references(() => roles.id, { onDelete: "cascade" }),
+  resource: text("resource").notNull(),
+  action: text("action").notNull(),
+}, t => [uniqueIndex("role_permissions_scope_idx").on(t.churchId, t.roleId, t.resource, t.action)]);
+
+export const personRoleAssignments = sqliteTable("person_role_assignments", {
+  id: text("id").primaryKey(),
+  churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
+  personId: text("person_id").notNull().references(() => people.id, { onDelete: "cascade" }),
+  roleId: text("role_id").notNull().references(() => roles.id, { onDelete: "restrict" }),
+}, t => [uniqueIndex("person_role_scope_idx").on(t.churchId, t.personId)]);
+
+export const userPermissionOverrides = sqliteTable("user_permission_overrides", {
+  id: text("id").primaryKey(),
+  churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
+  personId: text("person_id").notNull().references(() => people.id, { onDelete: "cascade" }),
+  resource: text("resource").notNull(),
+  action: text("action").notNull(),
+  effect: text("effect").notNull(),
+  reason: text("reason").notNull(),
+  updatedBy: text("updated_by").notNull(),
+  updatedAt: text("updated_at").notNull().default(sql`(current_timestamp)`),
+}, t => [uniqueIndex("user_override_scope_idx").on(t.churchId, t.personId, t.resource, t.action)]);
+
+export const moduleHeads = sqliteTable("module_heads", {
+  id: text("id").primaryKey(),
+  churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
+  personId: text("person_id").notNull().references(() => people.id, { onDelete: "cascade" }),
+  resource: text("resource").notNull(),
+  customTitle: text("custom_title").notNull(),
+  canDelegate: integer("can_delegate", { mode: "boolean" }).notNull().default(false),
+}, t => [uniqueIndex("module_head_scope_idx").on(t.churchId, t.personId, t.resource)]);
 
 export type Organization = typeof organizations.$inferSelect;
 export type ChurchRow = typeof churches.$inferSelect;
