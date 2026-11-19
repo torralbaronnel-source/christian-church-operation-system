@@ -438,46 +438,6 @@ export const ministries = sqliteTable(
   (table) => [uniqueIndex("ministries_org_slug_idx").on(table.orgId, table.slug)],
 );
 
-/** Member profiles — memberNo is permanent and never reused. */
-export const members = sqliteTable(
-  "members",
-  {
-    id: text("id").primaryKey(),
-    orgId: text("org_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "cascade" }),
-    memberNo: text("member_no").notNull(),
-    title: text("title"),
-    firstName: text("first_name").notNull(),
-    lastName: text("last_name").notNull(),
-    servingTitle: text("serving_title"),
-    phone: text("phone"),
-    email: text("email"),
-    ministryId: text("ministry_id").references(() => ministries.id, { onDelete: "set null" }),
-    status: text("status", { enum: ["Active", "New Convert", "Visitor", "Inactive"] })
-      .notNull()
-      .default("Active"),
-    homeAddress: text("home_address"),
-    socialMedia: text("social_media"),
-    birthday: text("birthday"),
-    civilStatus: text("civil_status"),
-    emergencyContact: text("emergency_contact"),
-    emergencyPhone: text("emergency_phone"),
-    household: text("household"),
-    familyNotes: text("family_notes"),
-    firstVisit: text("first_visit"),
-    salvation: text("salvation"),
-    waterBaptism: text("water_baptism"),
-    membershipClass: text("membership_class"),
-    pastoralNotes: text("pastoral_notes"),
-    ...timestamps,
-  },
-  (table) => [
-    uniqueIndex("members_org_member_no_idx").on(table.orgId, table.memberNo),
-    index("members_org_status_idx").on(table.orgId, table.status),
-  ],
-);
-
 /**
  * Church Membership CRM record — one row per person under the church's care,
  * whether or not they hold a CCOS login (infants, visitors and members alike).
@@ -533,68 +493,31 @@ export const churchMembers = sqliteTable(
     ...timestamps,
   },
   (table) => [
-    uniqueIndex("church_members_no_idx").on(table.permanentMemberNo),
+    // A number is unique inside its own church roll. Two churches each keep
+    // their own CCOS-YYYY-NNNNN series, so the index carries the tenant column.
+    uniqueIndex("church_members_church_no_idx").on(table.churchId, table.permanentMemberNo),
     index("church_members_church_idx").on(table.churchId),
     index("church_members_church_status_idx").on(table.churchId, table.status),
   ],
 );
 
-/** Events (services, conferences, outreach). */
-export const events = sqliteTable(
-  "events",
-  {
-    id: text("id").primaryKey(),
-    orgId: text("org_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "cascade" }),
-    title: text("title").notNull(),
-    description: text("description"),
-    location: text("location"),
-    startsAt: text("starts_at").notNull(),
-    endsAt: text("ends_at"),
-    ...timestamps,
-  },
-  (table) => [index("events_org_starts_at_idx").on(table.orgId, table.startsAt)],
-);
-
-/** Event registrations — one row per person signed up for an event. */
-export const registrations = sqliteTable(
-  "registrations",
-  {
-    id: text("id").primaryKey(),
-    eventId: text("event_id")
-      .notNull()
-      .references(() => events.id, { onDelete: "cascade" }),
-    memberId: text("member_id").references(() => members.id, { onDelete: "set null" }),
-    guestName: text("guest_name"),
-    guestPhone: text("guest_phone"),
-    status: text("status", { enum: ["registered", "attended", "cancelled"] })
-      .notNull()
-      .default("registered"),
-    ...timestamps,
-  },
-  (table) => [uniqueIndex("registrations_event_member_idx").on(table.eventId, table.memberId)],
-);
-
-/** Attendance — one row per member per event (present, late, absent). */
-export const attendance = sqliteTable(
-  "attendance",
-  {
-    id: text("id").primaryKey(),
-    eventId: text("event_id")
-      .notNull()
-      .references(() => events.id, { onDelete: "cascade" }),
-    memberId: text("member_id")
-      .notNull()
-      .references(() => members.id, { onDelete: "cascade" }),
-    status: text("status", { enum: ["present", "late", "absent", "excused"] })
-      .notNull()
-      .default("present"),
-    checkedInAt: text("checked_in_at"),
-    ...timestamps,
-  },
-  (table) => [uniqueIndex("attendance_event_member_idx").on(table.eventId, table.memberId)],
-);
+/**
+ * The member-number counter for one church.
+ *
+ * Numbers are issued from here, never from the highest row on the roll: a
+ * deleted (archived) member takes their number with them, so counting rows
+ * would hand their number to the next person. The counter only grows, which
+ * keeps every issued number permanent and never reused.
+ */
+export const memberNumberCounters = sqliteTable("member_number_counters", {
+  churchId: text("church_id")
+    .primaryKey()
+    .references(() => churches.id, { onDelete: "cascade" }),
+  lastIssued: integer("last_issued").notNull().default(0),
+  updatedAt: text("updated_at")
+    .notNull()
+    .default(sql`(current_timestamp)`),
+});
 
 /** Application user accounts. Identity comes from WorkOS; rows here hold roles. */
 export const users = sqliteTable(
@@ -667,11 +590,8 @@ export type FinanceTransactionRow = typeof financeTransactions.$inferSelect;
 export type BudgetRow = typeof budgets.$inferSelect;
 export type FinanceAssignmentRow = typeof financeAssignments.$inferSelect;
 export type MinistryRow = typeof ministries.$inferSelect;
-export type MemberRow = typeof members.$inferSelect;
-export type EventRow = typeof events.$inferSelect;
 export type ChurchMemberRow = typeof churchMembers.$inferSelect;
-export type RegistrationRow = typeof registrations.$inferSelect;
-export type AttendanceRow = typeof attendance.$inferSelect;
+export type MemberNumberCounterRow = typeof memberNumberCounters.$inferSelect;
 export type ChurchEventRow = typeof churchEvents.$inferSelect;
 export type EventCheckinRow = typeof eventCheckins.$inferSelect;
 export type UserRow = typeof users.$inferSelect;

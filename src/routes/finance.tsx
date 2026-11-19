@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PageHeader } from "@/components/AppShell";
 import { financeSectionIds, financeSections } from "@/lib/finance-sections";
 import { FinanceWorkspace } from "@/features/finance/FinanceWorkspace";
+import { useActiveChurch } from "@/lib/active-church";
 
 const searchSchema = z.object({
   section: z.enum(financeSectionIds).optional().catch(undefined),
@@ -26,13 +27,17 @@ export const Route = createFileRoute("/finance")({
 function Page() {
   const { section = "overview" } = Route.useSearch();
   const navigate = Route.useNavigate();
+  const { churchId } = useActiveChurch();
   const current = financeSections.find((s) => s.id === section) ?? financeSections[0]!;
 
   return (
     <>
       <PageHeader title={current.label} subtitle={current.description} />
       <FinanceWorkspace
+        // Remount when the church changes, so no other tenant's rows linger on screen.
+        key={churchId ?? "none"}
         section={current.id}
+        churchId={churchId}
         onSection={(next) =>
           void navigate({
             search: (prev) => ({ ...prev, section: next === "overview" ? undefined : (next as typeof current.id) }),

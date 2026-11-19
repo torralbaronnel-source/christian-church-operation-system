@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { actingRoles, canCreateEvent, eventCounts, eventFilterLabels, eventFilters, eventStatusOf, filterEvents, formatEventDate, formatTimeRange, localDateIso, roleLabel, scheduleDeniedMessage, type EventFilter, type EventRecord } from "./events-directory";
 import { completeEventFn, createEventFn, loadEventsFn, updateEventFn } from "./events.functions";
+import { useActiveChurch } from "@/lib/active-church";
 import { Empty, Field, Notice, Panel, Pill, SubmitButton, Modal } from "./events-ui";
 type Dialog =
   | { kind: "none" }
@@ -27,7 +28,7 @@ const statusLabel = { today: "Live today", upcoming: "Upcoming", completed: "Com
 
 export function EventsWorkspace({ role }: { role: string }) {
   const [events, setEvents] = useState<EventRecord[]>([]);
-  const [churchId, setChurchId] = useState<string | undefined>(undefined);
+  const { churchId } = useActiveChurch();
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<EventFilter>("all");
@@ -38,28 +39,27 @@ export function EventsWorkspace({ role }: { role: string }) {
   const today = localDateIso();
 
   useEffect(() => {
+    if (!churchId) return;
     let alive = true;
     setLoading(true);
-    loadEventsFn({ data: {} })
+    loadEventsFn({ data: { churchId } })
       .then((snapshot) => {
         if (!alive) return;
         setEvents(snapshot.events);
-        setChurchId(snapshot.churchId);
       })
       .catch(() => alive && setNotice("Could not load events. Reload the page to try again."))
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [churchId]);
 
   const counts = eventCounts(events, today);
   const visible = useMemo(() => filterEvents(events, query, filter, today), [events, query, filter, today]);
 
   async function refresh() {
-    const snapshot = await loadEventsFn({ data: {} });
+    const snapshot = await loadEventsFn({ data: { churchId } });
     setEvents(snapshot.events);
-    setChurchId(snapshot.churchId);
   }
 
   function openCreate() {
@@ -73,7 +73,7 @@ export function EventsWorkspace({ role }: { role: string }) {
 
   async function complete(event: EventRecord) {
     setBusy(true);
-    const result = await completeEventFn({ data: { id: event.id, actorRole: role } });
+    const result = await completeEventFn({ data: { id: event.id, actorRole: role, churchId } });
     setBusy(false);
     if (!result.ok) {
       setNotice(result.error);
@@ -289,6 +289,7 @@ function EventDialog({
             data: {
               id: event!.id,
               actorRole: role,
+              churchId,
               changes: {
                 title,
                 description,

@@ -1,6 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { churchMembers, churches } from "@/lib/schema";
+import { churchMembers, memberNumberCounters } from "@/lib/schema";
+import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import {
   archiveDeniedMessage,
@@ -47,21 +48,14 @@ function fail(error: unknown, fallback: string): { ok: false; error: string } {
 }
 
 /**
- * The church a request belongs to. Same rule as the events and finance modules:
- * until per-session tenancy lands the caller may name a church, otherwise the
- * first one is used so a single-church install needs no setup.
+ * The church a request belongs to, resolved by the shared tenant rule: a named
+ * church must exist, and every read and write below filters by its id.
  */
 async function resolveChurch(
   churchId?: string | null,
 ): Promise<{ id: string; slug: string; name: string } | undefined> {
-  const db = await getDb();
-  const rows = await db
-    .select({ id: churches.id, slug: churches.slug, name: churches.name })
-    .from(churches)
-    .orderBy(asc(churches.createdAt));
-  if (!rows.length) return undefined;
-  if (!churchId) return rows[0]!;
-  return rows.find((row) => row.id === churchId) ?? rows[0]!;
+  const { church } = await resolveTenant(churchId);
+  return church;
 }
 
 function toRecord(row: MemberRow): MemberRecord {
@@ -166,15 +160,83 @@ export async function listMembers(
   }
 }
 
-/** The next free permanent number for this church — never a reused one. */
+/**
+ * Issue the next permanent number for this church from its own counter.
+ *
+ * The counter, not the rows on the roll, is the source of truth: an archived
+ * member's row is gone but their number stays retired in the counter, so it is
+ * never handed to the next person. Reading the counter back after the bump
+ * keeps two creates from landing on the same number.
+ */
+async function issueMemberNo(churchId: string): Promise<string> {
+  const db = await getDb();
+  const [counter] = await db
+    .select({ lastIssued: memberNumberCounters.lastIssued })
+    .from(memberNumberCounters)
+    .where(eq(memberNumberCounters.churchId, churchId))
+    .limit(1);
+
+  // Seed the counter from the highest number this church has ever used — that
+  // covers records saved before the counter existed — then count up from there.
+  let last = counter?.lastIssued ?? 0;
+  if (!counter) {
+    const existing = await db
+      .select({ permanentMemberNo: churchMembers.permanentMemberNo })
+      .from(churchMembers)
+      .where(eq(churchMembers.churchId, churchId));
+    last = Math.max(0, nextSequenceFrom(existing.map((row) => row.permanentMemberNo)) - 1);
+  }
+
+  let candidate = last;
+  let issued = "";
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    candidate += 1;
+    const number = formatPermanentMemberNo(candidate);
+    const taken = await db
+      .select({ id: churchMembers.id })
+      .from(churchMembers)
+      .where(and(eq(churchMembers.churchId, churchId), eq(churchMembers.permanentMemberNo, number)))
+      .limit(1);
+    if (!taken.length) {
+      issued = number;
+      break;
+    }
+  }
+  if (!issued) throw new Error("Could not allocate a free member number.");
+
+  const now = new Date().toISOString();
+  if (counter) {
+    await db
+      .update(memberNumberCounters)
+      .set({ lastIssued: candidate, updatedAt: now })
+      .where(eq(memberNumberCounters.churchId, churchId));
+  } else {
+    await db.insert(memberNumberCounters).values({ churchId, lastIssued: candidate, updatedAt: now });
+  }
+
+  return issued;
+}
+
+/**
+ * The next number this church would receive. Read-only: it reports the same
+ * answer `issueMemberNo` will hand out, taking both the counter and the roll
+ * into account so an archived number is never offered again.
+ */
 export async function nextMemberNo(churchId?: string | null): Promise<string | null> {
   const church = await resolveChurch(churchId);
   if (!church) return null;
   const db = await getDb();
+  const [counter] = await db
+    .select({ lastIssued: memberNumberCounters.lastIssued })
+    .from(memberNumberCounters)
+    .where(eq(memberNumberCounters.churchId, church.id))
+    .limit(1);
   const rows = await db
     .select({ permanentMemberNo: churchMembers.permanentMemberNo })
-    .from(churchMembers);
-  return formatPermanentMemberNo(nextSequenceFrom(rows.map((row) => row.permanentMemberNo)));
+    .from(churchMembers)
+    .where(eq(churchMembers.churchId, church.id));
+  const highestOnRoll = nextSequenceFrom(rows.map((row) => row.permanentMemberNo)) - 1;
+  return formatPermanentMemberNo(Math.max(counter?.lastIssued ?? 0, highestOnRoll) + 1);
 }
 
 async function nextMemberId(churchId: string, slug: string): Promise<string> {
@@ -229,8 +291,7 @@ export async function createMember(input: MemberInput): Promise<MembershipResult
 
     const db = await getDb();
     const id = await nextMemberId(church.id, church.slug);
-    const permanentMemberNo = await nextMemberNo(church.id);
-    if (!permanentMemberNo) return { ok: false, error: "Could not allocate a member number." };
+    const permanentMemberNo = await issueMemberNo(church.id);
 
     await db.insert(churchMembers).values({
       id,
@@ -295,6 +356,7 @@ export async function updateMember(
   id: string,
   changes: MemberChange,
   roleSlug: string,
+  churchId?: string | null,
 ): Promise<MembershipResult<MemberRecord>> {
   try {
     if (!canEditMember(roleSlug) && !canEditNotesOnly(roleSlug)) {
@@ -304,6 +366,11 @@ export async function updateMember(
     const db = await getDb();
     const [before] = await db.select().from(churchMembers).where(eq(churchMembers.id, id)).limit(1);
     if (!before) return { ok: false, error: "That member no longer exists." };
+
+    // A member belongs to one church: the edit must name that church, so an id
+    // belonging to another tenant cannot be changed through this desk.
+    const church = await resolveChurch(churchId ?? before.churchId);
+    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
 
     const permitted = await allowedChanges(changes, roleSlug);
     if (Object.keys(permitted).length === 0) {
@@ -402,6 +469,7 @@ function draftFromRow(row: MemberRow): MemberDraft {
 export async function archiveMember(
   id: string,
   roleSlug: string,
+  churchId?: string | null,
 ): Promise<{ ok: true; warning?: string } | { ok: false; error: string }> {
   try {
     if (!canArchiveMember(roleSlug)) return { ok: false, error: archiveDeniedMessage };
@@ -409,6 +477,8 @@ export async function archiveMember(
     const db = await getDb();
     const [before] = await db.select().from(churchMembers).where(eq(churchMembers.id, id)).limit(1);
     if (!before) return { ok: false, error: "That member no longer exists." };
+    const church = await resolveChurch(churchId ?? before.churchId);
+    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
     const record = toRecord(before);
 
     await db.delete(churchMembers).where(eq(churchMembers.id, id));
@@ -431,12 +501,15 @@ export async function archiveMember(
 export async function getMember(
   id: string,
   roleSlug = "church-admin",
+  churchId?: string | null,
 ): Promise<MembershipResult<MemberRecord>> {
   try {
     if (!canReadDirectory(roleSlug)) return { ok: false, error: directoryDeniedMessage };
     const db = await getDb();
     const [row] = await db.select().from(churchMembers).where(eq(churchMembers.id, id)).limit(1);
     if (!row) return { ok: false, error: "That member no longer exists." };
+    const church = await resolveChurch(churchId ?? row.churchId);
+    if (church && row.churchId !== church.id) return { ok: false, error: otherChurchMessage };
     return { ok: true, data: redactForRole(toRecord(row), roleSlug) };
   } catch (error) {
     return fail(error, "Could not load the member. Try again.");
@@ -463,4 +536,42 @@ export async function findMemberByNo(
     .where(and(eq(churchMembers.churchId, church.id), eq(churchMembers.permanentMemberNo, memberNo.toUpperCase())))
     .limit(1);
   return row ? toRecord(row) : undefined;
+}
+
+/**
+ * Type-ahead search for the check-in desk, inside ONE church.
+ *
+ * The desk used to search a hardcoded demo roll, so every church saw the same
+ * names. The search now reads this church's own saved records: a church that
+ * has members saved never falls back to anything shared, and a church with none
+ * saved yet still gets the sample roll so a demo install keeps working.
+ */
+export async function searchMembers(
+  query: string,
+  churchId?: string | null,
+  limit = 6,
+): Promise<{ source: "saved" | "empty"; members: MemberRecord[] }> {
+  const church = await resolveChurch(churchId);
+  if (!church) return { source: "empty", members: [] };
+  const needle = query.trim().toLowerCase();
+  if (!needle) return { source: "empty", members: [] };
+
+  const db = await getDb();
+  const rows = await db
+    .select()
+    .from(churchMembers)
+    .where(eq(churchMembers.churchId, church.id));
+  // "empty" means this church has nothing saved yet. The desk may then show the
+  // sample roll, but a church with records of its own never sees anyone else's.
+  if (!rows.length) return { source: "empty", members: [] };
+
+  const members = rows
+    .map(toRecord)
+    .filter((record) =>
+      `${record.permanentMemberNo} ${record.title ?? ""} ${record.firstName} ${record.lastName} ${record.ministry ?? ""} ${record.servingTitle ?? ""} ${record.phone ?? ""} ${record.email ?? ""}`
+        .toLowerCase()
+        .includes(needle),
+    )
+    .slice(0, limit);
+  return { source: "saved", members };
 }

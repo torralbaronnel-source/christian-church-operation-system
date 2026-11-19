@@ -87,14 +87,16 @@ function DevConsole() {
         setChurches(rows);
       })
       .catch(() => live && setNotice("Could not load churches from the database."));
-    listPeopleFn()
+    listPeopleFn({ data: { churchId: search.church || undefined } })
       .then((rows) => live && setPeople(rows))
       .catch(() => live && setNotice("Could not load people from the database."));
     refreshAudit(live);
     return () => {
       live = false;
     };
-  }, [canLoad]);
+    // Reload people when the console switches church: each desk shows one tenant.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canLoad, search.church]);
 
   // After the finance module is used, the console audit tab should show it too.
   useEffect(() => {
@@ -105,7 +107,7 @@ function DevConsole() {
 
   // The audit trail is refreshed after every write, so the log matches the rows.
   function refreshAudit(live = true) {
-    listAuditEntriesFn()
+    listAuditEntriesFn({ data: { churchId: search.church || undefined } })
       .then((rows) => live && setAuditEntries(rows))
       .catch(() => live && setNotice("Could not load the audit log."));
   }
@@ -157,6 +159,9 @@ function DevConsole() {
     return result.ok ? { ok: true } : { ok: false, error: result.error };
   }
 
+  // Writes go to Turso first; the row on screen only changes once it is saved.
+  // The person's own church is passed so a person from another tenant can never
+  // be changed from this desk.
   async function createPerson(input: PersonInput): Promise<{ ok: boolean; error?: string }> {
     const result = await createPersonFn({ data: input });
     if (!result.ok) return { ok: false, error: result.error };
@@ -167,7 +172,7 @@ function DevConsole() {
   }
 
   async function updatePerson(id: string, changes: PersonChange): Promise<{ ok: boolean; error?: string }> {
-    const result = await updatePersonFn({ data: { id, changes } });
+    const result = await updatePersonFn({ data: { id, changes, churchId: search.church || undefined } });
     if (!result.ok) return { ok: false, error: result.error };
     setPeople((list) => (list ?? []).map((person) => (person.id === id ? result.person : person)));
     setNotice(result.warning ?? null);
@@ -176,7 +181,7 @@ function DevConsole() {
   }
 
   async function deletePerson(id: string): Promise<{ ok: boolean; error?: string }> {
-    const result = await deletePersonFn({ data: { id } });
+    const result = await deletePersonFn({ data: { id, churchId: search.church || undefined } });
     if (!result.ok) {
       const message = result.error ?? "Could not delete the person.";
       setNotice(message);

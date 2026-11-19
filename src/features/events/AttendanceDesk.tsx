@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Check, Clock, ScanLine, Search, UserCheck, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,10 +22,12 @@ import {
 } from "./events-directory";
 import { loadAttendanceFn, loadEventsFn, markPresentFn } from "./events.functions";
 import { QrCamera } from "./QrCamera";
-import { lookupMemberFn } from "@/features/membership/membership.functions";
-import { Empty, Field, Notice, Panel, Pill } from "./events-ui";
+import { lookupMemberFn, searchMembersFn } from "@/features/membership/membership.functions";
+import { useActiveChurch } from "@/lib/active-church";
+import { Empty, Field, Modal, Notice, Panel, Pill } from "./events-ui";
 
 export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined; role: string }) {
+  const { churchId } = useActiveChurch();
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [event, setEvent] = useState<EventRecord | undefined>(undefined);
   const [checkins, setCheckins] = useState<CheckinRecord[]>([]);
@@ -38,12 +40,51 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   );
   const [busy, setBusy] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [flash, setFlash] = useState(false);
+  const audioRef = useRef<AudioContext | null>(null);
   const today = localDateIso();
 
+  // A short chime plus a green flash confirms a check-in landed, so an usher
+  // watching the queue does not have to read the banner for every member.
   useEffect(() => {
+    if (!flash) return;
+    const id = window.setTimeout(() => setFlash(false), 900);
+    return () => window.clearTimeout(id);
+  }, [flash]);
+
+  function chime() {
+    try {
+      const Ctor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return;
+      audioRef.current ??= new Ctor();
+      const ctx = audioRef.current;
+      void ctx.resume().catch(() => undefined);
+      const tone = (freq: number, at: number) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.frequency.value = freq;
+        osc.type = "sine";
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime + at);
+        gain.gain.exponentialRampToValueAtTime(0.14, ctx.currentTime + at + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.18);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(ctx.currentTime + at);
+        osc.stop(ctx.currentTime + at + 0.22);
+      };
+      tone(880, 0);
+      tone(1320, 0.1);
+    } catch {
+      // A blocked audio context is not worth surfacing: the flash still shows.
+    }
+  }
+
+  useEffect(() => {
+    if (!churchId) return;
     let alive = true;
     setLoading(true);
-    loadEventsFn({ data: {} })
+    loadEventsFn({ data: { churchId } })
       .then((snapshot) => {
         if (!alive) return;
         setEvents(snapshot.events);
@@ -53,16 +94,16 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     return () => {
       alive = false;
     };
-  }, []);
+  }, [churchId]);
 
   useEffect(() => {
-    if (!eventId) {
+    if (!eventId || !churchId) {
       setEvent(undefined);
       setCheckins([]);
       return;
     }
     let alive = true;
-    loadAttendanceFn({ data: { eventId } })
+    loadAttendanceFn({ data: { eventId, churchId } })
       .then((snapshot) => {
         if (!alive) return;
         setEvent(snapshot.event);
@@ -72,55 +113,145 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     return () => {
       alive = false;
     };
-  }, [eventId]);
+  }, [eventId, churchId]);
 
   const open = event ? checkinOpen(event, today) : false;
-  const suggestions = useMemo(() => (query.trim() ? memberOptions(query).slice(0, 6) : []), [query]);
+  // Suggestions come from this church's own records. While the search is in
+  // flight the last answer stays on screen, so the list does not flicker.
+  const [suggestions, setSuggestions] = useState<MemberRecord[]>([]);
+  useEffect(() => {
+    const needle = query.trim();
+    if (!needle || !churchId) {
+      setSuggestions([]);
+      return;
+    }
+    let alive = true;
+    const id = window.setTimeout(() => {
+      searchMembersFn({ data: { query: needle, churchId } })
+        .then((result) => {
+          if (!alive) return;
+          // A church with nothing saved yet may show the sample roll so a demo
+          // install keeps working; a church with records never borrows anyone.
+          setSuggestions(
+            result.source === "empty"
+              ? memberOptions(needle).slice(0, 6)
+              : result.members.map((row) => ({
+                  memberNo: row.permanentMemberNo,
+                  firstName: row.firstName,
+                  lastName: row.lastName,
+                  ministry: row.ministry,
+                  phone: row.phone ?? "",
+                  email: row.email ?? "",
+                  status: "Active" as const,
+                  ...(row.title ? { title: row.title } : {}),
+                  ...(row.servingTitle ? { servingTitle: row.servingTitle } : {}),
+                })),
+          );
+        })
+        .catch(() => alive && setSuggestions([]));
+    }, 180);
+    return () => {
+      alive = false;
+      window.clearTimeout(id);
+    };
+  }, [query, churchId]);
   const presentNos = useMemo(() => new Set(checkins.map((entry) => entry.memberNo)), [checkins]);
+  /**
+   * Present means the same person, not just the same number.
+   *
+   * The sample directory and saved membership records can hand out the same
+   * permanent number to two different people, so an id-only check told a member
+   * who had never checked in that they were already present.
+   */
+  const presentPeople = useMemo(
+    () => new Set(checkins.map((entry) => `${entry.memberNo}|${normaliseName(entry.memberName)}`)),
+    [checkins],
+  );
+  function isPresent(member: MemberRecord): boolean {
+    const no = member.memberNo;
+    const name = normaliseName([member.title, member.firstName, member.lastName].filter(Boolean).join(" "));
+    if (presentPeople.has(`${no}|${name}`)) return true;
+    // Only trust a bare number when no one with that number has a different name.
+    const sameNo = checkins.filter((entry) => entry.memberNo === no);
+    return sameNo.length > 0 && sameNo.every((entry) => normaliseName(entry.memberName) === name);
+  }
 
   async function refresh(eventIdToLoad: string) {
-    const snapshot = await loadAttendanceFn({ data: { eventId: eventIdToLoad } });
+    const snapshot = await loadAttendanceFn({ data: { eventId: eventIdToLoad, churchId } });
     setEvent(snapshot.event);
     setCheckins(snapshot.checkins);
-    const list = await loadEventsFn({ data: {} });
+    const list = await loadEventsFn({ data: { churchId } });
     setEvents(list.events);
   }
 
   async function checkIn(member: MemberRecord | string, method: "qr-scan" | "manual") {
-    if (!event) return;
+    if (!event) {
+      setPending(undefined);
+      return;
+    }
+    // Every refusal below also closes the confirmation popup, otherwise it stays
+    // open over the error and the usher cannot tell why nothing happened.
     if (!canMarkAttendance(role)) {
+      setPending(undefined);
       setError(attendanceDeniedMessage);
       return;
     }
     if (!checkinOpen(event, today)) {
+      setPending(undefined);
       setError(checkinClosedMessage);
       return;
     }
     setBusy(true);
     setError(undefined);
     const isMember = typeof member !== "string";
-    const result = await markPresentFn({
-      data: {
-        eventId: event.id,
-        memberRef: isMember ? member.memberNo : member,
-        memberName: isMember ? [member.title, member.firstName, member.lastName].filter(Boolean).join(" ") : undefined,
-        ministry: isMember ? member.ministry ?? undefined : undefined,
-        method,
-        actorRole: role,
-      },
-    });
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error);
+    const eventIdToRefresh = event.id;
+    let landing: { ok: true; note: string } | { ok: false; error: string };
+    try {
+      const result = await markPresentFn({
+        data: {
+          eventId: eventIdToRefresh,
+          memberRef: isMember ? member.memberNo : member,
+          memberName: isMember
+            ? [member.title, member.firstName, member.lastName].filter(Boolean).join(" ")
+            : undefined,
+          ministry: isMember ? member.ministry ?? undefined : undefined,
+          method,
+          actorRole: role,
+          churchId,
+        },
+      });
+      landing = result.ok
+        ? {
+            ok: true,
+            note:
+              result.warning ??
+              `${result.data.memberName} is present — ${attendanceMethodLabels[result.data.method]} at ${formatCheckinTime(result.data.checkedInAt)}.`,
+          }
+        : { ok: false, error: result.error };
+    } catch {
+      landing = { ok: false, error: "Could not record the check-in. Check the connection and try again." };
+    } finally {
+      // The popup must never stay stuck on "Marking…": the busy flag is always
+      // released, whether the call succeeded, was refused, or threw.
+      setBusy(false);
+    }
+
+    // Either way the confirmation closes, so the usher can move on at once.
+    setPending(undefined);
+
+    if (!landing.ok) {
+      setError(landing.error);
       return;
     }
-    setPending(undefined);
     setQuery("");
-    setNotice(
-      result.warning ??
-        `${result.data.memberName} is present — ${attendanceMethodLabels[result.data.method]} at ${formatCheckinTime(result.data.checkedInAt)}.`,
-    );
-    await refresh(event.id);
+    setNotice(landing.note);
+    setFlash(true);
+    chime();
+    try {
+      await refresh(eventIdToRefresh);
+    } catch {
+      setError("The check-in was saved but the list could not reload. Refresh the page to see it.");
+    }
   }
 
   /**
@@ -139,7 +270,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     setError(undefined);
     setResolving(true);
     try {
-      const saved = await lookupMemberFn({ data: { memberNo } });
+      const saved = await lookupMemberFn({ data: { memberNo, churchId } });
       const demo = findMember(memberNo);
       let ref: MemberRecord | undefined = demo;
       if (saved) {
@@ -155,8 +286,12 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
           ...(saved.servingTitle ? { servingTitle: saved.servingTitle } : {}),
         };
       }
-      if (presentNos.has(memberNo)) {
-        setError(`${[ref?.title, ref?.firstName, ref?.lastName].filter(Boolean).join(" ") || memberNo} is already marked present for this event.`);
+      if (ref && isPresent(ref)) {
+        setError(`${[ref.title, ref.firstName, ref.lastName].filter(Boolean).join(" ")} is already marked present for this event.`);
+        return;
+      }
+      if (!ref && presentNos.has(memberNo)) {
+        setError(`${memberNo} is already marked present for this event.`);
         return;
       }
       setPending({ member: ref ?? memberNo, method: "qr-scan" });
@@ -239,6 +374,14 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
 
   return (
     <div className="space-y-4">
+      {flash && (
+        <>
+          <div className="pointer-events-none fixed inset-0 z-40 bg-emerald-400/20" aria-hidden />
+          <div className="pointer-events-none fixed left-1/2 top-4 z-50 -translate-x-1/2 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow-md">
+            <Check className="mr-1 inline h-3 w-3" /> Checked in
+          </div>
+        </>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <Button asChild size="sm" variant="ghost" className="h-7 text-[11px]">
@@ -272,17 +415,32 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
         </Notice>
       )}
 
+      {pending && (
+        <Modal
+          open
+          onClose={() => setPending(undefined)}
+          title="Mark member present?"
+          description="Confirm only if this is the right member and the right event."
+          footer={
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 text-[11px]"
+              disabled={busy}
+              onClick={() => void checkIn(pending.member, pending.method)}
+            >
+              <Check className="mr-1 h-3 w-3" /> {busy ? "Marking…" : "Yes, mark present"}
+            </Button>
+          }
+        >
+          <MemberSummary member={pending.member} method={pending.method} event={event} />
+        </Modal>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-[1.05fr_1fr]">
         <div className="space-y-3">
-          <Panel title="Scan or search a member" description="QR scan first, or type a name or member number.">
+          <Panel title="Scan or search a member" description="Type a name or member number, or scan a QR pass.">
             <div className="space-y-3">
-              <QrCamera
-                disabled={!open || !canMarkAttendance(role)}
-                scanning={busy || resolving}
-                onError={(message) => setError(message)}
-                onScan={(payload) => void resolveScan(payload)}
-              />
-
               <Field label="Member search" id="member-search" hint="Permanent number or name — e.g. CCOS-2026-0001">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -313,11 +471,12 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
                               {[member.title, member.firstName, member.lastName].filter(Boolean).join(" ")}
                             </span>
                             <span className="block truncate text-[10px] text-muted-foreground">
-                              {member.memberNo} • {member.ministry ?? "Unassigned"}
+                              {member.memberNo}
+                              {member.ministry ? ` • ${member.ministry}` : ""}
                             </span>
                           </span>
                           <span className="shrink-0 text-[10px] text-muted-foreground">
-                            {presentNos.has(member.memberNo) ? "Already present" : "Mark present"}
+                            {isPresent(member) ? "Already present" : "Mark present"}
                           </span>
                         </button>
                       </li>
@@ -330,16 +489,12 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
                 <p className="text-[11px] text-muted-foreground">No member matches “{query.trim()}”.</p>
               )}
 
-              {pending && (
-                <ConfirmationCard
-                  member={pending.member}
-                  method={pending.method}
-                  event={event}
-                  busy={busy}
-                  onCancel={() => setPending(undefined)}
-                  onConfirm={() => void checkIn(pending.member, pending.method)}
-                />
-              )}
+              <QrCamera
+                disabled={!open || !canMarkAttendance(role)}
+                scanning={busy || resolving || pending !== undefined}
+                onError={(message) => setError(message)}
+                onScan={(payload) => void resolveScan(payload)}
+              />
             </div>
           </Panel>
         </div>
@@ -391,46 +546,53 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   );
 }
 
-function ConfirmationCard({
+function MemberSummary({
   member,
   method,
   event,
-  busy,
-  onCancel,
-  onConfirm,
 }: {
   member: MemberRecord | string;
   method: "qr-scan" | "manual";
   event: EventRecord;
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
 }) {
   const isRecord = typeof member !== "string";
   const name = isRecord ? [member.title, member.firstName, member.lastName].filter(Boolean).join(" ") : member;
   const memberNo = isRecord ? member.memberNo : member;
+  const initials = isRecord
+    ? `${member.firstName.charAt(0)}${member.lastName.charAt(0)}`.toUpperCase()
+    : memberNo.slice(-2).toUpperCase();
   return (
-    <div className="rounded-md border border-emerald-200 bg-emerald-50/60 p-3">
-      <p className="text-[11px] font-semibold text-emerald-900">{name}</p>
-      <p className="mt-0.5 text-[10px] text-emerald-800">
-        {memberNo}
-        {isRecord && member.servingTitle ? ` • ${member.servingTitle}` : ""}
-        {isRecord && member.ministry ? ` • ${member.ministry}` : ""}
-      </p>
-      <p className="mt-2 text-[11px] text-emerald-900">
-        Mark this member as <span className="font-semibold">present</span> for {event.title}?
-      </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" className="h-7 text-[11px]" disabled={busy} onClick={onConfirm}>
-          <Check className="mr-1 h-3 w-3" /> {busy ? "Marking…" : "Yes, mark present"}
-        </Button>
-        <Button type="button" size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy} onClick={onCancel}>
-          No / cancel
-        </Button>
-        <Pill tone="gray">{attendanceMethodLabels[method]}</Pill>
+    <div className="space-y-3">
+      <div className="flex items-start gap-3 rounded-md border border-border bg-muted/30 p-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
+          {initials}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-xs font-semibold">{name}</p>
+          <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
+            {memberNo}
+            {isRecord && member.servingTitle ? ` • ${member.servingTitle}` : ""}
+            {isRecord && member.ministry ? ` • ${member.ministry}` : ""}
+          </p>
+          <div className="mt-1.5">
+            <Pill tone="blue">{attendanceMethodLabels[method]}</Pill>
+          </div>
+        </div>
       </div>
+      <p className="text-[11px] text-muted-foreground">
+        Mark this member as <span className="font-semibold text-foreground">present</span> for {event.title}?
+      </p>
     </div>
   );
 }
 
 export { roleLabel, canMarkAttendance };
+
+/** Compare names on letters alone, so titles, punctuation and spacing do not matter. */
+function normaliseName(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}

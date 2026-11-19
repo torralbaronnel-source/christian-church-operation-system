@@ -23,6 +23,7 @@ import { ministryDirectory } from "@/lib/ministry-directory";
 import { financeSections } from "@/lib/finance-sections";
 import { accountCard, displayTitle, profileInitials, type AccountProfile } from "@/features/account/account-directory";
 import { getAccountProfileFn } from "@/features/account/account.functions";
+import { useActiveChurch } from "@/lib/active-church";
 
 type FixedRoute = "/" | "/events" | "/members" | "/certificates" | "/users-roles" | "/settings";
 
@@ -321,9 +322,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </div>
               </SheetContent>
             </Sheet>
-            <span className="hidden text-muted-foreground sm:inline">{churchLabel}</span>
             <span className="hidden text-muted-foreground sm:inline">/</span>
             <span className="truncate font-medium text-foreground">{currentLabel}</span>
+            <ChurchSwitcher />
           </div>
           <Link to="/settings" className="shrink-0" title="Account settings">
             <span className="grid h-7 w-7 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
@@ -334,6 +335,43 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main className="flex-1 px-4 py-5 md:px-6 md:py-6">{children}</main>
       </div>
     </div>
+  );
+}
+
+/**
+ * The church this portal is showing, with a picker when more than one exists.
+ * Switching remounts the page data, so one tenant's rows never stay on screen.
+ */
+function ChurchSwitcher() {
+  const { churches, churchId, selectChurch } = useActiveChurch();
+  if (!churches.length) return null;
+  const active = churches.find((church) => church.id === churchId) ?? churches[0]!;
+
+  if (churches.length === 1) {
+    return (
+      <span className="ml-2 truncate text-[11px] text-muted-foreground" title={active.name}>
+        {active.name}
+      </span>
+    );
+  }
+
+  return (
+    <select
+      aria-label="Church this portal is showing"
+      value={active.id}
+      onChange={(event) => {
+        selectChurch(event.target.value);
+        // Re-render every page against the new church.
+        window.location.reload();
+      }}
+      className="ml-2 h-7 max-w-44 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground"
+    >
+      {churches.map((church) => (
+        <option key={church.id} value={church.id}>
+          {church.name}
+        </option>
+      ))}
+    </select>
   );
 }
 

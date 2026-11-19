@@ -35,10 +35,12 @@ export const createBatchFn = createServerFn({ method: "POST" })
   });
 
 export const lockBatchFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => z.object({ id: z.string().min(1) }).parse(data))
+  .inputValidator((data: unknown) =>
+    z.object({ id: z.string().min(1), churchId: churchRef }).parse(data),
+  )
   .handler(async ({ data }) => {
     const { lockBatch } = await import("./finance.server");
-    return lockBatch(data.id);
+    return lockBatch(data.id, data.churchId);
   });
 
 const newDonation = z.object({
@@ -81,20 +83,32 @@ export const createExpenseFn = createServerFn({ method: "POST" })
 
 export const approveExpenseFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
-    z.object({ id: z.string().min(1), approver: z.string().trim().min(1, "Name the approver.") }).parse(data),
+    z
+      .object({
+        id: z.string().min(1),
+        approver: z.string().trim().min(1, "Name the approver."),
+        churchId: churchRef,
+      })
+      .parse(data),
   )
   .handler(async ({ data }) => {
     const { approveExpense } = await import("./finance.server");
-    return approveExpense(data.id, data.approver);
+    return approveExpense(data.id, data.approver, data.churchId);
   });
 
 export const secondApprovalFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
-    z.object({ id: z.string().min(1), approver: z.string().trim().min(1, "Name the second approver.") }).parse(data),
+    z
+      .object({
+        id: z.string().min(1),
+        approver: z.string().trim().min(1, "Name the second approver."),
+        churchId: churchRef,
+      })
+      .parse(data),
   )
   .handler(async ({ data }) => {
     const { approveExpenseAsSecond } = await import("./finance.server");
-    return approveExpenseAsSecond(data.id, data.approver);
+    return approveExpenseAsSecond(data.id, data.approver, data.churchId);
   });
 
 export const rejectExpenseFn = createServerFn({ method: "POST" })
@@ -104,12 +118,13 @@ export const rejectExpenseFn = createServerFn({ method: "POST" })
         id: z.string().min(1),
         approver: z.string().trim().min(1, "Name the approver."),
         reason: z.string().trim().min(5, "A rejection needs a comment of at least 5 characters."),
+        churchId: churchRef,
       })
       .parse(data),
   )
   .handler(async ({ data }) => {
     const { rejectExpense } = await import("./finance.server");
-    return rejectExpense(data.id, data.approver, data.reason);
+    return rejectExpense(data.id, data.approver, data.reason, data.churchId);
   });
 
 export const disburseExpenseFn = createServerFn({ method: "POST" })
@@ -120,12 +135,17 @@ export const disburseExpenseFn = createServerFn({ method: "POST" })
         method: z.enum(["check", "petty-cash", "bank-transfer"]),
         checkNo: z.string().optional(),
         accountId: z.string().optional(),
+        churchId: churchRef,
       })
       .parse(data),
   )
   .handler(async ({ data }) => {
     const { disburseExpense } = await import("./finance.server");
-    return disburseExpense(data.id, { method: data.method, checkNo: data.checkNo, accountId: data.accountId });
+    return disburseExpense(
+      data.id,
+      { method: data.method, checkNo: data.checkNo, accountId: data.accountId },
+      data.churchId,
+    );
   });
 
 export const voidExpenseFn = createServerFn({ method: "POST" })
@@ -134,12 +154,13 @@ export const voidExpenseFn = createServerFn({ method: "POST" })
       .object({
         id: z.string().min(1),
         reason: z.string().trim().min(5, "A void needs a reason of at least 5 characters."),
+        churchId: churchRef,
       })
       .parse(data),
   )
   .handler(async ({ data }) => {
     const { voidExpense } = await import("./finance.server");
-    return voidExpense(data.id, data.reason);
+    return voidExpense(data.id, data.reason, data.churchId);
   });
 
 export const createAccountFn = createServerFn({ method: "POST" })

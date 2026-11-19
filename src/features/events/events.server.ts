@@ -1,6 +1,7 @@
 import { and, asc, desc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { churches, churchEvents, eventCheckins } from "@/lib/schema";
+import { churchEvents, eventCheckins } from "@/lib/schema";
+import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import {
   attendanceDeniedMessage,
@@ -34,6 +35,15 @@ export type EventsResult<T> = { ok: true; data: T; warning?: string } | { ok: fa
 type EventRow = typeof churchEvents.$inferSelect;
 type CheckinRow = typeof eventCheckins.$inferSelect;
 
+/** Compare names on letters alone, so titles and punctuation do not matter. */
+function looseName(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function fail(error: unknown, fallback: string): { ok: false; error: string } {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes("UNIQUE")) return { ok: false, error: "That recorded entry already exists." };
@@ -42,19 +52,12 @@ function fail(error: unknown, fallback: string): { ok: false; error: string } {
 }
 
 /**
- * The church a request belongs to. Same rule as the finance module: until
- * per-session tenancy lands, the caller may name a church, otherwise the first
- * one is used so a single-church install needs no setup.
+ * The church a request belongs to, resolved by the shared tenant rule: a named
+ * church must exist, and every read and write below filters by its id.
  */
 async function resolveChurch(churchId?: string | null): Promise<{ id: string; slug: string } | undefined> {
-  const db = await getDb();
-  const rows = await db
-    .select({ id: churches.id, slug: churches.slug })
-    .from(churches)
-    .orderBy(asc(churches.createdAt));
-  if (!rows.length) return undefined;
-  if (!churchId) return rows[0]!;
-  return rows.find((row) => row.id === churchId) ?? rows[0]!;
+  const { church } = await resolveTenant(churchId);
+  return church;
 }
 
 async function audit(input: {
@@ -201,12 +204,15 @@ export async function updateEvent(
   id: string,
   changes: EventChange,
   actorRole: string,
+  churchId?: string | null,
 ): Promise<EventsResult<EventRecord>> {
   try {
     if (!canCreateEvent(actorRole)) return { ok: false, error: scheduleDeniedMessage };
     const db = await getDb();
     const [before] = await db.select().from(churchEvents).where(eq(churchEvents.id, id)).limit(1);
     if (!before) return { ok: false, error: "That event no longer exists." };
+    const church = await resolveChurch(churchId ?? before.churchId);
+    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
 
     const set: Partial<typeof churchEvents.$inferInsert> = {};
     if (changes.title !== undefined) {
@@ -325,16 +331,34 @@ export async function markPresent(input: CheckinInput): Promise<EventsResult<Che
     const memberName = input.memberName?.trim() || memberNo;
 
     const existing = await db
-      .select({ id: eventCheckins.id })
+      .select({ id: eventCheckins.id, memberName: eventCheckins.memberName })
       .from(eventCheckins)
-      .where(and(eq(eventCheckins.eventId, event.id), eq(eventCheckins.memberNo, memberNo)))
-      .limit(1);
-    if (existing.length) {
+      .where(
+        and(
+          eq(eventCheckins.churchId, church.id),
+          eq(eventCheckins.eventId, event.id),
+          eq(eventCheckins.memberNo, memberNo),
+        ),
+      )
+      .limit(5);
+    // The same permanent number can belong to two different people (sample
+    // directory vs saved record), so only block when this person is present.
+    if (existing.some((row) => looseName(row.memberName) === looseName(memberName))) {
       return { ok: false, error: `${memberName} is already marked present for this event.` };
     }
 
-    const rows = await db.select({ id: eventCheckins.id }).from(eventCheckins);
-    let sequence = rows.length + 1;
+    const rows = await db
+      .select({ id: eventCheckins.id })
+      .from(eventCheckins)
+      .where(eq(eventCheckins.churchId, church.id));
+    // The old sequence started at rows.length + 1, which reuses an id as soon
+    // as any earlier check-in was undone. Parse the highest number instead so a
+    // removed row never collides with the next insert.
+    let sequence =
+      rows.reduce((highest, row) => {
+        const tail = Number(row.id.slice(row.id.lastIndexOf("_") + 1));
+        return Number.isFinite(tail) && tail > highest ? tail : highest;
+      }, 0) + 1;
     while (rows.some((row) => row.id === formatCheckinId(church.slug, sequence))) sequence += 1;
     const id = formatCheckinId(church.slug, sequence);
 
@@ -377,11 +401,16 @@ export async function markPresent(input: CheckinInput): Promise<EventsResult<Che
 }
 
 /** Undo a check-in that was made by mistake (logged). */
-export async function undoCheckin(id: string): Promise<EventsResult<true>> {
+export async function undoCheckin(
+  id: string,
+  churchId?: string | null,
+): Promise<EventsResult<true>> {
   try {
     const db = await getDb();
     const [before] = await db.select().from(eventCheckins).where(eq(eventCheckins.id, id)).limit(1);
     if (!before) return { ok: false, error: "That check-in no longer exists." };
+    const church = await resolveChurch(churchId ?? before.churchId);
+    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
 
     await db.delete(eventCheckins).where(eq(eventCheckins.id, id));
     const warning = await audit({
@@ -400,12 +429,18 @@ export async function undoCheckin(id: string): Promise<EventsResult<true>> {
 }
 
 /** Mark an event completed so its check-in desk closes for good. */
-export async function completeEvent(id: string, actorRole: string): Promise<EventsResult<EventRecord>> {
+export async function completeEvent(
+  id: string,
+  actorRole: string,
+  churchId?: string | null,
+): Promise<EventsResult<EventRecord>> {
   try {
     if (!canCreateEvent(actorRole)) return { ok: false, error: scheduleDeniedMessage };
     const db = await getDb();
     const [before] = await db.select().from(churchEvents).where(eq(churchEvents.id, id)).limit(1);
     if (!before) return { ok: false, error: "That event no longer exists." };
+    const church = await resolveChurch(churchId ?? before.churchId);
+    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
 
     await db.update(churchEvents).set({ status: "completed" }).where(eq(churchEvents.id, id));
     const [after] = await db.select().from(churchEvents).where(eq(churchEvents.id, id)).limit(1);

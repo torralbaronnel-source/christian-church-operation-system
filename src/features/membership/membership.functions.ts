@@ -9,6 +9,7 @@ import {
   getMember,
   listMembers,
   nextMemberNo,
+  searchMembers,
   updateMember,
   type MembershipResult,
 } from "./membership.server";
@@ -78,21 +79,28 @@ export const createMemberFn = createServerFn({ method: "POST" })
 const updateInput = z.object({
   id: z.string().min(1),
   role: z.string().default("church-admin"),
+  churchId: z.string().optional(),
   changes: draftSchema.partial(),
 });
 
 export const updateMemberFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => updateInput.parse(data))
   .handler(async ({ data }): Promise<MembershipResult<MemberRecord>> =>
-    updateMember(data.id, data.changes as MemberChange, data.role),
+    updateMember(data.id, data.changes as MemberChange, data.role, data.churchId),
   );
 
 export const archiveMemberFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
-    z.object({ id: z.string().min(1), role: z.string().default("church-admin") }).parse(data),
+    z
+      .object({
+        id: z.string().min(1),
+        role: z.string().default("church-admin"),
+        churchId: z.string().optional(),
+      })
+      .parse(data),
   )
   .handler(async ({ data }): Promise<{ ok: boolean; error?: string; warning?: string }> => {
-    const result = await archiveMember(data.id, data.role);
+    const result = await archiveMember(data.id, data.role, data.churchId);
     return result.ok
       ? { ok: true, ...(result.warning ? { warning: result.warning } : {}) }
       : { ok: false, error: result.error };
@@ -100,10 +108,16 @@ export const archiveMemberFn = createServerFn({ method: "POST" })
 
 export const getMemberFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
-    z.object({ id: z.string().min(1), role: z.string().default("church-admin") }).parse(data),
+    z
+      .object({
+        id: z.string().min(1),
+        role: z.string().default("church-admin"),
+        churchId: z.string().optional(),
+      })
+      .parse(data),
   )
   .handler(async ({ data }): Promise<MembershipResult<MemberRecord>> =>
-    getMember(data.id, data.role),
+    getMember(data.id, data.role, data.churchId),
   );
 
 //
@@ -119,6 +133,27 @@ export const lookupMemberFn = createServerFn({ method: "POST" })
     return found ?? null;
   });
 
+// Check-in desk type-ahead, scoped to the active church.
+const searchInput = z.object({
+  query: z.string(),
+  churchId: z.string().optional(),
+  limit: z.number().int().min(1).max(20).default(6),
+});
+
+export const searchMembersFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => searchInput.parse(data))
+  .handler(
+    async ({ data }): Promise<{ source: "saved" | "empty"; members: MemberRecord[] }> =>
+      searchMembers(data.query, data.churchId, data.limit),
+  );
+
 export const currentChurchNameOnlyFn = createServerFn({ method: "GET" }).handler(
   async (): Promise<string | null> => currentChurchName(),
+);
+
+export const listChurchesFn = createServerFn({ method: "GET" }).handler(
+  async (): Promise<{ id: string; name: string; slug: string }[]> => {
+    const { listTenantChurches } = await import("@/lib/tenant.server");
+    return listTenantChurches();
+  },
 );

@@ -166,7 +166,6 @@ export function Modal({
   description,
   children,
   footer,
-  busy,
 }: {
   open: boolean;
   onClose: () => void;
@@ -177,7 +176,7 @@ export function Modal({
   busy?: boolean;
 }) {
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-sm">{title}</DialogTitle>

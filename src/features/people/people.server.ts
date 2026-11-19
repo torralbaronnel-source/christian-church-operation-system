@@ -1,6 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churches, people } from "@/lib/schema";
+import { otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import type { AuditSnapshot } from "@/features/audit-log/audit-directory";
 import { roleLabel } from "./people-directory";
@@ -60,10 +61,16 @@ function friendlyError(error: unknown): string {
   return "Could not save the person. Try again.";
 }
 
-/** Everyone across every church, oldest first. */
-export async function listPeople(): Promise<PersonRecord[]> {
+/** Everyone in one church (the tenant the console is working on), oldest first. */
+export async function listPeople(churchId?: string | null): Promise<PersonRecord[]> {
+  const { church } = await resolveTenant(churchId);
+  if (!church) return [];
   const db = await getDb();
-  const rows = await db.select().from(people).orderBy(asc(people.createdAt));
+  const rows = await db
+    .select()
+    .from(people)
+    .where(eq(people.churchId, church.id))
+    .orderBy(asc(people.createdAt));
   return rows.map(toRecord);
 }
 
@@ -75,7 +82,7 @@ async function nextPersonId(churchId: string): Promise<string> {
     .where(eq(churches.id, churchId))
     .limit(1);
   const slug = church?.slug ?? "church";
-  const rows = await db.select({ id: people.id }).from(people);
+  const rows = await db.select({ id: people.id }).from(people).where(eq(people.churchId, churchId));
   let sequence = rows.length + 1;
   while (rows.some((row) => row.id === formatPersonId(slug, sequence))) sequence += 1;
   return formatPersonId(slug, sequence);
@@ -133,11 +140,14 @@ export async function createPerson(input: PersonInput): Promise<PeopleResult> {
 export async function updatePerson(
   id: string,
   changes: PersonChange,
+  churchId?: string | null,
 ): Promise<PeopleResult> {
   try {
     const db = await getDb();
     const [before] = await db.select().from(people).where(eq(people.id, id)).limit(1);
     if (!before) return { ok: false, error: "That person no longer exists." };
+    const { church } = await resolveTenant(churchId ?? before.churchId);
+    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
 
     const set: Partial<typeof people.$inferInsert> = {};
     if (changes.fullName !== undefined) set.fullName = changes.fullName.trim();
@@ -176,11 +186,16 @@ export async function updatePerson(
   }
 }
 
-export async function deletePerson(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function deletePerson(
+  id: string,
+  churchId?: string | null,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const db = await getDb();
     const [before] = await db.select().from(people).where(eq(people.id, id)).limit(1);
     if (!before) return { ok: false, error: "That person no longer exists." };
+    const { church } = await resolveTenant(churchId ?? before.churchId);
+    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
     const record = toRecord(before);
 
     await db.delete(people).where(eq(people.id, id));

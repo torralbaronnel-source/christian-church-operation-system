@@ -1,0 +1,63 @@
+import { asc, eq } from "drizzle-orm";
+import { getDb } from "@/lib/db.server";
+import { churches } from "@/lib/schema";
+
+// Server-only tenancy for the church portal.
+//
+// Every portal read and write resolves ONE church here and filters its rows by
+// that church's id (`church_id` — the tenant column the schema actually uses).
+// Rules, learned the hard way:
+//   - A named church that does not exist is an error, never a silent fallback
+//     to the first church. Falling back is how one tenant's screen shows
+//     another tenant's members.
+//   - Several churches with none named is the same error: there is no "first"
+//     church to lend anyone.
+//   - With one church and none named (a single-church install) that church is
+//     used, so a small church needs no setup, and it is still exactly one tenant.
+// Never import this from a route/component file.
+
+export type TenantChurch = { id: string; slug: string; name: string };
+
+const columns = { id: churches.id, slug: churches.slug, name: churches.name };
+
+/** Every church the picker may offer, oldest first. */
+export async function listTenantChurches(): Promise<TenantChurch[]> {
+  const db = await getDb();
+  return db.select(columns).from(churches).orderBy(asc(churches.createdAt));
+}
+
+/**
+ * The one church a request belongs to.
+ *
+ * `undefined` means "no church exists yet"; `notFound` means the caller named a
+ * church that is not in the database — the caller must fail, not borrow another
+ * tenant's rows. `ambiguous` means several churches exist and the caller named
+ * none, so there is no single right answer: guessing is how one tenant's screen
+ * ends up showing another tenant's rows.
+ */
+export async function resolveTenant(
+  churchId?: string | null,
+): Promise<{ church?: TenantChurch; notFound?: string; ambiguous?: boolean }> {
+  const db = await getDb();
+  const named = churchId?.trim();
+  if (named) {
+    const [row] = await db.select(columns).from(churches).where(eq(churches.id, named)).limit(1);
+    return row ? { church: row } : { notFound: named };
+  }
+  const rows = await db.select(columns).from(churches).orderBy(asc(churches.createdAt)).limit(2);
+  if (rows.length > 1) return { ambiguous: true };
+  return rows[0] ? { church: rows[0] } : {};
+}
+
+/** The same rule for callers that only need the id. */
+export async function resolveTenantId(churchId?: string | null): Promise<string | undefined> {
+  return (await resolveTenant(churchId)).church?.id;
+}
+
+/** One message for every "that record is not yours" case. */
+export const otherChurchMessage = "That record belongs to another church.";
+
+export const missingChurchMessage = "Create a church in the platform portal first.";
+
+/** Several churches exist and the request named none, so nothing can be assumed. */
+export const chooseChurchMessage = "Pick a church first — more than one church is on this portal.";

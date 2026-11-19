@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churches } from "@/lib/schema";
+import { chooseChurchMessage, missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import {
   budgets,
   donations,
@@ -57,16 +58,35 @@ function today(): string {
 }
 
 /**
- * The church a request belongs to. Until per-session tenancy lands, the caller
- * may name one; otherwise the first active church is used, so a single-church
- * install needs no extra setup.
+ * The church a request belongs to, resolved by the shared tenant rule: a named
+ * church must exist, and every read and write below filters by its id.
  */
 async function resolveChurchId(churchId?: string | null): Promise<string | undefined> {
-  const db = await getDb();
-  const rows = await db.select({ id: churches.id, name: churches.name }).from(churches).orderBy(asc(churches.createdAt));
-  if (!rows.length) return undefined;
-  if (!churchId) return rows[0]!.id;
-  return rows.some((row) => row.id === churchId) ? churchId : rows[0]!.id;
+  return (await resolveTenant(churchId)).church?.id ?? undefined;
+}
+
+/**
+ * Same, but keeps the reason there is no church: a named church that does not
+ * exist and a request that named none while several exist are both errors now,
+ * not a cue to borrow another tenant's rows.
+ */
+async function requireChurchId(
+  churchId?: string | null,
+): Promise<{ id: string } | { error: string }> {
+  const { church, notFound, ambiguous } = await resolveTenant(churchId);
+  if (notFound) return { error: otherChurchMessage };
+  if (ambiguous) return { error: chooseChurchMessage };
+  if (!church) return { error: missingChurchMessage };
+  return { id: church.id };
+}
+
+/**
+ * One record's tenant check. A row may only be changed by a request that names
+ * (or defaults to) the church the row already belongs to.
+ */
+async function rowBelongsTo(rowChurchId: string, churchId?: string | null): Promise<boolean> {
+  const resolved = await resolveChurchId(churchId ?? rowChurchId);
+  return resolved === rowChurchId;
 }
 
 async function audit(input: {
@@ -306,8 +326,9 @@ export async function createBatch(input: NewBatchInput): Promise<FinanceResult<B
     if (rule) return { ok: false, error: rule };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.serviceDate)) return { ok: false, error: "Choose a service date." };
 
-    const churchId = await resolveChurchId(input.churchId);
-    if (!churchId) return { ok: false, error: "Create a church first." };
+    const gate = await requireChurchId(input.churchId);
+    if ("error" in gate) return { ok: false, error: gate.error };
+    const churchId = gate.id;
 
     const cashMinor = denominationsTotal(input.lines);
     const onlineMinor = Math.max(0, Math.trunc(input.onlineMinor));
@@ -355,11 +376,15 @@ export async function createBatch(input: NewBatchInput): Promise<FinanceResult<B
 }
 
 /** Locking a batch posts the inflow to the ledger. Locked batches never change. */
-export async function lockBatch(id: string): Promise<FinanceResult<BatchRecord>> {
+export async function lockBatch(
+  id: string,
+  churchId?: string | null,
+): Promise<FinanceResult<BatchRecord>> {
   try {
     const db = await getDb();
     const [row] = await db.select().from(offeringBatches).where(eq(offeringBatches.id, id)).limit(1);
     if (!row) return { ok: false, error: "That batch no longer exists." };
+    if (!(await rowBelongsTo(row.churchId, churchId))) return { ok: false, error: otherChurchMessage };
     if (row.status === "locked") return { ok: false, error: "This batch is already locked." };
 
     const rule = batchRuleError(row.counter1, row.counter2);
@@ -427,8 +452,9 @@ export type NewDonationInput = {
 
 export async function createDonation(input: NewDonationInput): Promise<FinanceResult<DonationRecord>> {
   try {
-    const churchId = await resolveChurchId(input.churchId);
-    if (!churchId) return { ok: false, error: "Create a church first." };
+    const gate = await requireChurchId(input.churchId);
+    if ("error" in gate) return { ok: false, error: gate.error };
+    const churchId = gate.id;
 
     const amountMinor = parseMoneyToMinor(input.amount);
     if (amountMinor <= 0) return { ok: false, error: "Enter a donation amount above zero." };
@@ -509,8 +535,9 @@ export type NewExpenseInput = {
 
 export async function createExpense(input: NewExpenseInput): Promise<FinanceResult<ExpenseRecord>> {
   try {
-    const churchId = await resolveChurchId(input.churchId);
-    if (!churchId) return { ok: false, error: "Create a church first." };
+    const gate = await requireChurchId(input.churchId);
+    if ("error" in gate) return { ok: false, error: gate.error };
+    const churchId = gate.id;
 
     const amountMinor = parseMoneyToMinor(input.amount);
     if (amountMinor <= 0) return { ok: false, error: "Enter an amount above zero." };
@@ -567,11 +594,16 @@ export async function createExpense(input: NewExpenseInput): Promise<FinanceResu
   }
 }
 
-export async function approveExpense(id: string, approver: string): Promise<FinanceResult<ExpenseRecord>> {
+export async function approveExpense(
+  id: string,
+  approver: string,
+  churchId?: string | null,
+): Promise<FinanceResult<ExpenseRecord>> {
   try {
     const db = await getDb();
     const [row] = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
     if (!row) return { ok: false, error: "That expense no longer exists." };
+    if (!(await rowBelongsTo(row.churchId, churchId))) return { ok: false, error: otherChurchMessage };
 
     const rule = approvalError({
       requester: row.requestedBy,
@@ -600,11 +632,16 @@ export async function approveExpense(id: string, approver: string): Promise<Fina
   }
 }
 
-export async function approveExpenseAsSecond(id: string, approver: string): Promise<FinanceResult<ExpenseRecord>> {
+export async function approveExpenseAsSecond(
+  id: string,
+  approver: string,
+  churchId?: string | null,
+): Promise<FinanceResult<ExpenseRecord>> {
   try {
     const db = await getDb();
     const [row] = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
     if (!row) return { ok: false, error: "That expense no longer exists." };
+    if (!(await rowBelongsTo(row.churchId, churchId))) return { ok: false, error: otherChurchMessage };
     if (!requiresDualApproval(row.amountMinor)) {
       return { ok: false, error: "This request is below the dual-approval threshold." };
     }
@@ -634,12 +671,18 @@ export async function approveExpenseAsSecond(id: string, approver: string): Prom
   }
 }
 
-export async function rejectExpense(id: string, approver: string, reason: string): Promise<FinanceResult<ExpenseRecord>> {
+export async function rejectExpense(
+  id: string,
+  approver: string,
+  reason: string,
+  churchId?: string | null,
+): Promise<FinanceResult<ExpenseRecord>> {
   try {
     if (reason.trim().length < 5) return { ok: false, error: "A rejection needs a comment of at least 5 characters." };
     const db = await getDb();
     const [row] = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
     if (!row) return { ok: false, error: "That expense no longer exists." };
+    if (!(await rowBelongsTo(row.churchId, churchId))) return { ok: false, error: otherChurchMessage };
     if (row.status !== "requested") return { ok: false, error: "Only a request awaiting approval can be rejected." };
     if (row.requestedBy.trim().toLowerCase() === approver.trim().toLowerCase()) {
       return { ok: false, error: "The requester cannot decide on their own expense request." };
@@ -675,11 +718,16 @@ export type DisburseInput = {
 };
 
 /** Paying an expense posts the outflow to the ledger. */
-export async function disburseExpense(id: string, input: DisburseInput): Promise<FinanceResult<ExpenseRecord>> {
+export async function disburseExpense(
+  id: string,
+  input: DisburseInput,
+  churchId?: string | null,
+): Promise<FinanceResult<ExpenseRecord>> {
   try {
     const db = await getDb();
     const [row] = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
     if (!row) return { ok: false, error: "That expense no longer exists." };
+    if (!(await rowBelongsTo(row.churchId, churchId))) return { ok: false, error: otherChurchMessage };
     if (row.status !== "approved") return { ok: false, error: "Only an approved expense can be disbursed." };
     if (requiresDualApproval(row.amountMinor) && !row.secondApprover) {
       return { ok: false, error: "This amount needs a second approval (Senior Pastor or Board member) before payment." };
@@ -737,11 +785,16 @@ export async function disburseExpense(id: string, input: DisburseInput): Promise
 }
 
 /** Golden Rule 3 — void instead of delete, with a mandatory reason. */
-export async function voidExpense(id: string, reason: string): Promise<FinanceResult<ExpenseRecord>> {
+export async function voidExpense(
+  id: string,
+  reason: string,
+  churchId?: string | null,
+): Promise<FinanceResult<ExpenseRecord>> {
   try {
     const db = await getDb();
     const [row] = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
     if (!row) return { ok: false, error: "That expense no longer exists." };
+    if (!(await rowBelongsTo(row.churchId, churchId))) return { ok: false, error: otherChurchMessage };
     const rule = voidError(row.status as ExpenseStatus, reason);
     if (rule) return { ok: false, error: rule };
 
@@ -806,8 +859,9 @@ export async function createAccount(input: {
   churchId?: string | null | undefined;
 }): Promise<FinanceResult<NonNullable<FinanceSnapshot["accounts"]>[number]>> {
   try {
-    const churchId = await resolveChurchId(input.churchId);
-    if (!churchId) return { ok: false, error: "Create a church first." };
+    const gate = await requireChurchId(input.churchId);
+    if ("error" in gate) return { ok: false, error: gate.error };
+    const churchId = gate.id;
     if (!input.name.trim()) return { ok: false, error: "Give the account a name." };
     const openingMinor = parseMoneyToMinor(input.openingBalance ?? "0");
 
@@ -852,8 +906,9 @@ export async function createBudget(input: {
   churchId?: string | null | undefined;
 }): Promise<FinanceResult<BudgetRecord>> {
   try {
-    const churchId = await resolveChurchId(input.churchId);
-    if (!churchId) return { ok: false, error: "Create a church first." };
+    const gate = await requireChurchId(input.churchId);
+    if ("error" in gate) return { ok: false, error: gate.error };
+    const churchId = gate.id;
     if (!input.department.trim()) return { ok: false, error: "Choose or name the department." };
     const approvedMinor = parseMoneyToMinor(input.approved);
     if (approvedMinor <= 0) return { ok: false, error: "Enter an approved budget above zero." };
@@ -900,8 +955,9 @@ export async function saveAssignment(input: {
   churchId?: string | null | undefined;
 }): Promise<FinanceResult<AssignmentRecord>> {
   try {
-    const churchId = await resolveChurchId(input.churchId);
-    if (!churchId) return { ok: false, error: "Create a church first." };
+    const gate = await requireChurchId(input.churchId);
+    if ("error" in gate) return { ok: false, error: gate.error };
+    const churchId = gate.id;
     if (!input.fullName.trim()) return { ok: false, error: "Enter the person's name." };
 
     const db = await getDb();

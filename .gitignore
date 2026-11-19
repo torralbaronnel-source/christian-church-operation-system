@@ -37,5 +37,5 @@ dist-ssr
 *.sln
 *.sw?
 
-# HORMACHUELOS: the AI's notes about this project stay on this PC
-.hormachuelos/memory.md
+# HORMACHUELOS: the AI's notes, screenshots and search results stay on this PC
+.hormachuelos/

@@ -7,9 +7,11 @@ import type { PersonChange, PersonInput, PersonRecord } from "./people-directory
 // Public (client-callable) server functions for the `/dev` People Desk.
 // They only validate input; the database work stays in people.server.ts.
 
-export const listPeopleFn = createServerFn({ method: "GET" }).handler(
-  async (): Promise<PersonRecord[]> => listPeople(),
-);
+export const listPeopleFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z.object({ churchId: z.string().min(1).nullish() }).catch({ churchId: undefined }).parse(data ?? {}),
+  )
+  .handler(async ({ data }): Promise<PersonRecord[]> => listPeople(data.churchId));
 
 const statusSchema = z.enum(personStatuses);
 const roleSchema = z.string().trim().min(1);
@@ -31,6 +33,7 @@ export const createPersonFn = createServerFn({ method: "POST" })
 
 const updateInput = z.object({
   id: z.string().min(1),
+  churchId: z.string().min(1).nullish(),
   changes: z.object({
     fullName: z.string().trim().min(1).optional(),
     email: z.string().trim().email().optional(),
@@ -44,8 +47,14 @@ const updateInput = z.object({
 
 export const updatePersonFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => updateInput.parse(data))
-  .handler(async ({ data }): Promise<PeopleResult> => updatePerson(data.id, data.changes));
+  .handler(async ({ data }): Promise<PeopleResult> =>
+    updatePerson(data.id, data.changes, data.churchId),
+  );
 
 export const deletePersonFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => z.object({ id: z.string().min(1) }).parse(data))
-  .handler(async ({ data }): Promise<{ ok: boolean; error?: string }> => deletePerson(data.id));
+  .inputValidator((data: unknown) =>
+    z.object({ id: z.string().min(1), churchId: z.string().min(1).nullish() }).parse(data),
+  )
+  .handler(async ({ data }): Promise<{ ok: boolean; error?: string }> =>
+    deletePerson(data.id, data.churchId),
+  );

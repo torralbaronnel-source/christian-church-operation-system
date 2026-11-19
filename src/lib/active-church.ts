@@ -1,0 +1,55 @@
+// Which church the portal is working on, remembered in the browser.
+//
+// Every portal page reads this one value and sends it with every request, so a
+// person on church B never sees church A's rows. The server resolves it to a
+// real church and refuses a name that does not exist — the browser is only a
+// convenience, never the security.
+import { useEffect, useState } from "react";
+import { listChurchesFn } from "@/features/membership/membership.functions";
+
+export type TenantOption = { id: string; name: string; slug: string };
+
+const STORAGE_KEY = "ccos.activeChurch";
+
+function readStored(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** The active church id, the church list, and a setter that remembers the choice. */
+export function useActiveChurch() {
+  const [churches, setChurches] = useState<TenantOption[]>([]);
+  const [churchId, setChurchId] = useState<string | undefined>(undefined);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let live = true;
+    listChurchesFn()
+      .then((rows) => {
+        if (!live) return;
+        setChurches(rows);
+        const stored = readStored();
+        const chosen = (stored && rows.some((row) => row.id === stored) ? stored : rows[0]?.id) ?? undefined;
+        setChurchId(chosen);
+        setLoading(false);
+      })
+      .catch(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  function selectChurch(next: string) {
+    setChurchId(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // Storage blocked: the choice still applies for this page.
+    }
+  }
+
+  return { churches, churchId, selectChurch, loading };
+}

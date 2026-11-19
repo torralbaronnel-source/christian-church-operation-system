@@ -13,6 +13,7 @@ import {
   nextMemberNoFn,
   updateMemberFn,
 } from "./membership.functions";
+import { useActiveChurch } from "@/lib/active-church";
 import {
   canArchiveMember,
   canEditMember,
@@ -70,6 +71,7 @@ function toDraft(member: MemberRecord): MemberDraft {
 }
 
 export function MembershipWorkspace({ role }: { role: string }) {
+  const { churchId } = useActiveChurch();
   const [members, setMembers] = useState<MemberRecord[]>([]);
   const [churchName, setChurchName] = useState("Your Church");
   const [previewNo, setPreviewNo] = useState("CCOS-2026-00001");
@@ -84,12 +86,12 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const [pane, setPane] = useState<Pane>({ kind: "none" });
 
   const load = useCallback(
-    async (actorRole: string) => {
+    async (actorRole: string, churchId?: string) => {
       setLoading(true);
       const [result, church, nextNo] = await Promise.all([
-        listMembersFn({ data: { role: actorRole } }),
-        currentChurchNameFn({ data: {} }),
-        nextMemberNoFn({ data: {} }),
+        listMembersFn({ data: { role: actorRole, churchId } }),
+        currentChurchNameFn({ data: { churchId } }),
+        nextMemberNoFn({ data: { churchId } }),
       ]);
       if (result.ok) {
         setMembers(result.data);
@@ -106,8 +108,8 @@ export function MembershipWorkspace({ role }: { role: string }) {
   );
 
   useEffect(() => {
-    void load(role);
-  }, [load, role]);
+    void load(role, churchId);
+  }, [load, role, churchId]);
 
   const rows = useMemo(
     () => filterMembers(members, { query, tab, ministry: ministry === "all" ? null : ministry }),
@@ -131,13 +133,13 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const refreshAfterSave = async (message: string) => {
     setPane({ kind: "none" });
     setNotice(message);
-    await load(role);
+    await load(role, churchId);
   };
 
   const submitCreate = async (draft: MemberDraft) => {
     setBusy(true);
     setError(undefined);
-    const result = await createMemberFn({ data: { ...draft, role } });
+    const result = await createMemberFn({ data: { ...draft, role, churchId } });
     setBusy(false);
     if (!result.ok) {
       setError(result.error);
@@ -150,7 +152,7 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const submitEdit = async (member: MemberRecord, draft: MemberDraft) => {
     setBusy(true);
     setError(undefined);
-    const result = await updateMemberFn({ data: { id: member.id, role, changes: draft } });
+    const result = await updateMemberFn({ data: { id: member.id, role, changes: draft, churchId } });
     setBusy(false);
     if (!result.ok) {
       setError(result.error);
@@ -162,7 +164,7 @@ export function MembershipWorkspace({ role }: { role: string }) {
 
   const archive = async (member: MemberRecord) => {
     setBusy(true);
-    const result = await archiveMemberFn({ data: { id: member.id, role } });
+    const result = await archiveMemberFn({ data: { id: member.id, role, churchId } });
     setBusy(false);
     if (!result.ok) {
       setError(result.error);

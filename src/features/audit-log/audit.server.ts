@@ -1,6 +1,7 @@
-import { desc } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { auditLogs } from "@/lib/schema";
+import { resolveTenant } from "@/lib/tenant.server";
 import {
   formatAuditId,
   type AuditAction,
@@ -44,10 +45,17 @@ function toEntry(row: LogRow): AuditEntry {
   };
 }
 
-/** Every logged change, newest first. */
-export async function listAuditEntries(limit = 300): Promise<AuditEntry[]> {
+/** Changes logged for one church, newest first. Every entry is tenant-tagged. */
+export async function listAuditEntries(limit = 300, churchId?: string | null): Promise<AuditEntry[]> {
+  const { church } = await resolveTenant(churchId);
+  if (!church) return [];
   const db = await getDb();
-  const rows = await db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(limit);
+  const rows = await db
+    .select()
+    .from(auditLogs)
+    .where(eq(auditLogs.churchId, church.id))
+    .orderBy(desc(auditLogs.createdAt))
+    .limit(limit);
   return rows.map(toEntry);
 }
 

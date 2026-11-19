@@ -287,6 +287,8 @@ export function QrCamera({
     if (status !== "live" || !stream) return;
     let finished = false;
     let darkFrames = 0;
+    let lastPayload: string | undefined = undefined;
+    let lastAt = 0;
 
     const readOne = () => {
       if (finished) return;
@@ -303,10 +305,17 @@ export function QrCamera({
         setDark(false);
       }
       if (!read.data || scanningRef.current) return;
-      finished = true;
+      // The scanner keeps running after a successful read: the usher scans the
+      // next member in the same queue without pressing Start again. Only the
+      // camera being stopped, the desk closing or the code held in front of the
+      // lens does that. The same code is ignored for a few seconds so one card
+      // sitting in the frame cannot fire over and over.
+      const now = Date.now();
+      if (read.data === lastPayload && now - lastAt < 6000) return;
+      lastPayload = read.data;
+      lastAt = now;
       setFlash(true);
       chime();
-      stop();
       onScanRef.current(read.data);
     };
 

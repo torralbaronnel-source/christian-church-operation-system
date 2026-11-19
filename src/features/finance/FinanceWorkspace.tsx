@@ -207,7 +207,7 @@ export function FinanceWorkspace({
         <TithesSection
           batches={snapshot.batches}
           onNew={() => setDialog({ kind: "batch" })}
-          onLock={async (id) => done(await lockBatchFn({ data: { id } }))}
+          onLock={async (id) => done(await lockBatchFn({ data: { id, churchId: churchId ?? null } }))}
         />
       )}
 
@@ -324,9 +324,19 @@ export function FinanceWorkspace({
           target={{ expense: dialog.expense, mode: dialog.mode }}
           onClose={close}
           onDecide={async (mode, name, reason) => {
-            if (mode === "approve") return done(await approveExpenseFn({ data: { id: dialog.expense.id, approver: name } }));
-            if (mode === "second") return done(await secondApprovalFn({ data: { id: dialog.expense.id, approver: name } }));
-            return done(await rejectExpenseFn({ data: { id: dialog.expense.id, approver: name, reason } }));
+            if (mode === "approve")
+              return done(
+                await approveExpenseFn({ data: { id: dialog.expense.id, approver: name, churchId: churchId ?? null } }),
+              );
+            if (mode === "second")
+              return done(
+                await secondApprovalFn({ data: { id: dialog.expense.id, approver: name, churchId: churchId ?? null } }),
+              );
+            return done(
+              await rejectExpenseFn({
+                data: { id: dialog.expense.id, approver: name, reason, churchId: churchId ?? null },
+              }),
+            );
           }}
         />
       )}
@@ -335,7 +345,9 @@ export function FinanceWorkspace({
         <DisburseDialog
           target={dialog.expense}
           onClose={close}
-          onSubmit={async (input) => done(await disburseExpenseFn({ data: { id: dialog.expense.id, ...input } }))}
+          onSubmit={async (input) =>
+            done(await disburseExpenseFn({ data: { id: dialog.expense.id, ...input, churchId: churchId ?? null } }))
+          }
         />
       )}
 
@@ -359,7 +371,9 @@ export function FinanceWorkspace({
                 disabled={busyVoid || voidReason.trim().length < 5}
                 onClick={async () => {
                   setBusyVoid(true);
-                  const result = await voidExpenseFn({ data: { id: dialog.expense.id, reason: voidReason.trim() } });
+                  const result = await voidExpenseFn({
+                    data: { id: dialog.expense.id, reason: voidReason.trim(), churchId: churchId ?? null },
+                  });
                   setBusyVoid(false);
                   if (!result.ok) {
                     setNotice(result.error ?? "Could not void the expense.");

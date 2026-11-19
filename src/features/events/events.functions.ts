@@ -60,6 +60,7 @@ export const createEventFn = createServerFn({ method: "POST" })
 const eventChange = z.object({
   id: z.string().min(1),
   actorRole: z.string().trim().min(1),
+  churchId: churchRef,
   changes: z.object({
     title: z.string().trim().min(1).optional(),
     description: z.string().optional(),
@@ -85,16 +86,19 @@ export const updateEventFn = createServerFn({ method: "POST" })
         capacity: data.changes.capacity ?? null,
       },
       data.actorRole,
+      data.churchId,
     );
   });
 
 export const completeEventFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
-    z.object({ id: z.string().min(1), actorRole: z.string().trim().min(1) }).parse(data),
+    z
+      .object({ id: z.string().min(1), actorRole: z.string().trim().min(1), churchId: churchRef })
+      .parse(data),
   )
   .handler(async ({ data }): Promise<EventsResult<EventRecord>> => {
     const { completeEvent } = await import("./events.server");
-    return completeEvent(data.id, data.actorRole);
+    return completeEvent(data.id, data.actorRole, data.churchId);
   });
 
 export const loadAttendanceFn = createServerFn({ method: "GET" })
@@ -121,8 +125,10 @@ export const markPresentFn = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<EventsResult<CheckinRecord>> => markPresent(data as CheckinInput));
 
 export const undoCheckinFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => z.object({ id: z.string().min(1) }).parse(data))
+  .inputValidator((data: unknown) =>
+    z.object({ id: z.string().min(1), churchId: churchRef }).parse(data),
+  )
   .handler(async ({ data }): Promise<EventsResult<true>> => {
     const { undoCheckin } = await import("./events.server");
-    return undoCheckin(data.id);
+    return undoCheckin(data.id, data.churchId);
   });
