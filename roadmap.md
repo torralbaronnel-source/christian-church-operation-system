@@ -1,10 +1,11 @@
 # Roadmap
 
 ## Current update — granular access
-- [ ] Persist tenant-scoped roles, role permissions, user overrides, and module heads in Turso.
-- [ ] Add authenticated Hono permission endpoints and a shared effective-access resolver.
-- [ ] Connect Users & Roles and the developer People Desk to persistent permission editing.
-- [ ] Verify inheritance, explicit denials, tenant isolation, persistence, and mobile layout.
+- [x] Persist tenant-scoped roles, role permissions, user overrides, and module heads in Turso.
+- [x] Add authenticated Hono permission endpoints and a shared effective-access resolver.
+- [x] Connect Users & Roles and the developer People Desk to persistent permission editing.
+- [x] Verify inheritance, explicit denials, tenant isolation, persistence, and mobile layout.
+- [ ] Verify WorkOS-signed user sessions and integrate effective permissions into every existing module endpoint — blocked by the app's unfinished WorkOS sign-in/session bridge; permission changes currently require the authenticated developer console.
 
 Full UI/UX plan: see docs/ui-roadmap.md
 

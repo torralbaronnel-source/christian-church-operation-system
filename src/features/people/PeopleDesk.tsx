@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AccessWorkspace } from "@/features/permissions/AccessWorkspace";
 import { EmptyState, MetaPill, PageHeader, Panel, RowAction, Stat } from "@/components/dev/dev-ui";
 import type { ChurchRecord } from "@/lib/church-directory";
 import type { DevSearch } from "@/lib/dev-search";
@@ -257,6 +258,7 @@ export function PeopleDesk({
             <Detail label="WorkOS user" value={selected.workosUserId ?? "Not linked yet"} mono />
             <Detail label="Notes" value={selected.notes ?? "—"} />
           </dl>
+          <div className="mt-4 border-t pt-4"><AccessWorkspace key={selected.id} churchId={selected.churchId} personId={selected.id} /></div>
         </Panel>
       )}
 

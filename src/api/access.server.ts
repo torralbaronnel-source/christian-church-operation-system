@@ -11,7 +11,7 @@ import { savePersonAccessSchema, saveRoleSchema } from "@/features/permissions/p
 export const accessApi = new Hono<{ Variables: { actor: string; platform: boolean; personId: string } }>();
 let jwks: ReturnType<typeof createRemoteJWKSet> | undefined;
 accessApi.use("/*", async (c, next) => {
-  if (await hasDevSession(getCookie(c, devCookieName))) { c.set("actor", "platform-admin"); c.set("platform", true); await next(); return; }
+  if (await hasDevSession(getCookie(c, devCookieName))) { c.set("actor", "platform-admin"); c.set("platform", true); return await next(); }
   const token = c.req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
   const clientId = process.env["WORKOS_CLIENT_ID"]?.trim().replace(/^['"]|['"]$/g, "");
   if (!token || !clientId) return c.json({ error: "Sign in to manage permissions." }, 401);
@@ -27,7 +27,7 @@ accessApi.use("/*", async (c, next) => {
     // Church users cannot grant privileges beyond their own scope; platform admins configure access.
     if (c.req.method !== "GET") return c.json({ error: "Permission changes currently require the developer console." }, 403);
     c.set("actor", payload.sub); c.set("platform", false); c.set("personId", person.id);
-    await next();
+    return await next();
   } catch { return c.json({ error: "Invalid or expired session." }, 401); }
 });
 accessApi.get("/:churchId/access", async c => c.json(await accessWorkspace(c.req.param("churchId"))));
