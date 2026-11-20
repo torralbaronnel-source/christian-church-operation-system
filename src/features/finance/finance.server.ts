@@ -13,6 +13,7 @@ import {
   offeringBatches,
 } from "@/lib/schema";
 import { writeAudit } from "@/features/audit-log/audit.server";
+import { authorizeRequest } from "@/api/guards.server";
 import {
   approvalError,
   batchRuleError,
@@ -598,8 +599,13 @@ export async function approveExpense(
   id: string,
   approver: string,
   churchId?: string | null,
+  actorEmail?: unknown,
 ): Promise<FinanceResult<ExpenseRecord>> {
   try {
+    const gate = await requireChurchId(churchId);
+    if ("error" in gate) return { ok: false, error: gate.error };
+    const guard = await authorizeRequest({ churchId: gate.id, resource: "finance.disbursements", action: "approve" });
+    if (!guard.allowed) return { ok: false, error: guard.error };
     const db = await getDb();
     const [row] = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
     if (!row) return { ok: false, error: "That expense no longer exists." };
@@ -636,8 +642,13 @@ export async function approveExpenseAsSecond(
   id: string,
   approver: string,
   churchId?: string | null,
+  actorEmail?: string | null,
 ): Promise<FinanceResult<ExpenseRecord>> {
   try {
+    const gate = await requireChurchId(churchId);
+    if ("error" in gate) return { ok: false, error: gate.error };
+    const guard = await authorizeRequest({ churchId: gate.id, resource: "finance.disbursements", action: "verify" });
+    if (!guard.allowed) return { ok: false, error: guard.error };
     const db = await getDb();
     const [row] = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
     if (!row) return { ok: false, error: "That expense no longer exists." };
@@ -676,9 +687,14 @@ export async function rejectExpense(
   approver: string,
   reason: string,
   churchId?: string | null,
+  actorEmail?: string | null,
 ): Promise<FinanceResult<ExpenseRecord>> {
   try {
     if (reason.trim().length < 5) return { ok: false, error: "A rejection needs a comment of at least 5 characters." };
+    const gate = await requireChurchId(churchId);
+    if ("error" in gate) return { ok: false, error: gate.error };
+    const guard = await authorizeRequest({ churchId: gate.id, resource: "finance.disbursements", action: "approve" });
+    if (!guard.allowed) return { ok: false, error: guard.error };
     const db = await getDb();
     const [row] = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
     if (!row) return { ok: false, error: "That expense no longer exists." };
@@ -724,6 +740,10 @@ export async function disburseExpense(
   churchId?: string | null,
 ): Promise<FinanceResult<ExpenseRecord>> {
   try {
+    const gate = await requireChurchId(churchId);
+    if ("error" in gate) return { ok: false, error: gate.error };
+    const guard = await authorizeRequest({ churchId: gate.id, resource: "finance.disbursements", action: "approve" });
+    if (!guard.allowed) return { ok: false, error: guard.error };
     const db = await getDb();
     const [row] = await db.select().from(expenses).where(eq(expenses.id, id)).limit(1);
     if (!row) return { ok: false, error: "That expense no longer exists." };

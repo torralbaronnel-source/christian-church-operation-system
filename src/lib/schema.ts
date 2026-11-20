@@ -577,6 +577,28 @@ export const accountProfiles = sqliteTable("account_profiles", {
   ...timestamps,
 });
 
+/**
+ * Platform-tier operators (owner, admin, moderator). They sit above every
+ * church tenant, so they are never written into a church's people roll.
+ */
+export const platformUsers = sqliteTable(
+  "platform_users",
+  {
+    id: text("id").primaryKey(),
+    workosUserId: text("workos_user_id").notNull(),
+    email: text("email").notNull(),
+    fullName: text("full_name").notNull(),
+    platformRole: text("platform_role").notNull().default("moderator"),
+    status: text("status").notNull().default("active"),
+    createdAt: text("created_at").notNull().default(sql`(current_timestamp)`),
+    updatedAt: text("updated_at").notNull().default(sql`(current_timestamp)`),
+  },
+  (table) => [
+    uniqueIndex("platform_users_workos_idx").on(table.workosUserId),
+    uniqueIndex("platform_users_email_idx").on(table.email),
+  ],
+);
+
 export const rolePermissions = sqliteTable("role_permissions", {
   id: text("id").primaryKey(),
   churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),

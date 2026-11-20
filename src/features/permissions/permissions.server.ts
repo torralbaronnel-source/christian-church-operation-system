@@ -66,7 +66,7 @@ export async function effectivePersonAccess(churchId: string, personId: string, 
   try { enabled = JSON.parse(church.enabledModules); } catch { return { allowed: false, source: "Module disabled" }; }
   const grants: Grant[] = [...(workspace.roles.find(r => r.id === person.roleId)?.grants ?? [])];
   for (const head of person.heads) {
-    for (const key of ["read", "write", "approve", "export"] as const) grants.push({ resource: head.resource, action: key });
+    for (const key of ["read", "write", "edit", "create", "approve", "verify", "export", "roster"] as const) grants.push({ resource: head.resource, action: key });
     if (head.canDelegate) grants.push({ resource: head.resource, action: "delegate" });
   }
   return resolveAccess(grants, person.overrides, resource, action, enabled);

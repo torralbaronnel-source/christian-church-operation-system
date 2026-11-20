@@ -3,8 +3,59 @@ import { moduleCatalog } from "@/lib/roles-directory";
 import { financeSections } from "@/lib/finance-sections";
 import { ministryDirectory } from "@/lib/ministry-directory";
 
-export const permissionActions = ["read", "write", "delete", "approve", "export", "delegate"] as const;
+export const permissionActions = [
+  // 1. Data visibility
+  "read",
+  "view-confidential",
+  // 2. Data mutation
+  "create",
+  "edit",
+  "delete",
+  // 3. Workflow and accountability
+  "approve",
+  "verify",
+  "export",
+  "publish",
+  "roster",
+  "delegate",
+  // Legacy synonym of "edit", kept so older grants keep working.
+  "write",
+] as const;
 export type PermissionAction = typeof permissionActions[number];
+
+/** The 11 granular operational actions, grouped for the access matrix. */
+export const permissionActionGroups: { id: string; label: string; hint: string; actions: PermissionAction[] }[] = [
+  { id: "visibility", label: "Visibility", hint: "What a role may see", actions: ["read", "view-confidential"] },
+  { id: "mutation", label: "Data changes", hint: "Recording and editing records", actions: ["create", "edit", "delete", "write"] },
+  { id: "workflow", label: "Workflow", hint: "Sign-off, dual custody and release", actions: ["approve", "verify", "export", "publish", "roster", "delegate"] },
+];
+
+/** Short header text for each action column. */
+export const permissionActionLabels: Record<PermissionAction, string> = {
+  read: "Read",
+  "view-confidential": "Confidential",
+  create: "Create",
+  edit: "Edit",
+  write: "Write",
+  delete: "Delete",
+  approve: "Approve",
+  verify: "Verify",
+  export: "Export",
+  publish: "Publish",
+  roster: "Roster",
+  delegate: "Delegate",
+};
+
+/** A one-line reminder of what each guarded action protects. */
+export const permissionActionHints: Partial<Record<PermissionAction, string>> = {
+  approve: "Sign off budgets, vouchers and disbursements",
+  verify: "Second signature for dual custody",
+  "view-confidential": "Pastoral notes and individual giving",
+  export: "Download rosters, directories and reports",
+  roster: "Line up volunteers into service slots",
+  publish: "Make schedules and announcements live",
+  delegate: "Appoint sub-leads and ministry permissions",
+};
 export const permissionResources = [
   ...moduleCatalog,
   { id: "membership.pastoral-notes", name: "Membership · Pastoral notes" },

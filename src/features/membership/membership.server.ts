@@ -2,6 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churchMembers, memberNumberCounters } from "@/lib/schema";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
+import { authorizeRequest } from "@/api/guards.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import {
   archiveDeniedMessage,
@@ -497,7 +498,11 @@ export async function archiveMember(
   }
 }
 
-/** One member by id, for the detail pane and the QR pass. */
+/**
+ * A member record as the caller may see it. Pastoral notes need the
+ * `view-confidential` action on top of the role matrix, so a role that merely
+ * reads the directory never receives them.
+ */
 export async function getMember(
   id: string,
   roleSlug = "church-admin",
@@ -510,10 +515,33 @@ export async function getMember(
     if (!row) return { ok: false, error: "That member no longer exists." };
     const church = await resolveChurch(churchId ?? row.churchId);
     if (church && row.churchId !== church.id) return { ok: false, error: otherChurchMessage };
-    return { ok: true, data: redactForRole(toRecord(row), roleSlug) };
+    const confidential = await authorizeRequest({
+      churchId: row.churchId,
+      resource: "membership.pastoral-notes",
+      action: "view-confidential",
+    });
+    const record = toRecord(row);
+    return { ok: true, data: confidential.allowed ? record : redactForRole(record, roleSlug) };
   } catch (error) {
     return fail(error, "Could not load the member. Try again.");
   }
+}
+
+/**
+ * A download of the directory needs the `export` action, so contact details
+ * cannot be lifted by anyone who can merely open the member list.
+ */
+export async function exportMembers(
+  churchId?: string | null,
+  roleSlug = "church-admin",
+): Promise<MembershipResult<MemberRecord[]>> {
+  const church = await resolveChurch(churchId);
+  if (!church) return { ok: false, error: "Create a church in the platform portal first." };
+  const guard = await authorizeRequest({ churchId: church.id, resource: "membership", action: "export" });
+  if (!guard.allowed) return { ok: false, error: guard.error };
+  const listed = await listMembers(church.id, roleSlug);
+  if (!listed.ok) return listed;
+  return { ok: true, data: listed.data };
 }
 
 /** Which church the portal is working on, for the header line. */
