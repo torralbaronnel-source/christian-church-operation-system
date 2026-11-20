@@ -7,10 +7,21 @@ import { getDb } from "@/lib/db.server";
 import { people } from "@/lib/schema";
 import { accessWorkspace, effectivePersonAccess, saveAccessRole, savePersonAccess } from "@/features/permissions/permissions.server";
 import { savePersonAccessSchema, saveRoleSchema } from "@/features/permissions/permissions-directory";
+import { sessionCookieName, verifyChurchSession } from "@/lib/auth-session.server";
+import { sameOrigin } from "@/lib/auth-directory";
 
 export const accessApi = new Hono<{ Variables: { actor: string; platform: boolean; personId: string } }>();
 let jwks: ReturnType<typeof createRemoteJWKSet> | undefined;
 accessApi.use("/*", async (c, next) => {
+  if (c.req.method !== "GET" && !sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
+  const session = await verifyChurchSession(getCookie(c, sessionCookieName));
+  if (session) {
+    if (session.church.id !== c.req.param("churchId")) return c.json({ error: "Cross-church access denied." }, 403);
+    if (!(await effectivePersonAccess(session.church.id, session.person.id, "users-roles", "read")).allowed) return c.json({ error: "Permission denied." }, 403);
+    if (c.req.method !== "GET") return c.json({ error: "Permission changes require the developer console." }, 403);
+    c.set("actor", session.person.id); c.set("platform", false); c.set("personId", session.person.id);
+    return await next();
+  }
   if (await hasDevSession(getCookie(c, devCookieName))) { c.set("actor", "platform-admin"); c.set("platform", true); return await next(); }
   const token = c.req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
   const clientId = process.env["WORKOS_CLIENT_ID"]?.trim().replace(/^['"]|['"]$/g, "");

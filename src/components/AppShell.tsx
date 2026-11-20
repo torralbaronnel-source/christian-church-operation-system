@@ -15,6 +15,7 @@ import {
   Users,
   Wallet,
   X,
+  LogOut,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -24,6 +25,8 @@ import { financeSections } from "@/lib/finance-sections";
 import { accountCard, displayTitle, profileInitials, type AccountProfile } from "@/features/account/account-directory";
 import { getAccountProfileFn } from "@/features/account/account.functions";
 import { useActiveChurch } from "@/lib/active-church";
+import { authRequest, useAuth } from "@/lib/auth-query";
+import { useQueryClient } from "@tanstack/react-query";
 
 type FixedRoute = "/" | "/events" | "/members" | "/certificates" | "/users-roles" | "/settings";
 
@@ -51,6 +54,8 @@ function Navigation({
   onToggleMinistries: () => void;
   onNavigate?: () => void;
 }) {
+  const auth = useAuth();
+  const canRead = (resource: string) => !auth.authenticated || Boolean(auth.user.permissions[resource]?.read);
   const ministryActive = activePath.startsWith("/ministries");
   const activeSection = useRouterState({
     select: (state) => ((state.location.search as { section?: string }).section ?? "overview"),
@@ -81,7 +86,7 @@ function Navigation({
           </p>
         )}
         <div className="space-y-0.5">
-          {administrationLinks.map(({ to, label, icon: Icon }) => (
+          {administrationLinks.filter(item => canRead(item.to === "/members" ? "membership" : item.to.slice(1))).map(({ to, label, icon: Icon }) => (
             <Link
               key={to}
               to={to}
@@ -96,7 +101,7 @@ function Navigation({
         </div>
       </div>
 
-      <div className="mt-5">
+      {canRead("ministries") && <div className="mt-5">
         <div className="flex items-center gap-1">
           <Link
             to="/ministries"
@@ -144,8 +149,8 @@ function Navigation({
             ))}
           </div>
         )}
-      </div>
-      <div className="mt-5">
+      </div>}
+      {canRead("finance") && <div className="mt-5">
         {!collapsed ? (
           <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase text-muted-foreground">Finance</p>
         ) : (
@@ -166,14 +171,14 @@ function Navigation({
             </Link>
           ))}
         </div>
-      </div>
+      </div>}
 
       <div className="mt-5">
         {!collapsed && (
           <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase text-muted-foreground">System</p>
         )}
         <div className="space-y-0.5">
-          {systemLinks.map(({ to, label, icon: Icon }) => (
+          {systemLinks.filter(item => canRead(item.to.slice(1))).map(({ to, label, icon: Icon }) => (
             <Link
               key={to}
               to={to}
@@ -192,6 +197,8 @@ function Navigation({
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const auth = useAuth(); const cache = useQueryClient();
+  async function logout() { await authRequest("logout", { method: "POST" }); cache.clear(); window.location.assign(auth.authenticated ? `/login?church=${encodeURIComponent(auth.user.church.slug)}` : "/login"); }
   const [collapsed, setCollapsed] = useState(false);
   const [ministriesOpen, setMinistriesOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -216,7 +223,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const card = profile ? accountCard(profile) : { name: "Your account", title: "Signed in", initials: "?" };
   const subTitle = profile ? displayTitle(profile) : "Signed in";
-  const churchLabel = profile?.churchName?.trim() || "Your Church";
+  const churchLabel = auth.authenticated ? auth.user.church.name : profile?.churchName?.trim() || "Your Church";
   const currentMinistry = ministryDirectory.find((ministry) => pathname === `/ministries/${ministry.id}`);
   const currentLabel = currentMinistry?.name ??
     (administrationLinks.find((item) => item.to === pathname)?.label ??
@@ -273,6 +280,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
             {!collapsed && <Settings className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
           </Link>
+          {auth.authenticated && <Button variant="ghost" size={collapsed ? "icon" : "sm"} onClick={() => void logout()} title="Sign out" aria-label="Sign out" className="mt-1 w-full justify-start text-xs"><LogOut className="h-3.5 w-3.5" />{!collapsed && "Sign out"}</Button>}
         </div>
       </aside>
 
@@ -319,6 +327,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     </span>
                     <Settings className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   </Link>
+                  {auth.authenticated && <Button variant="ghost" onClick={() => void logout()} className="mt-1 w-full justify-start"><LogOut />Sign out</Button>}
                 </div>
               </SheetContent>
             </Sheet>
@@ -345,7 +354,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 function ChurchSwitcher() {
   const { churches, churchId, selectChurch } = useActiveChurch();
   if (!churches.length) return null;
-  const active = churches.find((church) => church.id === churchId) ?? churches[0]!;
+  const active = churches.find((church) => church.id === churchId) ?? churches[0];
+  if (!active) return null;
 
   if (churches.length === 1) {
     return (

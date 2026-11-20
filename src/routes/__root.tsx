@@ -14,6 +14,7 @@ import { useRouterState } from "@tanstack/react-router";
 import appCss from "../styles.css?url";
 import { AppShell } from "@/components/AppShell";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { PortalSession } from "@/components/PortalSession";
 
 function NotFoundComponent() {
   return (
@@ -124,7 +125,7 @@ function RootComponent() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isMarketing = pathname === "/platform";
   // Platform-level pages bring their own full-screen frame, not the church app shell.
-  const isPlatformLevel = pathname === "/platform" || pathname === "/dev" || pathname.startsWith("/dev/");
+  const isPlatformLevel = pathname === "/platform" || pathname === "/login" || pathname === "/dev" || pathname.startsWith("/dev/");
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -132,9 +133,9 @@ function RootComponent() {
       {isPlatformLevel ? (
         <Outlet />
       ) : (
-        <AppShell>
+        <PortalSession><AppShell>
           <Outlet />
-        </AppShell>
+        </AppShell></PortalSession>
       )}
     </QueryClientProvider>
   );

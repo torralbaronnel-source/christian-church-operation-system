@@ -15,6 +15,7 @@ import { Route as CertificatesRouteImport } from './routes/certificates'
 import { Route as DevRouteImport } from './routes/dev'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as FinanceRouteImport } from './routes/finance'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as MembersRouteImport } from './routes/members'
 import { Route as MinistriesRouteImport } from './routes/ministries'
 import { Route as PastoralCareRouteImport } from './routes/pastoral-care'
@@ -54,6 +55,11 @@ const EventsRoute = EventsRouteImport.update({
 const FinanceRoute = FinanceRouteImport.update({
   id: '/finance',
   path: '/finance',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MembersRoute = MembersRouteImport.update({
@@ -114,6 +120,7 @@ export interface FileRoutesByFullPath {
   '/dev': typeof DevRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
+  '/login': typeof LoginRoute
   '/members': typeof MembersRoute
   '/ministries': typeof MinistriesRoute
   '/pastoral-care': typeof PastoralCareRoute
@@ -132,6 +139,7 @@ export interface FileRoutesByTo {
   '/dev': typeof DevRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
+  '/login': typeof LoginRoute
   '/members': typeof MembersRoute
   '/ministries': typeof MinistriesRoute
   '/pastoral-care': typeof PastoralCareRoute
@@ -151,6 +159,7 @@ export interface FileRoutesById {
   '/dev': typeof DevRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
+  '/login': typeof LoginRoute
   '/members': typeof MembersRoute
   '/ministries': typeof MinistriesRoute
   '/pastoral-care': typeof PastoralCareRoute
@@ -171,6 +180,7 @@ export interface FileRouteTypes {
     | '/dev'
     | '/events'
     | '/finance'
+    | '/login'
     | '/members'
     | '/ministries'
     | '/pastoral-care'
@@ -189,6 +199,7 @@ export interface FileRouteTypes {
     | '/dev'
     | '/events'
     | '/finance'
+    | '/login'
     | '/members'
     | '/ministries'
     | '/pastoral-care'
@@ -207,6 +218,7 @@ export interface FileRouteTypes {
     | '/dev'
     | '/events'
     | '/finance'
+    | '/login'
     | '/members'
     | '/ministries'
     | '/pastoral-care'
@@ -226,6 +238,7 @@ export interface RootRouteChildren {
   DevRoute: typeof DevRoute
   EventsRoute: typeof EventsRoute
   FinanceRoute: typeof FinanceRoute
+  LoginRoute: typeof LoginRoute
   MembersRoute: typeof MembersRoute
   MinistriesRoute: typeof MinistriesRoute
   PastoralCareRoute: typeof PastoralCareRoute
@@ -280,6 +293,13 @@ declare module '@tanstack/react-router' {
       path: '/finance'
       fullPath: '/finance'
       preLoaderRoute: typeof FinanceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/members': {
@@ -362,6 +382,7 @@ const rootRouteChildren: RootRouteChildren = {
   DevRoute: DevRoute,
   EventsRoute: EventsRoute,
   FinanceRoute: FinanceRoute,
+  LoginRoute: LoginRoute,
   MembersRoute: MembersRoute,
   MinistriesRoute: MinistriesRoute,
   PastoralCareRoute: PastoralCareRoute,

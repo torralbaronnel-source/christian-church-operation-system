@@ -104,3 +104,12 @@ export async function revokeInvitation(invitationId: string): Promise<WorkosResu
     method: "POST",
   });
 }
+
+/** Password verification is server-to-server; provider tokens never reach the browser. */
+export async function authenticatePassword(email: string, password: string) {
+  const clientId = env("WORKOS_CLIENT_ID");
+  if (!clientId) return { ok: false as const, error: "Sign-in is not configured." };
+  return call<{ user: { id: string; email: string; email_verified: boolean } }>("/user_management/authenticate", {
+    method: "POST", body: { client_id: clientId, client_secret: apiKey(), grant_type: "password", email, password },
+  });
+}

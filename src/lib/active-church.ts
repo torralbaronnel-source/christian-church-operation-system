@@ -6,6 +6,7 @@
 // convenience, never the security.
 import { useEffect, useState } from "react";
 import { listChurchesFn } from "@/features/membership/membership.functions";
+import { useAuth } from "./auth-query";
 
 export type TenantOption = { id: string; name: string; slug: string };
 
@@ -21,11 +22,16 @@ function readStored(): string | null {
 
 /** The active church id, the church list, and a setter that remembers the choice. */
 export function useActiveChurch() {
+  const auth = useAuth();
   const [churches, setChurches] = useState<TenantOption[]>([]);
   const [churchId, setChurchId] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (auth.authenticated) {
+      setChurches([{ id: auth.user.churchId, name: auth.user.church.name, slug: auth.user.church.slug }]);
+      setChurchId(auth.user.churchId); setLoading(false); return;
+    }
     let live = true;
     listChurchesFn()
       .then((rows) => {
@@ -40,9 +46,10 @@ export function useActiveChurch() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [auth]);
 
   function selectChurch(next: string) {
+    if (auth.authenticated && auth.user.churchId !== next) return;
     setChurchId(next);
     try {
       localStorage.setItem(STORAGE_KEY, next);

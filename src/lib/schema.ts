@@ -577,6 +577,20 @@ export const accountProfiles = sqliteTable("account_profiles", {
   ...timestamps,
 });
 
+export const churchAuthSessions = sqliteTable("church_auth_sessions", {
+  id: text("id").primaryKey(),
+  churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
+  personId: text("person_id").notNull().references(() => people.id, { onDelete: "cascade" }),
+  workosUserId: text("workos_user_id").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  createdAt: text("created_at").notNull().default(sql`(current_timestamp)`),
+});
+export const churchAuthThrottle = sqliteTable("church_auth_throttle", {
+  id: text("id").primaryKey(),
+  attempts: integer("attempts").notNull().default(0),
+  expiresAt: integer("expires_at").notNull(),
+});
+
 export const rolePermissions = sqliteTable("role_permissions", {
   id: text("id").primaryKey(),
   churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
