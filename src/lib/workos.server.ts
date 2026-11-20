@@ -50,7 +50,7 @@ async function call<T>(
     };
     if (init.body !== undefined) request.body = JSON.stringify(init.body);
 
-    const response = await fetch(`${WORKOS_API}${path}`, request);
+    const response = await fetch(`${WORKOS_API}${path}`, { ...request, signal: AbortSignal.timeout(15_000), redirect: "manual" });
 
     const text = await response.text();
     const parsed: unknown = text ? JSON.parse(text) : {};

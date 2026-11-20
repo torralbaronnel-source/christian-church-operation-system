@@ -1,6 +1,9 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { accountProfiles, churches } from "@/lib/schema";
+import { accountProfiles, churches, people } from "@/lib/schema";
+import { requestIdentity } from "@/lib/auth-session.server";
+import { sameOrigin } from "@/lib/auth-directory";
+import { getRequest } from "@tanstack/react-start/server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import {
   emptyProfile,
@@ -45,22 +48,28 @@ function toProfile(row: typeof accountProfiles.$inferSelect): AccountProfile {
 
 /** The saved profile, created with defaults on first visit. */
 export async function getAccountProfile(): Promise<AccountProfile> {
+  const identity = await requestIdentity();
+  if (!identity.session && !identity.developer) throw new Error("Sign in required.");
+  const profileId = identity.session ? `${identity.session.church.id}:${identity.session.person.id}` : PROFILE_ID;
   const db = await getDb();
-  const rows = await db.select().from(accountProfiles).where(eq(accountProfiles.id, PROFILE_ID)).limit(1);
+  const rows = await db.select().from(accountProfiles).where(eq(accountProfiles.id, profileId)).limit(1);
   const row = rows[0];
-  if (row) return toProfile(row);
+  if (row) return identity.session ? { ...toProfile(row), fullName: identity.session.person.fullName, jobTitle: identity.session.person.title, email: identity.session.person.email, churchName: identity.session.church.name } : toProfile(row);
 
   // Start the name from the church so the card is never blank on a new install.
   const churchRows = await db.select({ name: churches.name }).from(churches).limit(1);
   const seed: AccountDraft = {
     ...emptyProfile,
-    fullName: emptyProfile.fullName,
-    churchName: churchRows[0]?.name ?? null,
+    fullName: identity.session?.person.fullName ?? emptyProfile.fullName,
+    churchName: identity.session?.church.name ?? churchRows[0]?.name ?? null,
   };
   const inserted = await db
     .insert(accountProfiles)
     .values({
-      id: PROFILE_ID,
+      id: profileId,
+      workosUserId: identity.session?.person.workosUserId ?? null,
+      jobTitle: identity.session?.person.title ?? null,
+      email: identity.session?.person.email ?? null,
       fullName: seed.fullName ? seed.fullName : "",
       churchName: seed.churchName ?? null,
       density: seed.density,
@@ -69,11 +78,16 @@ export async function getAccountProfile(): Promise<AccountProfile> {
       clock24h: seed.clock24h,
     })
     .returning();
-  return toProfile(inserted[0]!);
+  const saved = inserted[0]; if (!saved) throw new Error("Could not load your account.");
+  return toProfile(saved);
 }
 
 /** Save the profile details and preferences. Logged, never partially written. */
 export async function saveAccountProfile(draft: AccountDraft): Promise<AccountResult<AccountProfile>> {
+  const identity = await requestIdentity();
+  if (!identity.session && !identity.developer) throw new Error("Sign in required.");
+  if (!sameOrigin(getRequest())) throw new Error("Same-origin request required.");
+  if (identity.session) draft = { ...draft, fullName: identity.session.person.fullName, jobTitle: identity.session.person.title, email: identity.session.person.email, churchName: identity.session.church.name };
   const problem = validateAccountDraft(draft);
   if (problem) return { ok: false, error: problem };
   const clean = normalizeAccountDraft(draft);
@@ -95,11 +109,14 @@ export async function saveAccountProfile(draft: AccountDraft): Promise<AccountRe
       })
       .where(eq(accountProfiles.id, before.id))
       .returning();
-    const after = toProfile(rows[0]!);
+    const saved = rows[0]; if (!saved) throw new Error("Could not save your account.");
+    const after = toProfile(saved);
     await writeAudit({
       action: "update",
       entity: "account_profile",
       entityId: before.id,
+      churchId: identity.session?.church.id,
+      actor: identity.session?.person.id ?? "platform-admin",
       summary: `Updated the account for ${after.fullName}`,
       before: {
         fullName: before.fullName,

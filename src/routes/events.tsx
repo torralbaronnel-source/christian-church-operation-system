@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/AppShell";
 import { actingRoles } from "@/features/events/events-directory";
 import { EventsWorkspace } from "@/features/events/EventsWorkspace";
 import { RolePicker } from "@/features/events/events-ui";
+import { useAuth } from "@/lib/auth-query";
 
 export const Route = createFileRoute("/events")({
   head: () => ({
@@ -20,6 +21,7 @@ export const Route = createFileRoute("/events")({
 });
 
 function Page() {
+  const auth = useAuth();
   // No auth session yet: the page asks which role is operating it, so the
   // "Church Admin schedules, ushers check in" rules can be exercised.
   const [role, setRole] = useState("church-admin");
@@ -27,7 +29,7 @@ function Page() {
   return (
     <>
       <PageHeader title="Events" subtitle="Schedule services and gatherings, and open the check-in desk.">
-        <RolePicker value={role} onChange={setRole} roles={actingRoles} />
+        {!auth.authenticated && <RolePicker value={role} onChange={setRole} roles={actingRoles} />}
       </PageHeader>
       <EventsWorkspace role={role} />
     </>

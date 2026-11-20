@@ -1,3 +1,5 @@
+import { requirePortalAccess, requestIdentity } from "@/lib/auth-session.server";
+import { effectivePersonAccess } from "@/features/permissions/permissions.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { memberStatuses } from "./membership-directory";
@@ -49,19 +51,28 @@ const listInput = z.object({
   role: z.string().default("church-admin"),
 });
 
+async function notesAllowed(churchId: string) {
+  const identity = await requestIdentity();
+  return identity.developer || Boolean(identity.session && (await effectivePersonAccess(churchId, identity.session.person.id, "membership.pastoral-notes", "read")).allowed);
+}
+async function redactResult<T extends MemberRecord | MemberRecord[]>(result: MembershipResult<T>, churchId: string): Promise<MembershipResult<T>> {
+  if (!result.ok || await notesAllowed(churchId)) return result;
+  const redact = (member: MemberRecord) => ({ ...member, pastoralNotes: undefined });
+  return { ...result, data: (Array.isArray(result.data) ? result.data.map(redact) : redact(result.data)) as T };
+}
+
 export const listMembersFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => listInput.parse(data ?? {}))
-  .handler(async ({ data }): Promise<MembershipResult<MemberRecord[]>> =>
-    listMembers(data.churchId, data.role),
+  .handler(async ({ data }): Promise<MembershipResult<MemberRecord[]>> => { const access = await requirePortalAccess(data.churchId, "membership", "read"); return redactResult(await listMembers(access.churchId, "church-admin"), access.churchId); }
   );
 
 export const nextMemberNoFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => z.object({ churchId: z.string().optional() }).parse(data ?? {}))
-  .handler(async ({ data }): Promise<string | null> => nextMemberNo(data.churchId));
+  .handler(async ({ data }): Promise<string | null> => { const access = await requirePortalAccess(data.churchId, "membership", "read"); data.churchId = access.churchId; return nextMemberNo(data.churchId); });
 
 export const currentChurchNameFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => z.object({ churchId: z.string().optional() }).parse(data ?? {}))
-  .handler(async ({ data }): Promise<string | null> => currentChurchName(data.churchId));
+  .handler(async ({ data }): Promise<string | null> => { const access = await requirePortalAccess(data.churchId, "membership", "read"); data.churchId = access.churchId; return currentChurchName(data.churchId); });
 
 const createInput = draftSchema.extend({
   churchId: z.string().optional(),
@@ -71,9 +82,11 @@ const createInput = draftSchema.extend({
 export const createMemberFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => createInput.parse(data))
   .handler(async ({ data }): Promise<MembershipResult<MemberRecord>> => {
+    const access = await requirePortalAccess(data.churchId, "membership", "write"); data.churchId = access.churchId;
+    if (data.pastoralNotes) await requirePortalAccess(access.churchId, "membership.pastoral-notes", "write");
     const { role, ...draft } = data;
-    const input: MemberInput = { ...draft, actorRole: role };
-    return createMember(input);
+    const input: MemberInput = { ...draft, actorRole: "church-admin" };
+    return redactResult(await createMember(input), access.churchId);
   });
 
 const updateInput = z.object({
@@ -85,8 +98,7 @@ const updateInput = z.object({
 
 export const updateMemberFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => updateInput.parse(data))
-  .handler(async ({ data }): Promise<MembershipResult<MemberRecord>> =>
-    updateMember(data.id, data.changes as MemberChange, data.role, data.churchId),
+  .handler(async ({ data }): Promise<MembershipResult<MemberRecord>> => { const access = await requirePortalAccess(data.churchId, "membership", "write"); if (data.changes.pastoralNotes !== undefined) await requirePortalAccess(access.churchId, "membership.pastoral-notes", "write"); return redactResult(await updateMember(data.id, data.changes as MemberChange, "church-admin", access.churchId), access.churchId); }
   );
 
 export const archiveMemberFn = createServerFn({ method: "POST" })
@@ -100,6 +112,7 @@ export const archiveMemberFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }): Promise<{ ok: boolean; error?: string; warning?: string }> => {
+    const access = await requirePortalAccess(data.churchId, "membership", "delete"); data.churchId = access.churchId; data.role = "church-admin";
     const result = await archiveMember(data.id, data.role, data.churchId);
     return result.ok
       ? { ok: true, ...(result.warning ? { warning: result.warning } : {}) }
@@ -116,8 +129,7 @@ export const getMemberFn = createServerFn({ method: "POST" })
       })
       .parse(data),
   )
-  .handler(async ({ data }): Promise<MembershipResult<MemberRecord>> =>
-    getMember(data.id, data.role, data.churchId),
+  .handler(async ({ data }): Promise<MembershipResult<MemberRecord>> => { const access = await requirePortalAccess(data.churchId, "membership", "read"); return redactResult(await getMember(data.id, "church-admin", access.churchId), access.churchId); }
   );
 
 //
@@ -129,8 +141,9 @@ const lookupInput = z.object({ memberNo: z.string().min(1), churchId: z.string()
 export const lookupMemberFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => lookupInput.parse(data))
   .handler(async ({ data }): Promise<MemberRecord | null> => {
+    const access = await requirePortalAccess(data.churchId, "attendance", "read"); data.churchId = access.churchId;
     const found = await findMemberByNo(data.memberNo, data.churchId);
-    return found ?? null;
+    return found ? { ...found, pastoralNotes: undefined } : null;
   });
 
 // Check-in desk type-ahead, scoped to the active church.
@@ -143,8 +156,7 @@ const searchInput = z.object({
 export const searchMembersFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => searchInput.parse(data))
   .handler(
-    async ({ data }): Promise<{ source: "saved" | "empty"; members: MemberRecord[] }> =>
-      searchMembers(data.query, data.churchId, data.limit),
+    async ({ data }): Promise<{ source: "saved" | "empty"; members: MemberRecord[] }> => { const access = await requirePortalAccess(data.churchId, "attendance", "read"); const result = await searchMembers(data.query, access.churchId, data.limit); return { ...result, members: result.members.map(member => ({ ...member, pastoralNotes: undefined })) }; }
   );
 
 export const currentChurchNameOnlyFn = createServerFn({ method: "GET" }).handler(

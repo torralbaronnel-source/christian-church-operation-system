@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/AppShell";
 import { RolePicker } from "@/features/events/events-ui";
 import { actingRoles } from "@/features/membership/membership-directory";
 import { MembershipWorkspace } from "@/features/membership/MembershipWorkspace";
+import { useAuth } from "@/lib/auth-query";
 
 export const Route = createFileRoute("/members")({
   head: () => ({
@@ -28,6 +29,7 @@ export const Route = createFileRoute("/members")({
 });
 
 function Page() {
+  const auth = useAuth();
   // No auth session yet: the page asks which role is operating it, so the
   // membership RBAC matrix (pastoral notes, edit, archive) can be exercised.
   const [role, setRole] = useState("church-admin");
@@ -38,7 +40,7 @@ function Page() {
         title="Church Membership"
         subtitle="Every soul under the church's care — each with a permanent number and QR pass."
       >
-        <RolePicker value={role} onChange={setRole} roles={actingRoles} />
+        {!auth.authenticated && <RolePicker value={role} onChange={setRole} roles={actingRoles} />}
       </PageHeader>
       <MembershipWorkspace role={role} />
     </>

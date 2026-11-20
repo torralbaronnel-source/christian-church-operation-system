@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/AppShell";
 import { actingRoles } from "@/features/events/events-directory";
 import { AttendanceDesk } from "@/features/events/AttendanceDesk";
 import { RolePicker } from "@/features/events/events-ui";
+import { useAuth } from "@/lib/auth-query";
 
 const searchSchema = z.object({
   eventId: z.string().optional().catch(undefined),
@@ -26,13 +27,14 @@ export const Route = createFileRoute("/attendance")({
 });
 
 function Page() {
+  const auth = useAuth();
   const { eventId } = Route.useSearch();
   const [role, setRole] = useState("usher");
 
   return (
     <>
       <PageHeader title="Attendance" subtitle="Live check-in station — QR scan or search a member.">
-        <RolePicker value={role} onChange={setRole} roles={actingRoles} />
+        {!auth.authenticated && <RolePicker value={role} onChange={setRole} roles={actingRoles} />}
       </PageHeader>
       <AttendanceDesk eventId={eventId} role={role} />
     </>

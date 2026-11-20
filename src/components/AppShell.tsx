@@ -55,7 +55,7 @@ function Navigation({
   onNavigate?: () => void;
 }) {
   const auth = useAuth();
-  const canRead = (resource: string) => !auth.authenticated || Boolean(auth.user.permissions[resource]?.read);
+  const canRead = (resource: string) => !auth.authenticated || Boolean(auth.user.permissions[resource]?.["read"]);
   const ministryActive = activePath.startsWith("/ministries");
   const activeSection = useRouterState({
     select: (state) => ((state.location.search as { section?: string }).section ?? "overview"),
@@ -157,7 +157,7 @@ function Navigation({
           <div className="mx-2 mb-1 flex justify-center text-muted-foreground"><Wallet className="h-3 w-3" /></div>
         )}
         <div className="space-y-0.5">
-          {financeSections.map(({ id, label, icon: Icon }) => (
+          {financeSections.filter(section => canRead(`finance.${section.id}`)).map(({ id, label, icon: Icon }) => (
             <Link
               key={id}
               to="/finance"

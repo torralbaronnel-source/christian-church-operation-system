@@ -24,9 +24,12 @@ import { loadAttendanceFn, loadEventsFn, markPresentFn } from "./events.function
 import { QrCamera } from "./QrCamera";
 import { lookupMemberFn, searchMembersFn } from "@/features/membership/membership.functions";
 import { useActiveChurch } from "@/lib/active-church";
+import { useAuth } from "@/lib/auth-query";
 import { Empty, Field, Modal, Notice, Panel, Pill } from "./events-ui";
 
 export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined; role: string }) {
+  const auth = useAuth();
+  const canCheckIn = auth.authenticated ? Boolean(auth.user.permissions["attendance"]?.["write"]) : canMarkAttendance(role);
   const { churchId } = useActiveChurch();
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [event, setEvent] = useState<EventRecord | undefined>(undefined);
@@ -191,7 +194,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     }
     // Every refusal below also closes the confirmation popup, otherwise it stays
     // open over the error and the usher cannot tell why nothing happened.
-    if (!canMarkAttendance(role)) {
+    if (!canCheckIn) {
       setPending(undefined);
       setError(attendanceDeniedMessage);
       return;
@@ -309,7 +312,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   if (!eventId) {
     return (
       <div className="space-y-4">
-        {!canMarkAttendance(role) && <Notice>{attendanceDeniedMessage}</Notice>}
+        {!canCheckIn && <Notice>{attendanceDeniedMessage}</Notice>}
         <Panel title="Choose an event" description="Pick the service or gathering you are taking attendance for." padded={false}>
           {events.length === 0 ? (
             <Empty
@@ -407,7 +410,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
           {eventStatusOf(event, today) === "completed" ? checkinClosedMessage : "This event has been closed by a Church Admin."}
         </Notice>
       )}
-      {!canMarkAttendance(role) && <Notice>{attendanceDeniedMessage}</Notice>}
+      {!canCheckIn && <Notice>{attendanceDeniedMessage}</Notice>}
       {error && <Notice onDismiss={() => setError(undefined)}>{error}</Notice>}
       {notice && (
         <Notice tone="blue" onDismiss={() => setNotice(undefined)}>
@@ -490,7 +493,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
               )}
 
               <QrCamera
-                disabled={!open || !canMarkAttendance(role)}
+                disabled={!open || !canCheckIn}
                 scanning={busy || resolving || pending !== undefined}
                 onError={(message) => setError(message)}
                 onScan={(payload) => void resolveScan(payload)}

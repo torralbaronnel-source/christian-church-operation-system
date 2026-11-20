@@ -6,12 +6,13 @@ import { churchAuthSessions, churchAuthThrottle, churches, people } from "@/lib/
 import { loginSchema, SESSION_SECONDS, sameOrigin, type AuthState } from "@/lib/auth-directory";
 import { authenticatePassword } from "@/lib/workos.server";
 import { issueChurchSession, sessionCookieName, verifyChurchSession } from "@/lib/auth-session.server";
-import { effectivePersonAccess } from "@/features/permissions/permissions.server";
-import { moduleCatalog } from "@/lib/roles-directory";
+import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import { devCookieName, hasDevSession } from "@/lib/dev-access.server";
 
 export const authApi = new Hono();
+authApi.use("/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
+authApi.onError((_error, c) => c.json({ error: "Sign-in is temporarily unavailable. Please try again." }, 503));
 const generic = "Invalid email, password, or church access.";
 const cookie = (secure: boolean) => ({ httpOnly: true, secure, sameSite: "Lax" as const, path: "/" });
 async function digest(value: string) { return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))).map(b => b.toString(16).padStart(2, "0")).join(""); }
@@ -57,10 +58,9 @@ authApi.get("/me", async c => {
   c.header("Cache-Control", "no-store");
   const session = await verifyChurchSession(getCookie(c, sessionCookieName));
   if (!session) return c.json({ authenticated: false, developer: await hasDevSession(getCookie(c, devCookieName)) } satisfies AuthState);
-  const permissions: Record<string, Record<string, boolean>> = {};
-  for (const module of moduleCatalog) permissions[module.id] = Object.fromEntries(await Promise.all((["read", "write", "delete", "approve", "export", "delegate"] as const).map(async action => [action, (await effectivePersonAccess(session.church.id, session.person.id, module.id, action)).allowed])));
+  const { permissions, roleName } = await personPermissionSnapshot(session.church.id, session.person.id);
   const { church, person } = session;
-  return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: person.roleSlug, roleSlug: person.roleSlug, church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor }, permissions } } satisfies AuthState);
+  return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: roleName, roleSlug: person.roleSlug, church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor }, permissions } } satisfies AuthState);
 });
 
 authApi.post("/logout", async c => {
