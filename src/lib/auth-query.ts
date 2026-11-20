@@ -34,10 +34,42 @@ export const AuthContext = createContext<AuthState>({ authenticated: false });
 export const useAuth = () => useContext(AuthContext);
 
 export async function authRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/auth/${path}`, { credentials: "same-origin", ...init, headers: sessionHeaders(init) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? "Could not sign in. Try again.");
+  let response: Response;
+  try {
+    response = await fetch(`/api/auth/${path}`, { credentials: "same-origin", ...init, headers: sessionHeaders(init) });
+  } catch {
+    throw new Error("Could not reach the server. Check your connection and try again.");
+  }
+
+  // A proxy or crash page can answer with HTML. Read the body as text first,
+  // so a "<!DOCTYPE ..." reply never turns into an unreadable JSON SyntaxError.
+  const contentType = response.headers.get("content-type") ?? "";
+  const isJson = contentType.includes("application/json");
+  const rawBody = await response.text().catch(() => "");
+
+  if (!response.ok) {
+    if (response.status === 429) throw new Error("Too many attempts. Try again in 15 minutes.");
+    if (isJson) {
+      const payload = safeParse<{ error?: string }>(rawBody);
+      if (payload?.error) throw new Error(payload.error);
+    }
+    if (response.status >= 500) throw new Error("The authentication service is temporarily unavailable. Try again.");
+    throw new Error(`Request failed with status ${response.status}.`);
+  }
+
+  if (!isJson) throw new Error("The server returned an unexpected response. Try again.");
+
+  const data = safeParse<T>(rawBody);
+  if (data === null) throw new Error("The server returned an unexpected response. Try again.");
   return data;
+}
+
+function safeParse<T>(body: string): T | null {
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    return null;
+  }
 }
 
 export const authQuery = queryOptions({

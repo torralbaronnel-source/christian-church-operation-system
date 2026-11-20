@@ -6,7 +6,24 @@ export const LOGIN_ATTEMPTS = 5;
 export const LOGIN_WINDOW_SECONDS = 900;
 export function loginBlocked(attempts: number, expiresAt: number, now: number) { return attempts >= LOGIN_ATTEMPTS && expiresAt > now; }
 export function tenantMatches(sessionChurchId: string, requestedChurchId?: string | null) { return Boolean(sessionChurchId) && (!requestedChurchId || sessionChurchId === requestedChurchId); }
-export function sameOrigin(request: Request) { const origin = request.headers.get("origin"); return Boolean(origin && origin === new URL(request.url).origin); }
+export function sameOrigin(request: Request) {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  try {
+    const originUrl = new URL(origin);
+    if (originUrl.origin === new URL(request.url).origin) return true;
+    // Behind a proxy (Cloudflare, an embedded preview, a church domain) the
+    // request reaches us over localhost, so rebuild the visitor's real origin.
+    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+    const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+    if (forwardedHost && originUrl.origin.toLowerCase() === `${forwardedProto}://${forwardedHost}`.toLowerCase()) return true;
+    const hostHeader = request.headers.get("host")?.split(",")[0]?.trim();
+    if (hostHeader && (originUrl.origin === `http://${hostHeader}` || originUrl.origin === `https://${hostHeader}`)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
 export type ChurchBrand = { id: string; slug: string; name: string; logoUrl: string | null; faviconUrl: string | null; primaryColor: string; accentColor: string; enabledModules?: string[] };
 /** The modules a church has switched on, read from its stored JSON setting. */
 export function parseEnabledModules(raw: string | null | undefined): string[] {

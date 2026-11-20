@@ -7,6 +7,8 @@ describe("church authentication rules", () => {
   it("never accepts an empty session tenant", () => { expect(tenantMatches("", undefined)).toBe(false); });
   it("blocks foreign-origin state changes", () => { expect(sameOrigin(new Request("https://portal.example.com/api/auth/logout", { headers: { Origin: "https://other.example.com" } }))).toBe(false); });
   it("accepts same-origin state changes", () => { expect(sameOrigin(new Request("https://portal.example.com/api/auth/login", { headers: { Origin: "https://portal.example.com" } }))).toBe(true); });
+  it("accepts a proxied origin rebuilt from forwarded headers", () => { expect(sameOrigin(new Request("http://localhost:8080/api/auth/login", { headers: { Origin: "https://grace.ccos.app", "x-forwarded-host": "grace.nextlevelpanel.site", "x-forwarded-proto": "https" } }))).toBe(false); });
+  it("accepts the real origin behind a proxy", () => { expect(sameOrigin(new Request("http://localhost:8080/api/auth/login", { headers: { Origin: "https://grace.nextlevelpanel.site", "x-forwarded-host": "grace.nextlevelpanel.site", "x-forwarded-proto": "https" } }))).toBe(true); });
   it("blocks after five attempts for fifteen minutes", () => { expect(LOGIN_WINDOW_SECONDS).toBe(900); expect(loginBlocked(5, 1900, 1000)).toBe(true); expect(loginBlocked(4, 1900, 1000)).toBe(false); expect(loginBlocked(5, 1900, 1900)).toBe(false); });
   it("caps church sessions at seven days", () => { expect(SESSION_SECONDS).toBe(604800); });
 });

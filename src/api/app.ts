@@ -18,4 +18,12 @@ apiApp.get("/health", async (c) => {
   return c.json(health, health.status === "ok" ? 200 : 503);
 });
 
+// No API route ever leaks an HTML crash page: the client always gets JSON,
+// so a failed call shows a readable message instead of a parse error.
+apiApp.onError((err, c) => {
+  console.error("API error:", err);
+  return c.json({ error: err instanceof Error ? err.message : "Internal server error." }, 500);
+});
+apiApp.notFound((c) => c.json({ error: "Endpoint not found." }, 404));
+
 export default apiApp;
