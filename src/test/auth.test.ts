@@ -1,0 +1,12 @@
+import { describe, expect, it } from "vitest";
+import { LOGIN_WINDOW_SECONDS, SESSION_SECONDS, loginBlocked, loginSchema, sameOrigin, sessionClaimsSchema, tenantMatches } from "@/lib/auth-directory";
+describe("church authentication rules", () => {
+  it("requires Church ID on password login", () => { expect(loginSchema.safeParse({ email: "staff@example.com", password: "password" }).success).toBe(false); });
+  it("requires Church ID inside signed session claims", () => { expect(sessionClaimsSchema.safeParse({ sub: "user_1", personId: "person_1", jti: "session_1" }).success).toBe(false); });
+  it("rejects a different church even for an authenticated user", () => { expect(tenantMatches("church-a", "church-b")).toBe(false); expect(tenantMatches("church-a", "church-a")).toBe(true); });
+  it("never accepts an empty session tenant", () => { expect(tenantMatches("", undefined)).toBe(false); });
+  it("blocks foreign-origin state changes", () => { expect(sameOrigin(new Request("https://portal.example.com/api/auth/logout", { headers: { Origin: "https://other.example.com" } }))).toBe(false); });
+  it("accepts same-origin state changes", () => { expect(sameOrigin(new Request("https://portal.example.com/api/auth/login", { headers: { Origin: "https://portal.example.com" } }))).toBe(true); });
+  it("blocks after five attempts for fifteen minutes", () => { expect(LOGIN_WINDOW_SECONDS).toBe(900); expect(loginBlocked(5, 1900, 1000)).toBe(true); expect(loginBlocked(4, 1900, 1000)).toBe(false); expect(loginBlocked(5, 1900, 1900)).toBe(false); });
+  it("caps church sessions at seven days", () => { expect(SESSION_SECONDS).toBe(604800); });
+});

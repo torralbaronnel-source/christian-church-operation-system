@@ -1,13 +1,20 @@
 import { Hono } from "hono";
-import { getCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { and, eq, sql } from "drizzle-orm";
+import { getDb } from "@/lib/db.server";
+import { churchAuthSessions, churchAuthThrottle, churches, people } from "@/lib/schema";
+import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, sameOrigin, type AuthState } from "@/lib/auth-directory";
+import { authenticatePassword } from "@/lib/workos.server";
+import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles, resolveIdentity, sessionCookieName, verifyChurchSession } from "@/lib/auth-session.server";
+import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
+import { writeAudit } from "@/features/audit-log/audit.server";
 import { devCookieName, hasDevSession } from "@/lib/dev-access.server";
-import { platformProfile, platformRoleLabels, platformRoles, resolveIdentity } from "@/lib/auth-session.server";
 
 // The sign-in endpoints. Identity itself stays in WorkOS: this module only
 // turns a verified WorkOS session into a CCOS profile. A platform operator gets
 // an invisible synthetic profile and is never written to a church's people roll.
-export const authApi = new Hono<{ Variables: { actorEmail: string; platformRole: string } }>();
+export const authApi = new Hono();
 let jwks: ReturnType<typeof createRemoteJWKSet> | undefined;
 
 type Claim = { workosUserId: string; email: string | null };
@@ -28,20 +35,59 @@ async function claimsOf(c: { req: { header: (name: string) => string | undefined
   }
 }
 
+authApi.use("/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
+authApi.onError((_error, c) => c.json({ error: "Sign-in is temporarily unavailable. Please try again." }, 503));
+const generic = "Invalid email, password, or church access.";
+const cookie = (secure: boolean) => ({ httpOnly: true, secure, sameSite: "Lax" as const, path: "/" });
+async function digest(value: string) { return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))).map(b => b.toString(16).padStart(2, "0")).join(""); }
+async function limited(id: string) {
+  const db = await getDb(); const now = Math.floor(Date.now() / 1000);
+  const [row] = await db.select().from(churchAuthThrottle).where(eq(churchAuthThrottle.id, id));
+  return Boolean(row && loginBlocked(row.attempts, row.expiresAt, now));
+}
+async function failed(id: string) {
+  const db = await getDb(); const now = Math.floor(Date.now() / 1000);
+  await db.insert(churchAuthThrottle).values({ id, attempts: 1, expiresAt: now + LOGIN_WINDOW_SECONDS }).onConflictDoUpdate({ target: churchAuthThrottle.id, set: { attempts: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.attempts} + 1 else 1 end`, expiresAt: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.expiresAt} else ${now + LOGIN_WINDOW_SECONDS} end` } });
+}
+
 // Public: the platform tier labels, so a page can name them before signing in.
 /** GET /api/auth/platform-roles — the platform tier labels the portal shows. */
 authApi.get("/platform-roles", (c) => c.json({ roles: platformRoles.map((role) => ({ role, label: platformRoleLabels[role] })) }));
 
-authApi.use("/*", async (c, next) => {
-  if (await hasDevSession(getCookie(c, devCookieName))) {
-    c.set("actorEmail", "platform-developer");
-    c.set("platformRole", "admin");
-    return await next();
-  }
-  const claim = await claimsOf(c);
-  if (!claim) return c.json({ error: "Sign in to continue." }, 401);
-  c.set("actorEmail", claim.email ?? claim.workosUserId);
-  return await next();
+authApi.get("/domain", async c => {
+  const host = new URL(c.req.url).hostname.toLowerCase(); const db = await getDb();
+  const [church] = await db.select({ id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, faviconUrl: churches.faviconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor }).from(churches).where(and(eq(churches.customDomain, host), eq(churches.status, "active"), eq(churches.dnsStatus, "verified")));
+  return c.json(church ?? null);
+});
+
+authApi.get("/churches/:slug", async c => {
+  const db = await getDb(); const slug = c.req.param("slug").toLowerCase();
+  const [church] = await db.select({ id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, faviconUrl: churches.faviconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor }).from(churches).where(and(eq(churches.slug, slug), eq(churches.status, "active")));
+  return church ? c.json(church) : c.json({ error: "Church not found." }, 404);
+});
+
+authApi.post("/login", async c => {
+  if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
+  const parsed = loginSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Enter your email and password." }, 400);
+  const { churchId, email, password } = parsed.data;
+  const throttleId = await digest(`${churchId}|${email}`);
+  const ipId = await digest(`ip|${c.req.header("CF-Connecting-IP") ?? "local"}`);
+  if (await limited(throttleId) || await limited(ipId)) return c.json({ error: "Too many attempts. Try again in 15 minutes." }, 429);
+  await failed(throttleId); await failed(ipId);
+  const db = await getDb();
+  const [church] = await db.select().from(churches).where(and(eq(churches.id, churchId), eq(churches.status, "active")));
+  const [person] = church ? await db.select().from(people).where(and(eq(people.churchId, churchId), eq(people.email, email), eq(people.status, "active"))) : [];
+  const result = await authenticatePassword(email, password);
+  const user = result.ok ? result.data.user : null;
+  if (!church || !person || !user || user.email_verified !== true || user.email.toLowerCase() !== email || (person.workosUserId && person.workosUserId !== user.id)) return c.json({ error: generic }, 401);
+  if (!person.workosUserId) await db.update(people).set({ workosUserId: user.id }).where(and(eq(people.id, person.id), eq(people.churchId, churchId)));
+  const bound = { ...person, workosUserId: user.id };
+  setCookie(c, sessionCookieName, await issueChurchSession(bound), { ...cookie(new URL(c.req.url).protocol === "https:"), maxAge: SESSION_SECONDS });
+  await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, throttleId));
+  await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, ipId));
+  await writeAudit({ actor: person.id, action: "create", entity: "auth_session", entityId: person.id, churchId, summary: `${person.fullName} signed in` }).catch(() => undefined);
+  return c.json({ ok: true });
 });
 
 /**
@@ -49,24 +95,35 @@ authApi.use("/*", async (c, next) => {
  * Platform operators come back as a synthetic profile with `tenant: false`;
  * nothing is written to any church's people table to answer this.
  */
-authApi.get("/me", async (c) => {
+authApi.get("/me", async c => {
+  c.header("Cache-Control", "no-store");
   const churchId = c.req.query("churchId") ?? c.req.header("x-ccos-church") ?? undefined;
-  const claim = await claimsOf(c);
-  if (!claim) {
-    // Developer console sessions act as the seeded platform owner.
+  const session = await verifyChurchSession(getCookie(c, sessionCookieName));
+
+  if (session) {
+    const { permissions, roleName } = await personPermissionSnapshot(session.church.id, session.person.id);
+    const { church, person } = session;
+    return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: roleName, roleSlug: person.roleSlug, church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor }, permissions } } satisfies AuthState);
+  }
+  if (await hasDevSession(getCookie(c, devCookieName))) {
+    // The developer console acts as the seeded platform owner.
     return c.json({
+      authenticated: true,
       tier: "platform",
       platformRole: "owner",
       roleSlug: "platform-owner",
       profile: { ...platformProfile({ id: "plt_01", email: "torralba.ronnel@gmail.com", fullName: "Ronnel Torralba", platformRole: "owner" }), synthetic: true },
     });
   }
+  const claim = await claimsOf(c);
+  if (!claim) return c.json({ authenticated: false, developer: false } satisfies AuthState);
   const identity = await resolveIdentity({ workosUserId: claim.workosUserId, email: claim.email, churchId: churchId ?? null });
   if (!identity) return c.json({ error: "No CCOS profile matches this sign-in." }, 403);
   if (identity.tier === "platform") {
-    return c.json({ tier: "platform", platformRole: identity.profile.platformRole, roleSlug: identity.profile.roleSlug, profile: identity.profile });
+    return c.json({ authenticated: true, tier: "platform", platformRole: identity.profile.platformRole, roleSlug: identity.profile.roleSlug, profile: identity.profile });
   }
   return c.json({
+    authenticated: true,
     tier: "tenant",
     platformRole: null,
     roleSlug: identity.roleSlug,
@@ -74,4 +131,10 @@ authApi.get("/me", async (c) => {
   });
 });
 
-authApi.onError((error, c) => c.json({ error: error.message || "Could not complete sign-in." }, 400));
+authApi.post("/logout", async c => {
+  if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
+  const session = await verifyChurchSession(getCookie(c, sessionCookieName));
+  if (session) { const db = await getDb(); await db.delete(churchAuthSessions).where(and(eq(churchAuthSessions.id, session.claims.jti), eq(churchAuthSessions.churchId, session.claims.churchId))); await writeAudit({ actor: session.person.id, action: "delete", entity: "auth_session", entityId: session.person.id, churchId: session.church.id, summary: `${session.person.fullName} signed out` }).catch(() => undefined); }
+  deleteCookie(c, sessionCookieName, cookie(new URL(c.req.url).protocol === "https:"));
+  return c.json({ ok: true });
+});

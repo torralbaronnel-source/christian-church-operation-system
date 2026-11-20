@@ -1,6 +1,8 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churches } from "@/lib/schema";
+import { requestIdentity } from "./auth-session.server";
+import { tenantMatches } from "./auth-directory";
 
 // Server-only tenancy for the church portal.
 //
@@ -22,6 +24,9 @@ const columns = { id: churches.id, slug: churches.slug, name: churches.name };
 
 /** Every church the picker may offer, oldest first. */
 export async function listTenantChurches(): Promise<TenantChurch[]> {
+  const identity = await requestIdentity();
+  if (identity.session) return [{ id: identity.session.church.id, slug: identity.session.church.slug, name: identity.session.church.name }];
+  if (!identity.developer) throw new Error("Sign in required.");
   const db = await getDb();
   return db.select(columns).from(churches).orderBy(asc(churches.createdAt));
 }
@@ -39,7 +44,10 @@ export async function resolveTenant(
   churchId?: string | null,
 ): Promise<{ church?: TenantChurch; notFound?: string; ambiguous?: boolean }> {
   const db = await getDb();
-  const named = churchId?.trim();
+  const identity = await requestIdentity();
+  if (!identity.session && !identity.developer) throw new Error("Sign in required.");
+  if (identity.session && !tenantMatches(identity.session.church.id, churchId)) throw new Error("Cross-church access denied.");
+  const named = identity.session?.church.id ?? churchId?.trim();
   if (named) {
     const [row] = await db.select(columns).from(churches).where(eq(churches.id, named)).limit(1);
     return row ? { church: row } : { notFound: named };

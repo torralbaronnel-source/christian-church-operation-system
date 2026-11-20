@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { actingRoles, canCreateEvent, eventCounts, eventFilterLabels, eventFilters, eventStatusOf, filterEvents, formatEventDate, formatTimeRange, localDateIso, roleLabel, scheduleDeniedMessage, type EventFilter, type EventRecord } from "./events-directory";
 import { completeEventFn, createEventFn, loadEventsFn, updateEventFn } from "./events.functions";
 import { useActiveChurch } from "@/lib/active-church";
+import { useAuth } from "@/lib/auth-query";
 import { Empty, Field, Notice, Panel, Pill, SubmitButton, Modal } from "./events-ui";
 type Dialog =
   | { kind: "none" }
@@ -27,6 +28,8 @@ const statusTone = { today: "green", upcoming: "blue", completed: "gray" } as co
 const statusLabel = { today: "Live today", upcoming: "Upcoming", completed: "Completed" } as const;
 
 export function EventsWorkspace({ role }: { role: string }) {
+  const auth = useAuth();
+  const canSchedule = auth.authenticated ? Boolean(auth.user.permissions["events"]?.["write"]) : canCreateEvent(role);
   const [events, setEvents] = useState<EventRecord[]>([]);
   const { churchId } = useActiveChurch();
   const [loading, setLoading] = useState(true);
@@ -63,7 +66,7 @@ export function EventsWorkspace({ role }: { role: string }) {
   }
 
   function openCreate() {
-    if (!canCreateEvent(role)) {
+    if (!canSchedule) {
       setDenied(scheduleDeniedMessage);
       return;
     }
@@ -138,7 +141,7 @@ export function EventsWorkspace({ role }: { role: string }) {
                 : "A Church Admin can schedule the first service or gathering from here."
             }
             action={
-              canCreateEvent(role) ? (
+              canSchedule ? (
                 <Button type="button" size="sm" className="text-xs" onClick={openCreate}>
                   <Plus className="mr-1 h-3.5 w-3.5" /> Schedule event
                 </Button>
@@ -189,7 +192,7 @@ export function EventsWorkspace({ role }: { role: string }) {
                       View attendees
                     </Link>
                   </Button>
-                  {canCreateEvent(role) && (
+                  {canSchedule && (
                     <>
                       <Button
                         type="button"

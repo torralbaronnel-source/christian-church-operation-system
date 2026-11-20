@@ -1,7 +1,9 @@
+import { requirePortalAccess } from "@/lib/auth-session.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { loadFinance } from "./finance.server";
 import type { FinanceSnapshot } from "./finance-directory";
+import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 
 // Client-callable server functions for the Church Finance module.
 // They validate input only; database work stays in finance.server.ts.
@@ -11,7 +13,15 @@ export const loadFinanceFn = createServerFn({ method: "GET" })
   .inputValidator((data: unknown) =>
     z.object({ churchId: z.string().min(1).nullish() }).catch({ churchId: undefined }).parse(data ?? {}),
   )
-  .handler(async ({ data }): Promise<FinanceSnapshot> => loadFinance(data.churchId));
+  .handler(async ({ data }): Promise<FinanceSnapshot> => {
+    const access = await requirePortalAccess(data.churchId, "finance", "read");
+    const snapshot = await loadFinance(access.churchId);
+    if (!access.person) return snapshot;
+    const { permissions } = await personPermissionSnapshot(access.churchId, access.person.id);
+    const read = (resource: string) => Boolean(permissions[resource]?.["read"]);
+    const summary = read("finance.overview") || read("finance.reports");
+    return { ...snapshot, funds: read("finance.funds") || summary ? snapshot.funds : [], accounts: read("finance.funds") || summary ? snapshot.accounts : [], batches: read("finance.tithes") ? snapshot.batches : [], donations: read("finance.donations") ? snapshot.donations : [], expenses: read("finance.expenses") ? snapshot.expenses : [], transactions: read("finance.transactions") || summary ? snapshot.transactions : [], budgets: read("finance.budgets") ? snapshot.budgets : [], assignments: read("finance.users") ? snapshot.assignments : [] };
+  });
 
 const churchRef = z.string().min(1).nullish();
 
@@ -30,6 +40,7 @@ const newBatch = z.object({
 export const createBatchFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => newBatch.parse(data))
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.tithes", "write"); data.churchId = access.churchId;
     const { createBatch } = await import("./finance.server");
     return createBatch(data);
   });
@@ -39,6 +50,7 @@ export const lockBatchFn = createServerFn({ method: "POST" })
     z.object({ id: z.string().min(1), churchId: churchRef }).parse(data),
   )
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.tithes", "approve"); data.churchId = access.churchId;
     const { lockBatch } = await import("./finance.server");
     return lockBatch(data.id, data.churchId);
   });
@@ -59,6 +71,7 @@ const newDonation = z.object({
 export const createDonationFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => newDonation.parse(data))
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.donations", "write"); data.churchId = access.churchId;
     const { createDonation } = await import("./finance.server");
     return createDonation(data);
   });
@@ -77,6 +90,7 @@ const newExpense = z.object({
 export const createExpenseFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => newExpense.parse(data))
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.expenses", "write"); data.churchId = access.churchId; if (access.person) data.requestedBy = access.person.id;
     const { createExpense } = await import("./finance.server");
     return createExpense(data);
   });
@@ -92,6 +106,7 @@ export const approveExpenseFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.expenses", "approve"); data.churchId = access.churchId; if (access.person) data.approver = access.person.id;
     const { approveExpense } = await import("./finance.server");
     return approveExpense(data.id, data.approver, data.churchId);
   });
@@ -107,6 +122,7 @@ export const secondApprovalFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.expenses", "approve"); data.churchId = access.churchId; if (access.person) data.approver = access.person.id;
     const { approveExpenseAsSecond } = await import("./finance.server");
     return approveExpenseAsSecond(data.id, data.approver, data.churchId);
   });
@@ -123,6 +139,7 @@ export const rejectExpenseFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.expenses", "approve"); data.churchId = access.churchId; if (access.person) data.approver = access.person.id;
     const { rejectExpense } = await import("./finance.server");
     return rejectExpense(data.id, data.approver, data.reason, data.churchId);
   });
@@ -140,6 +157,7 @@ export const disburseExpenseFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.expenses", "write"); data.churchId = access.churchId;
     const { disburseExpense } = await import("./finance.server");
     return disburseExpense(
       data.id,
@@ -159,6 +177,7 @@ export const voidExpenseFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.expenses", "delete"); data.churchId = access.churchId;
     const { voidExpense } = await import("./finance.server");
     return voidExpense(data.id, data.reason, data.churchId);
   });
@@ -176,6 +195,7 @@ export const createAccountFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.funds", "write"); data.churchId = access.churchId;
     const { createAccount } = await import("./finance.server");
     return createAccount(data);
   });
@@ -192,6 +212,7 @@ export const createBudgetFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.budgets", "write"); data.churchId = access.churchId;
     const { createBudget } = await import("./finance.server");
     return createBudget(data);
   });
@@ -209,6 +230,7 @@ export const saveAssignmentFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.users", "delegate"); data.churchId = access.churchId;
     const { saveAssignment } = await import("./finance.server");
     return saveAssignment({ ...data, email: data.email || undefined });
   });

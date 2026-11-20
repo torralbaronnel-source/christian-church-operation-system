@@ -50,7 +50,7 @@ async function call<T>(
     };
     if (init.body !== undefined) request.body = JSON.stringify(init.body);
 
-    const response = await fetch(`${WORKOS_API}${path}`, request);
+    const response = await fetch(`${WORKOS_API}${path}`, { ...request, signal: AbortSignal.timeout(15_000), redirect: "manual" });
 
     const text = await response.text();
     const parsed: unknown = text ? JSON.parse(text) : {};
@@ -102,5 +102,14 @@ export function invitationUrl(token: string | undefined): string | null {
 export async function revokeInvitation(invitationId: string): Promise<WorkosResult<{ id: string }>> {
   return call<{ id: string }>(`/user_management/invitations/${invitationId}/revoke`, {
     method: "POST",
+  });
+}
+
+/** Password verification is server-to-server; provider tokens never reach the browser. */
+export async function authenticatePassword(email: string, password: string) {
+  const clientId = env("WORKOS_CLIENT_ID");
+  if (!clientId) return { ok: false as const, error: "Sign-in is not configured." };
+  return call<{ user: { id: string; email: string; email_verified: boolean } }>("/user_management/authenticate", {
+    method: "POST", body: { client_id: clientId, client_secret: apiKey(), grant_type: "password", email, password },
   });
 }

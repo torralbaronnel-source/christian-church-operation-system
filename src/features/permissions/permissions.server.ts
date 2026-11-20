@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { auditLogs, churches, moduleHeads, people, personRoleAssignments, rolePermissions, roles, userPermissionOverrides } from "@/lib/schema";
-import { grantSchema, overrideSchema, resolveAccess, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
+import { grantSchema, overrideSchema, resolveAccess, permissionResources, permissionActions, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
 import type { z } from "zod";
 
 export async function accessWorkspace(churchId: string): Promise<AccessWorkspace> {
@@ -70,4 +70,20 @@ export async function effectivePersonAccess(churchId: string, personId: string, 
     if (head.canDelegate) grants.push({ resource: head.resource, action: "delegate" });
   }
   return resolveAccess(grants, person.overrides, resource, action, enabled);
+}
+
+/** Resolve a complete permission snapshot with one tenant workspace read, not one read per checkbox. */
+export async function personPermissionSnapshot(churchId: string, personId: string) {
+  const workspace = await accessWorkspace(churchId);
+  const person = workspace.people.find(p => p.id === personId && p.status === "active");
+  const role = workspace.roles.find(r => r.id === person?.roleId);
+  const db = await getDb(); const [church] = await db.select().from(churches).where(eq(churches.id, churchId));
+  let enabled: string[] = []; try { const parsed: unknown = JSON.parse(church?.enabledModules ?? "[]"); if (Array.isArray(parsed)) enabled = parsed.filter((v): v is string => typeof v === "string"); } catch { /* Deny malformed configuration. */ }
+  const grants: Grant[] = [...(role?.grants ?? [])];
+  for (const head of person?.heads ?? []) {
+    for (const action of ["read", "write", "approve", "export"] as const) grants.push({ resource: head.resource, action });
+    if (head.canDelegate) grants.push({ resource: head.resource, action: "delegate" });
+  }
+  const permissions = Object.fromEntries(permissionResources.map(resource => [resource.id, Object.fromEntries(permissionActions.map(action => [action, Boolean(person && church?.status === "active" && resolveAccess(grants, person.overrides, resource.id, action, enabled).allowed)]))]));
+  return { roleName: role?.name ?? null, permissions };
 }

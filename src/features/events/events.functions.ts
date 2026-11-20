@@ -1,3 +1,4 @@
+import { requirePortalAccess } from "@/lib/auth-session.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
@@ -19,6 +20,7 @@ export const loadEventsFn = createServerFn({ method: "GET" })
     z.object({ churchId: churchRef }).catch({ churchId: undefined }).parse(data ?? {}),
   )
   .handler(async ({ data }): Promise<EventsSnapshot> => {
+    const access = await requirePortalAccess(data.churchId, "events", "read"); data.churchId = access.churchId;
     const { loadEvents } = await import("./events.server");
     return loadEvents(data.churchId);
   });
@@ -42,6 +44,7 @@ const newEvent = z.object({
 export const createEventFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => newEvent.parse(data))
   .handler(async ({ data }): Promise<EventsResult<EventRecord>> => {
+    const access = await requirePortalAccess(data.churchId, "events", "write"); data.churchId = access.churchId; data.createdByRole = "church-admin";
     const { createEvent } = await import("./events.server");
     return createEvent({
       churchId: data.churchId,
@@ -76,6 +79,7 @@ const eventChange = z.object({
 export const updateEventFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => eventChange.parse(data))
   .handler(async ({ data }): Promise<EventsResult<EventRecord>> => {
+    const access = await requirePortalAccess(data.churchId, "events", "write"); data.churchId = access.churchId; data.actorRole = "church-admin";
     const { updateEvent } = await import("./events.server");
     return updateEvent(
       data.id,
@@ -97,6 +101,7 @@ export const completeEventFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }): Promise<EventsResult<EventRecord>> => {
+    const access = await requirePortalAccess(data.churchId, "events", "write"); data.churchId = access.churchId; data.actorRole = "church-admin";
     const { completeEvent } = await import("./events.server");
     return completeEvent(data.id, data.actorRole, data.churchId);
   });
@@ -106,6 +111,7 @@ export const loadAttendanceFn = createServerFn({ method: "GET" })
     z.object({ eventId: z.string().min(1), churchId: churchRef }).parse(data),
   )
   .handler(async ({ data }): Promise<AttendanceSnapshot> => {
+    const access = await requirePortalAccess(data.churchId, "attendance", "read"); data.churchId = access.churchId;
     const { loadAttendance } = await import("./events.server");
     return loadAttendance(data.eventId, data.churchId);
   });
@@ -122,13 +128,8 @@ const checkinInput = z.object({
 
 export const markPresentFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => checkinInput.parse(data))
-  .handler(async ({ data }): Promise<EventsResult<CheckinRecord>> => markPresent(data as CheckinInput));
+  .handler(async ({ data }): Promise<EventsResult<CheckinRecord>> => { const access = await requirePortalAccess(data.churchId, "attendance", "write"); data.churchId = access.churchId; data.actorRole = "church-admin"; return markPresent(data as CheckinInput); });
 
 export const undoCheckinFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) =>
-    z.object({ id: z.string().min(1), churchId: churchRef }).parse(data),
-  )
-  .handler(async ({ data }): Promise<EventsResult<true>> => {
-    const { undoCheckin } = await import("./events.server");
-    return undoCheckin(data.id, data.churchId);
-  });
+  .inputValidator((data: unknown) => z.object({ id: z.string().min(1), churchId: churchRef }).parse(data))
+  .handler(async (): Promise<EventsResult<true>> => ({ ok: false, error: "Recorded attendance cannot be removed." }));
