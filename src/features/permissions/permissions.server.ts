@@ -1,25 +1,41 @@
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { auditLogs, churches, moduleHeads, people, personRoleAssignments, rolePermissions, roles, userPermissionOverrides } from "@/lib/schema";
-import { grantSchema, overrideSchema, resolveAccess, permissionResources, permissionActions, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
+import { auditLogs, churches, customPermissions, moduleHeads, people, personRoleAssignments, rolePermissions, roles, userPermissionOverrides } from "@/lib/schema";
+import { grantSchema, overrideSchema, resolveAccess, permissionResources, permissionActions, customResourceId, createResourceSchema, isCustomResource, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
 import type { z } from "zod";
 
 export async function accessWorkspace(churchId: string): Promise<AccessWorkspace> {
   const db = await getDb();
   const [church] = await db.select().from(churches).where(eq(churches.id, churchId));
   if (!church) throw new Error("Church not found");
-  const [roleRows, grants, personRows, assignments, overrides, heads] = await Promise.all([
+  const [roleRows, grants, personRows, assignments, overrides, heads, customRows] = await Promise.all([
     db.select().from(roles).where(eq(roles.churchId, churchId)),
     db.select().from(rolePermissions).where(eq(rolePermissions.churchId, churchId)),
     db.select().from(people).where(eq(people.churchId, churchId)),
     db.select().from(personRoleAssignments).where(eq(personRoleAssignments.churchId, churchId)),
     db.select().from(userPermissionOverrides).where(eq(userPermissionOverrides.churchId, churchId)),
     db.select().from(moduleHeads).where(eq(moduleHeads.churchId, churchId)),
+    db.select().from(customPermissions).where(eq(customPermissions.churchId, churchId)),
   ]);
-  return { churchId, roles: roleRows.map(r => ({ id: r.id, slug: r.slug, name: r.name, description: r.description ?? "", grants: grants.filter(g => g.roleId === r.id).map(g => grantSchema.parse(g)) })), people: personRows.map(p => ({ id: p.id, fullName: p.fullName, status: p.status, roleSlug: p.roleSlug, roleId: assignments.find(a => a.personId === p.id)?.roleId ?? null, overrides: overrides.filter(o => o.personId === p.id).map(o => overrideSchema.parse(o)), heads: heads.filter(h => h.personId === p.id).map(h => ({ resource: h.resource, title: h.customTitle, canDelegate: h.canDelegate })) })) };
+  return { churchId, roles: roleRows.map(r => ({ id: r.id, slug: r.slug, name: r.name, description: r.description ?? "", grants: grants.filter(g => g.roleId === r.id).map(g => grantSchema.parse(g)) })), resources: customRows.map(r => ({ id: r.id, name: r.name })), people: personRows.map(p => ({ id: p.id, fullName: p.fullName, status: p.status, roleSlug: p.roleSlug, roleId: assignments.find(a => a.personId === p.id)?.roleId ?? null, overrides: overrides.filter(o => o.personId === p.id).map(o => overrideSchema.parse(o)), heads: heads.filter(h => h.personId === p.id).map(h => ({ resource: h.resource, title: h.customTitle, canDelegate: h.canDelegate })) })) };
 }
 function audit(actor: string, churchId: string, entityId: string, summary: string, before: unknown, after: unknown) {
   return { id: crypto.randomUUID(), actor, action: "update", entity: "permissions", entityId, churchId, summary, beforeJson: JSON.stringify(before), afterJson: JSON.stringify(after) };
+}
+export async function createCustomPermission(churchId: string, input: z.infer<typeof createResourceSchema>, actor: string) {
+  const db = await getDb();
+  const [church] = await db.select({ id: churches.id }).from(churches).where(eq(churches.id, churchId)).limit(1);
+  if (!church) throw new Error("Church not found");
+  const name = input.name.trim();
+  const id = customResourceId(name);
+  if (!id) throw new Error("Give the permission a name with letters or numbers");
+  const existing = await db.select({ id: customPermissions.id }).from(customPermissions).where(and(eq(customPermissions.churchId, churchId), eq(customPermissions.id, id))).limit(1);
+  if (existing.length) throw new Error("This church already has a permission with that name");
+  await db.transaction(async tx => {
+    await tx.insert(customPermissions).values({ id, churchId, name, createdBy: actor });
+    await tx.insert(auditLogs).values(audit(actor, churchId, id, `Created granular permission ${name}`, null, { resource: id, name }));
+  });
+  return { id, name };
 }
 export async function saveAccessRole(churchId: string, input: z.infer<typeof saveRoleSchema>, actor: string) {
   const db = await getDb();
@@ -28,6 +44,9 @@ export async function saveAccessRole(churchId: string, input: z.infer<typeof sav
   if (input.id && !existing) throw new Error("Role not found in this church");
   const id = existing?.id ?? crypto.randomUUID();
   const grants = Array.from(new Map(input.grants.map(g => [`${g.resource}:${g.action}`, g])).values());
+  // A custom permission must belong to this church; one borrowed from another
+  // tenant would grant access nobody here created.
+  for (const g of grants) if (isCustomResource(g.resource) && !workspace.resources?.some(r => r.id === g.resource)) throw new Error("That permission belongs to another church");
   for (const g of [...grants]) if (g.action !== "read" && !grants.some(r => r.resource === g.resource && r.action === "read")) grants.push({ resource: g.resource, action: "read" });
   await db.transaction(async tx => {
     if (existing) await tx.update(roles).set({ name: input.name, description: input.description }).where(and(eq(roles.id, id), eq(roles.churchId, churchId)));
@@ -43,6 +62,7 @@ export async function savePersonAccess(churchId: string, personId: string, input
   const before = workspace.people.find(p => p.id === personId);
   if (!before) throw new Error("Person not found in this church");
   if (input.roleId && !workspace.roles.some(r => r.id === input.roleId)) throw new Error("Role belongs to another church");
+  for (const o of input.overrides) if (isCustomResource(o.resource) && !workspace.resources?.some(r => r.id === o.resource)) throw new Error("That permission belongs to another church");
   await db.transaction(async tx => {
     await tx.delete(personRoleAssignments).where(and(eq(personRoleAssignments.churchId, churchId), eq(personRoleAssignments.personId, personId)));
     if (input.roleId) await tx.insert(personRoleAssignments).values({ id: crypto.randomUUID(), churchId, personId, roleId: input.roleId });

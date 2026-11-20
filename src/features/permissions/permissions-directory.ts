@@ -27,7 +27,7 @@ export type PermissionAction = typeof permissionActions[number];
 export const permissionActionGroups: { id: string; label: string; hint: string; actions: PermissionAction[] }[] = [
   { id: "visibility", label: "Visibility", hint: "What a role may see", actions: ["read", "view-confidential"] },
   { id: "mutation", label: "Data changes", hint: "Recording and editing records", actions: ["create", "edit", "delete", "write"] },
-  { id: "workflow", label: "Workflow", hint: "Sign-off, dual custody and release", actions: ["approve", "verify", "export", "publish", "roster", "delegate"] },
+  { id: "workflow", label: "Workflow & custody", hint: "Sign-off, dual custody and release", actions: ["approve", "verify", "export", "publish", "roster", "delegate"] },
 ];
 
 /** Short header text for each action column. */
@@ -46,23 +46,48 @@ export const permissionActionLabels: Record<PermissionAction, string> = {
   delegate: "Delegate",
 };
 
-/** A one-line reminder of what each guarded action protects. */
-export const permissionActionHints: Partial<Record<PermissionAction, string>> = {
+/** A one-line reminder of what each guarded action protects, shown on both screens. */
+export const permissionActionHints: Record<PermissionAction, string> = {
+  read: "Open the page and see its records",
+  "view-confidential": "Pastoral notes and individual giving",
+  create: "Add new records to the page",
+  edit: "Change records that already exist",
+  write: "Legacy name for Edit, kept so old grants still work",
+  delete: "Archive or remove records",
   approve: "Sign off budgets, vouchers and disbursements",
   verify: "Second signature for dual custody",
-  "view-confidential": "Pastoral notes and individual giving",
   export: "Download rosters, directories and reports",
-  roster: "Line up volunteers into service slots",
   publish: "Make schedules and announcements live",
+  roster: "Line up volunteers into service slots",
   delegate: "Appoint sub-leads and ministry permissions",
 };
+
+/** Helper line under both permission matrices. */
+export const permissionMatrixHelp =
+  "Tick what this may do. Every action other than Read also needs Read, which is granted automatically.";
+
+/** Prefix that marks a granular permission an administrator created themselves. */
+export const customResourcePrefix = "custom.";
+
+export function isCustomResource(id: string) {
+  return id.startsWith(customResourcePrefix) && id.length > customResourcePrefix.length;
+}
+
+/** Turn a plain-language name into a stored custom resource id, e.g. `custom.weekly-offering-slip`. */
+export function customResourceId(name: string) {
+  const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  return slug ? `${customResourcePrefix}${slug}` : "";
+}
 export const permissionResources = [
   ...moduleCatalog,
   { id: "membership.pastoral-notes", name: "Membership · Pastoral notes" },
   ...financeSections.map(s => ({ id: `finance.${s.id}`, name: `Finance · ${s.label}` })),
   ...ministryDirectory.map(m => ({ id: `ministries.${m.id}`, name: m.name })),
 ];
-export const grantSchema = z.object({ resource: z.string().refine(v => permissionResources.some(r => r.id === v), "Unknown resource"), action: z.enum(permissionActions) });
+export const grantSchema = z.object({
+  resource: z.string().refine(v => permissionResources.some(r => r.id === v) || isCustomResource(v), "Unknown resource"),
+  action: z.enum(permissionActions),
+});
 export const overrideSchema = grantSchema.extend({ effect: z.enum(["allow", "deny"]) });
 export type Grant = z.infer<typeof grantSchema>;
 
@@ -84,10 +109,24 @@ export function platformOwnerMatrix(): Record<string, Record<string, boolean>> {
   );
 }
 export type Override = z.infer<typeof overrideSchema>;
+export type AccessResource = { id: string; name: string };
+export const createResourceSchema = z.object({ name: z.string().trim().min(2, "Give the permission a name").max(60) });
 export type AccessRole = { id: string; slug: string; name: string; description: string; grants: Grant[] };
 export type ModuleHead = { resource: string; title: string; canDelegate: boolean };
 export type AccessPerson = { id: string; fullName: string; roleSlug: string; status: string; roleId: string | null; overrides: Override[]; heads: ModuleHead[] };
-export type AccessWorkspace = { churchId: string; roles: AccessRole[]; people: AccessPerson[] };
+export type AccessWorkspace = { churchId: string; roles: AccessRole[]; people: AccessPerson[]; resources?: AccessResource[] };
+/** Every resource a matrix shows: the built-in catalogue plus this church's own. */
+export function resourceOptions(custom: AccessResource[]): AccessResource[] {
+  const seen = new Set<string>();
+  return [...permissionResources, ...custom]
+    .filter(resource => {
+      if (seen.has(resource.id)) return false;
+      seen.add(resource.id);
+      return true;
+    })
+    .map(resource => ({ id: resource.id, name: resource.name }));
+}
+
 export const accessKey = (resource: string, action: PermissionAction) => `${resource}:${action}`;
 
 /** Exact-resource overrides win over parent defaults. Explicit read denial blocks all dependent actions. */

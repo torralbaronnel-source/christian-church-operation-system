@@ -620,6 +620,17 @@ export const churchAuthThrottle = sqliteTable("church_auth_throttle", {
   expiresAt: integer("expires_at").notNull(),
 });
 
+// Granular permissions an administrator invented for their own church, e.g.
+// a "Weekly offering slip" sign-off. The id is `custom.<slug>` and grants on
+// it behave exactly like the built-in resources.
+export const customPermissions = sqliteTable("custom_permissions", {
+  id: text("id").primaryKey(),
+  churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  createdBy: text("created_by").notNull(),
+  createdAt: text("created_at").notNull().default(sql`(current_timestamp)`),
+}, t => [uniqueIndex("custom_permissions_scope_idx").on(t.churchId, t.name)]);
+
 export const rolePermissions = sqliteTable("role_permissions", {
   id: text("id").primaryKey(),
   churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
