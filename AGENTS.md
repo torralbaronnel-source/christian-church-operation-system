@@ -15,3 +15,6 @@
 - Membership Add/Edit uses a shared tabbed profile form and the CRM record model; normalize missing ministry centrally and preserve member IDs on updates so View and QR stay consistent.
 - Granular access uses tenant-scoped roles, person assignments, resource/action grants and explicit user overrides through the central Hono API; deny-by-default resolution prevents browser role labels from becoming authorization.
 - Developer authorization uses a signed, expiring HttpOnly cookie verified on the server; a visible console gate alone never protects privileged operations.
+- Church authentication uses headless WorkOS verification plus signed HttpOnly cookies backed by revocable Turso sessions; revalidate active person and church on every request and never trust browser role labels.
+- Existing module server-function adapters authorize through the shared session guard before domain helpers; every tenant read or write derives Church ID from the session, preventing legacy direct-call bypasses.
+- Account preferences use a church/person-scoped key and identity comes from the people row; the legacy owner preference row is only for authenticated platform developers.

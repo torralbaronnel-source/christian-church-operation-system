@@ -3,10 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { AuthContext, authQuery } from "@/lib/auth-query";
 import { ShieldCheck } from "lucide-react";
+import { applyChurchTheme } from "@/lib/church-theme";
 export function PortalSession({ children }: { children: ReactNode }) {
   const { data, isPending, error } = useQuery(authQuery);
   const navigate = useNavigate(); const pathname = useRouterState({ select: s => s.location.pathname });
   const section = useRouterState({ select: s => (s.location.search as { section?: string }).section ?? "overview" });
+  useEffect(() => applyChurchTheme(data?.authenticated ? data.user.church : undefined), [data]);
   useEffect(() => { if (data && !data.authenticated && !data.developer) void navigate({ to: "/login", search: {} }); }, [data, navigate]);
   if (isPending) return <div className="grid min-h-screen place-items-center bg-background text-sm text-muted-foreground">Loading your church…</div>;
   if (error) return <div role="alert" className="grid min-h-screen place-items-center bg-background text-sm text-destructive">Could not verify your session. Please refresh.</div>;

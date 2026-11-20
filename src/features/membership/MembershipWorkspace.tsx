@@ -154,7 +154,9 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const submitEdit = async (member: MemberRecord, draft: MemberDraft) => {
     setBusy(true);
     setError(undefined);
-    const result = await updateMemberFn({ data: { id: member.id, role, changes: draft, churchId } });
+    const changes = { ...draft };
+    if (auth.authenticated && !auth.user.permissions["membership.pastoral-notes"]?.["write"]) delete changes.pastoralNotes;
+    const result = await updateMemberFn({ data: { id: member.id, role, changes, churchId } });
     setBusy(false);
     if (!result.ok) {
       setError(result.error);

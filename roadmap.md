@@ -1,17 +1,17 @@
 # Roadmap
 
 ## Current update — church-branded authentication
-- [ ] Add headless WorkOS password login and logout using existing church-scoped people records.
-- [ ] Add signed, revocable sessions, same-origin protection, throttling, and strict Church ID checks.
-- [ ] Connect portal identity, tenant selection, and server-side module permissions.
-- [ ] Verify real login, refresh, logout, tenant isolation, and mobile layout.
+- [x] Add headless WorkOS password login and logout using existing church-scoped people records.
+- [x] Add signed, revocable sessions, same-origin protection, throttling, and strict Church ID checks.
+- [x] Connect portal identity, tenant selection, and server-side module permissions.
+- [x] Verify real login, refresh, logout, tenant isolation, and mobile layout.
 
 ## Current update — granular access
 - [x] Persist tenant-scoped roles, role permissions, user overrides, and module heads in Turso.
 - [x] Add authenticated Hono permission endpoints and a shared effective-access resolver.
 - [x] Connect Users & Roles and the developer People Desk to persistent permission editing.
 - [x] Verify inheritance, explicit denials, tenant isolation, persistence, and mobile layout.
-- [ ] Verify WorkOS-signed user sessions and integrate effective permissions into every existing module endpoint — blocked by the app's unfinished WorkOS sign-in/session bridge; permission changes currently require the authenticated developer console.
+- [x] Verify real WorkOS password authentication and enforce effective permissions on existing member, event, attendance, finance and access entry points; permission management writes remain developer-only to prevent privilege escalation.
 
 Full UI/UX plan: see docs/ui-roadmap.md
 

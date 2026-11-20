@@ -3,6 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { loadFinance } from "./finance.server";
 import type { FinanceSnapshot } from "./finance-directory";
+import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 
 // Client-callable server functions for the Church Finance module.
 // They validate input only; database work stays in finance.server.ts.
@@ -12,7 +13,15 @@ export const loadFinanceFn = createServerFn({ method: "GET" })
   .inputValidator((data: unknown) =>
     z.object({ churchId: z.string().min(1).nullish() }).catch({ churchId: undefined }).parse(data ?? {}),
   )
-  .handler(async ({ data }): Promise<FinanceSnapshot> => { const access = await requirePortalAccess(data.churchId, "finance", "read"); data.churchId = access.churchId; return loadFinance(data.churchId); });
+  .handler(async ({ data }): Promise<FinanceSnapshot> => {
+    const access = await requirePortalAccess(data.churchId, "finance", "read");
+    const snapshot = await loadFinance(access.churchId);
+    if (!access.person) return snapshot;
+    const { permissions } = await personPermissionSnapshot(access.churchId, access.person.id);
+    const read = (resource: string) => Boolean(permissions[resource]?.["read"]);
+    const summary = read("finance.overview") || read("finance.reports");
+    return { ...snapshot, funds: read("finance.funds") || summary ? snapshot.funds : [], accounts: read("finance.funds") || summary ? snapshot.accounts : [], batches: read("finance.tithes") ? snapshot.batches : [], donations: read("finance.donations") ? snapshot.donations : [], expenses: read("finance.expenses") ? snapshot.expenses : [], transactions: read("finance.transactions") || summary ? snapshot.transactions : [], budgets: read("finance.budgets") ? snapshot.budgets : [], assignments: read("finance.users") ? snapshot.assignments : [] };
+  });
 
 const churchRef = z.string().min(1).nullish();
 

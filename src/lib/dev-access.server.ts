@@ -1,5 +1,7 @@
 import { SignJWT, jwtVerify } from "jose";
 import { getCookie } from "@tanstack/react-start/server";
+import { getRequest } from "@tanstack/react-start/server";
+import { sameOrigin } from "./auth-directory";
 export const devCookieName = "ccos_dev_session";
 function key() { const value = process.env["DEV_PORTAL_KEY"]?.trim(); return value ? new TextEncoder().encode(value) : null; }
 export async function issueDevSession() {
@@ -14,4 +16,5 @@ export async function hasDevSession(token?: string) {
 }
 export async function requireDevAccess() {
   if (!await hasDevSession(getCookie(devCookieName))) throw new Error("Sign in to the developer console first.");
+  const request = getRequest(); if (request.method !== "GET" && !sameOrigin(request)) throw new Error("Same-origin request required.");
 }

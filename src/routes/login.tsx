@@ -1,11 +1,13 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { Church, ArrowRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { authRequest, churchBrandQuery } from "@/lib/auth-query";
+import { applyChurchTheme } from "@/lib/church-theme";
+import type { ChurchBrand } from "@/lib/auth-directory";
 
 export const Route = createFileRoute("/login")({
   validateSearch: z.object({ church: z.string().max(120).optional() }),
@@ -16,6 +18,9 @@ function Login() {
   const { church: slug } = Route.useSearch(); const navigate = useNavigate(); const cache = useQueryClient();
   const [churchInput, setChurchInput] = useState(""); const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [visible, setVisible] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
   const { data: church, isPending, error: brandError } = useQuery({ ...churchBrandQuery(slug ?? ""), enabled: Boolean(slug) });
+  const { data: domainChurch } = useQuery({ queryKey: ["domain-church"], queryFn: () => authRequest<ChurchBrand | null>("domain"), enabled: !slug, retry: false });
+  useEffect(() => { if (!slug && domainChurch) void navigate({ to: "/login", search: { church: domainChurch.slug }, replace: true }); }, [slug, domainChurch, navigate]);
+  useEffect(() => applyChurchTheme(church), [church]);
   async function submit(event: FormEvent) {
     event.preventDefault(); setError("");
     if (!church) { if (churchInput.trim()) void navigate({ to: "/login", search: { church: churchInput.trim().toLowerCase() } }); return; }
