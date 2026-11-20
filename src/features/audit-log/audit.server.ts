@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { auditLogs } from "@/lib/schema";
-import { resolveTenant } from "@/lib/tenant.server";
+import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import {
   formatAuditId,
   type AuditAction,
@@ -45,15 +45,38 @@ function toEntry(row: LogRow): AuditEntry {
   };
 }
 
-/** Changes logged for one church, newest first. Every entry is tenant-tagged. */
+/**
+ * Changes logged in the console, newest first. Every entry is tenant-tagged.
+ *
+ * Pass a church id to see that tenant's trail. Passing none is the platform
+ * owner's view across every church — the console is platform level, so this is
+ * the whole platform trail, not a silently empty list. A named church that does
+ * not exist is an error: showing another tenant's trail would be worse than an
+ * error message.
+ */
 export async function listAuditEntries(limit = 300, churchId?: string | null): Promise<AuditEntry[]> {
-  const { church } = await resolveTenant(churchId);
-  if (!church) return [];
+  const named = churchId?.trim();
+  if (named) {
+    const { church, notFound } = await resolveTenant(named);
+    if (notFound) throw new Error(otherChurchMessage);
+    if (!church) throw new Error(missingChurchMessage);
+    const db = await getDb();
+    const rows = await db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.churchId, church.id))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(limit);
+    return rows.map(toEntry);
+  }
+
+  // No church named: the platform-wide trail. Only an empty database is empty.
+  const { church, ambiguous } = await resolveTenant(named);
+  if (!ambiguous && !church) return [];
   const db = await getDb();
   const rows = await db
     .select()
     .from(auditLogs)
-    .where(eq(auditLogs.churchId, church.id))
     .orderBy(desc(auditLogs.createdAt))
     .limit(limit);
   return rows.map(toEntry);
