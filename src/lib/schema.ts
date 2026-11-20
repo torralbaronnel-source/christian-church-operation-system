@@ -602,9 +602,13 @@ export const platformUsers = sqliteTable(
 export const churchAuthSessions = sqliteTable("church_auth_sessions", {
   id: text("id").primaryKey(),
   churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
-  personId: text("person_id").notNull().references(() => people.id, { onDelete: "cascade" }),
+  // A tenant person id (ppl_...) or a platform operator id (plt_...).
+  // Deliberately not a foreign key to people: a platform operator has no
+  // tenant row, and must never be written into one.
+  personId: text("person_id").notNull(),
   workosUserId: text("workos_user_id").notNull(),
   expiresAt: integer("expires_at").notNull(),
+  isPlatform: integer("is_platform", { mode: "boolean" }).notNull().default(false),
   createdAt: text("created_at").notNull().default(sql`(current_timestamp)`),
 });
 export const churchAuthThrottle = sqliteTable("church_auth_throttle", {

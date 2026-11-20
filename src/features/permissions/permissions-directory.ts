@@ -65,6 +65,24 @@ export const permissionResources = [
 export const grantSchema = z.object({ resource: z.string().refine(v => permissionResources.some(r => r.id === v), "Unknown resource"), action: z.enum(permissionActions) });
 export const overrideSchema = grantSchema.extend({ effect: z.enum(["allow", "deny"]) });
 export type Grant = z.infer<typeof grantSchema>;
+
+/**
+ * Root access for a Platform Owner session: every resource holds every action
+ * except removing a check-in, which stays forbidden for everyone by design.
+ */
+export function platformOwnerMatrix(): Record<string, Record<string, boolean>> {
+  return Object.fromEntries(
+    permissionResources.map(resource => [
+      resource.id,
+      Object.fromEntries(
+        permissionActions.map(action => [
+          action,
+          !(resource.id === "attendance" && action === "delete"),
+        ]),
+      ),
+    ]),
+  );
+}
 export type Override = z.infer<typeof overrideSchema>;
 export type AccessRole = { id: string; slug: string; name: string; description: string; grants: Grant[] };
 export type ModuleHead = { resource: string; title: string; canDelegate: boolean };

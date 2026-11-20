@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { getRequestHeader, getCookie as getServerCookie } from "@tanstack/react-start/server";
 import { devCookieName, hasDevSession } from "@/lib/dev-access.server";
-import { requireAction } from "@/lib/auth-session.server";
+import { requireAction, sessionCookieName, verifyChurchSession } from "@/lib/auth-session.server";
 import type { PermissionAction } from "@/features/permissions/permissions-directory";
 
 // Server-side guards for the operational actions (approve, verify,
@@ -18,8 +18,24 @@ export async function authorize(input: {
   resource: string;
   action: PermissionAction;
   devCookie?: string | undefined;
+  sessionCookie?: string | undefined;
 }): Promise<Decision> {
   if (await hasDevSession(input.devCookie)) return { allowed: true };
+  // A signed-in church session is the strongest identity available here. A
+  // Platform Owner session holds root access; a tenant session is judged by the
+  // grants of the person it belongs to. Neither is ever taken from the browser.
+  const session = await verifyChurchSession(input.sessionCookie);
+  if (session) {
+    if (input.churchId && session.church.id !== input.churchId) return { allowed: false, error: `You may not ${input.action} ${input.resource}.`, reason: "Cross-church access denied." };
+    if (session.isPlatform) {
+      return session.person.platformRole === "owner"
+        ? { allowed: true }
+        : { allowed: false, error: `You may not ${input.action} ${input.resource}.`, reason: `${session.person.title} may not ${input.action} church records` };
+    }
+    const decision = await requireAction({ actorEmail: session.person.email, churchId: session.church.id, resource: input.resource, action: input.action });
+    if (decision.allowed) return { allowed: true };
+    return { allowed: false, error: `You may not ${input.action} ${input.resource}.`, reason: decision.reason };
+  }
   const decision = await requireAction({
     actorEmail: input.actorEmail,
     actorName: input.actorName,
@@ -49,14 +65,17 @@ export async function authorizeRequest(input: {
 }): Promise<Decision> {
   let devCookie: string | undefined;
   let actorEmail: string | null | undefined;
+  let sessionCookie: string | undefined;
   try {
     devCookie = getServerCookie(devCookieName);
+    sessionCookie = getServerCookie(sessionCookieName);
     actorEmail = getRequestHeader("x-ccos-actor");
   } catch {
     devCookie = undefined;
+    sessionCookie = undefined;
     actorEmail = undefined;
   }
-  return authorize({ ...input, devCookie, actorEmail });
+  return authorize({ ...input, devCookie, sessionCookie, actorEmail });
 }
 
 export const guardApi = new Hono();
@@ -72,6 +91,7 @@ guardApi.get("/check", async (c) => {
     resource,
     action,
     devCookie: getCookie(c, devCookieName),
+    sessionCookie: getCookie(c, sessionCookieName),
   });
   return decision.allowed ? c.json({ allowed: true }) : c.json(decision, 403);
 });

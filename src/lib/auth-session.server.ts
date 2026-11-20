@@ -3,20 +3,48 @@ import { and, eq, gt } from "drizzle-orm";
 import { getCookie, getRequest } from "@tanstack/react-start/server";
 import { getDb } from "./db.server";
 import { churchAuthSessions, churches, people, platformUsers } from "./schema";
-import { SESSION_SECONDS, sessionClaimsSchema, sameOrigin, tenantMatches } from "./auth-directory";
+import { SESSION_SECONDS, sessionClaimsSchema, sameOrigin, tenantMatches, type PlatformTier, type SessionPerson } from "./auth-directory";
 import { devCookieName, hasDevSession } from "./dev-access.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
 import type { PermissionAction } from "@/features/permissions/permissions-directory";
 export const sessionCookieName = "ccos_session";
 function key() { const value = process.env["CCOS_SESSION_SECRET"]; if (!value) throw new Error("Sign-in is not configured."); return new TextEncoder().encode(value); }
-export async function issueChurchSession(person: typeof people.$inferSelect) {
+function isPlatformTier(value: unknown): value is PlatformTier { return value === "owner" || value === "admin" || value === "moderator"; }
+
+/**
+ * A session belongs to either a church staff person or a platform operator.
+ * A platform operator is never inserted into a church's people roll.
+ */
+export type SessionSubject =
+  | { kind: "person"; record: typeof people.$inferSelect }
+  | { kind: "platform"; operator: typeof platformUsers.$inferSelect; churchId: string };
+
+function subjectFields(subject: SessionSubject) {
+  if (subject.kind === "platform") {
+    const operator = subject.operator;
+    if (!operator.workosUserId || operator.status !== "active") throw new Error("Active platform operator required.");
+    return { personId: operator.id, churchId: subject.churchId, workosUserId: operator.workosUserId, isPlatform: true };
+  }
+  const person = subject.record;
   if (!person.workosUserId || !person.churchId || person.status !== "active") throw new Error("Active church assignment required.");
+  return { personId: person.id, churchId: person.churchId, workosUserId: person.workosUserId, isPlatform: false };
+}
+
+export async function issueChurchSession(subject: SessionSubject) {
+  const { personId, churchId, workosUserId, isPlatform } = subjectFields(subject);
   const id = crypto.randomUUID(); const expiresAt = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
-  const token = await new SignJWT({ personId: person.id, churchId: person.churchId }).setProtectedHeader({ alg: "HS256" }).setSubject(person.workosUserId).setJti(id).setIssuer("ccos").setAudience("church-portal").setIssuedAt().setExpirationTime(expiresAt).sign(key());
+  const token = await new SignJWT({ personId, churchId, isPlatform }).setProtectedHeader({ alg: "HS256" }).setSubject(workosUserId).setJti(id).setIssuer("ccos").setAudience("church-portal").setIssuedAt().setExpirationTime(expiresAt).sign(key());
   const db = await getDb();
-  await db.insert(churchAuthSessions).values({ id, churchId: person.churchId, personId: person.id, workosUserId: person.workosUserId, expiresAt });
+  await db.insert(churchAuthSessions).values({ id, churchId, personId, workosUserId, expiresAt, isPlatform });
   return token;
 }
+
+/** The synthetic person a platform owner session presents to the portal. */
+function platformSessionPerson(operator: typeof platformUsers.$inferSelect, churchId: string): SessionPerson {
+  const role: PlatformTier = isPlatformTier(operator.platformRole) ? operator.platformRole : "moderator";
+  return { id: operator.id, churchId, workosUserId: operator.workosUserId, email: operator.email, fullName: operator.fullName, title: platformRoleLabels[role], roleSlug: platformRoleSlugs[role], status: "active", platformRole: role };
+}
+
 export async function verifyChurchSession(token?: string) {
   if (!token) return null;
   try {
@@ -24,9 +52,15 @@ export async function verifyChurchSession(token?: string) {
     const claims = sessionClaimsSchema.parse(payload); const db = await getDb();
     const [record] = await db.select().from(churchAuthSessions).where(and(eq(churchAuthSessions.id, claims.jti), eq(churchAuthSessions.churchId, claims.churchId), eq(churchAuthSessions.personId, claims.personId), eq(churchAuthSessions.workosUserId, claims.sub), gt(churchAuthSessions.expiresAt, Math.floor(Date.now() / 1000))));
     if (!record) return null;
-    const [person] = await db.select().from(people).where(and(eq(people.id, claims.personId), eq(people.churchId, claims.churchId), eq(people.workosUserId, claims.sub), eq(people.status, "active")));
     const [church] = await db.select().from(churches).where(and(eq(churches.id, claims.churchId), eq(churches.status, "active")));
-    return person && church ? { claims, person, church } : null;
+    if (!church) return null;
+    if (claims.isPlatform === true || record.isPlatform) {
+      const [operator] = await db.select().from(platformUsers).where(and(eq(platformUsers.id, claims.personId), eq(platformUsers.workosUserId, claims.sub), eq(platformUsers.status, "active")));
+      if (!operator) return null;
+      return { claims, person: platformSessionPerson(operator, church.id), church, isPlatform: true as const };
+    }
+    const [person] = await db.select().from(people).where(and(eq(people.id, claims.personId), eq(people.churchId, claims.churchId), eq(people.workosUserId, claims.sub), eq(people.status, "active")));
+    return person ? { claims, person: person as SessionPerson, church, isPlatform: false as const } : null;
   } catch { return null; }
 }
 export async function requestIdentity() {
@@ -40,6 +74,11 @@ export async function requirePortalAccess(churchId: string | null | undefined, r
   if (action !== "read" && action !== "export" && !sameOrigin(getRequest())) throw new Error("Same-origin request required.");
   if (identity.session) {
     if (!tenantMatches(identity.session.claims.churchId, churchId)) throw new Error("Cross-church access denied.");
+    if (identity.session.isPlatform) {
+      const person = identity.session.person;
+      if (person.platformRole !== "owner") throw new Error("Permission denied.");
+      return { churchId: person.churchId, person, developer: false };
+    }
     if (await isPlatformOwner(identity.session.person.email)) return { churchId: identity.session.person.churchId, person: identity.session.person, developer: false };
     if (!(await effectivePersonAccess(identity.session.person.churchId, identity.session.person.id, resource, action)).allowed) throw new Error("Permission denied.");
     return { churchId: identity.session.person.churchId, person: identity.session.person, developer: false };

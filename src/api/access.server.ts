@@ -13,6 +13,14 @@ accessApi.use("/*", async (c, next) => {
   const session = await verifyChurchSession(getCookie(c, sessionCookieName));
   if (session) {
     if (session.church.id !== c.req.param("churchId")) return c.json({ error: "Cross-church access denied." }, 403);
+    // A Platform Owner holds no tenant role row, so the tenant grant check
+    // cannot answer for them: they read the matrix, and still cannot change it.
+    if (session.isPlatform) {
+      if (session.person.platformRole !== "owner") return c.json({ error: "Permission denied." }, 403);
+      if (c.req.method !== "GET") return c.json({ error: "Permission changes require the developer console." }, 403);
+      c.set("actor", session.person.id); c.set("platform", true); c.set("personId", session.person.id);
+      return await next();
+    }
     if (!(await effectivePersonAccess(session.church.id, session.person.id, "users-roles", "read")).allowed) return c.json({ error: "Permission denied." }, 403);
     if (c.req.method !== "GET") return c.json({ error: "Permission changes require the developer console." }, 403);
     c.set("actor", session.person.id); c.set("platform", false); c.set("personId", session.person.id);

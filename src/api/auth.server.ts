@@ -3,11 +3,12 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { churchAuthSessions, churchAuthThrottle, churches, people } from "@/lib/schema";
+import { churchAuthSessions, churchAuthThrottle, churches, people, platformUsers } from "@/lib/schema";
 import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, sameOrigin, type AuthState } from "@/lib/auth-directory";
 import { authenticatePassword } from "@/lib/workos.server";
 import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles, resolveIdentity, sessionCookieName, verifyChurchSession } from "@/lib/auth-session.server";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
+import { platformOwnerMatrix } from "@/features/permissions/permissions-directory";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import { devCookieName, hasDevSession } from "@/lib/dev-access.server";
 
@@ -77,16 +78,32 @@ authApi.post("/login", async c => {
   await failed(throttleId); await failed(ipId);
   const db = await getDb();
   const [church] = await db.select().from(churches).where(and(eq(churches.id, churchId), eq(churches.status, "active")));
-  const [person] = church ? await db.select().from(people).where(and(eq(people.churchId, churchId), eq(people.email, email), eq(people.status, "active"))) : [];
+  if (!church) return c.json({ error: generic }, 401);
+  // Check 1: a church staff person for this tenant.
+  const [person] = await db.select().from(people).where(and(eq(people.churchId, churchId), eq(people.email, email), eq(people.status, "active")));
+  // Check 2: a platform operator. They hold no tenant row by design, so the
+  // people lookup above must never be the only gate.
+  const [operator] = person
+    ? []
+    : await db.select().from(platformUsers).where(and(eq(platformUsers.email, email), eq(platformUsers.status, "active"), eq(platformUsers.platformRole, "owner")));
   const result = await authenticatePassword(email, password);
   const user = result.ok ? result.data.user : null;
-  if (!church || !person || !user || user.email_verified !== true || user.email.toLowerCase() !== email || (person.workosUserId && person.workosUserId !== user.id)) return c.json({ error: generic }, 401);
-  if (!person.workosUserId) await db.update(people).set({ workosUserId: user.id }).where(and(eq(people.id, person.id), eq(people.churchId, churchId)));
-  const bound = { ...person, workosUserId: user.id };
-  setCookie(c, sessionCookieName, await issueChurchSession(bound), { ...cookie(new URL(c.req.url).protocol === "https:"), maxAge: SESSION_SECONDS });
+  if (!user || user.email_verified !== true || user.email.toLowerCase() !== email) return c.json({ error: generic }, 401);
+  if (!person && !operator) return c.json({ error: generic }, 401);
+  if (person && person.workosUserId && person.workosUserId !== user.id) return c.json({ error: generic }, 401);
+  if (operator && operator.workosUserId && operator.workosUserId !== user.id) return c.json({ error: generic }, 401);
+  let sessionToken: string;
+  if (operator) {
+    sessionToken = await issueChurchSession({ kind: "platform", operator: { ...operator, workosUserId: user.id }, churchId });
+  } else {
+    if (!person) return c.json({ error: generic }, 401);
+    if (!person.workosUserId) await db.update(people).set({ workosUserId: user.id }).where(and(eq(people.id, person.id), eq(people.churchId, churchId)));
+    sessionToken = await issueChurchSession({ kind: "person", record: { ...person, workosUserId: user.id } });
+  }
+  setCookie(c, sessionCookieName, sessionToken, { ...cookie(new URL(c.req.url).protocol === "https:"), maxAge: SESSION_SECONDS });
   await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, throttleId));
   await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, ipId));
-  await writeAudit({ actor: person.id, action: "create", entity: "auth_session", entityId: person.id, churchId, summary: `${person.fullName} signed in` }).catch(() => undefined);
+  await writeAudit({ actor: operator?.id ?? person?.id ?? "unknown", action: "create", entity: "auth_session", entityId: operator?.id ?? person?.id ?? "unknown", churchId, summary: `${operator ? `${operator.fullName} (Platform Owner)` : person?.fullName ?? "Someone"} signed in` }).catch(() => undefined);
   return c.json({ ok: true });
 });
 
@@ -101,9 +118,13 @@ authApi.get("/me", async c => {
   const session = await verifyChurchSession(getCookie(c, sessionCookieName));
 
   if (session) {
-    const { permissions, roleName } = await personPermissionSnapshot(session.church.id, session.person.id);
     const { church, person } = session;
-    return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: roleName, roleSlug: person.roleSlug, church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor }, permissions } } satisfies AuthState);
+    if (session.isPlatform) {
+      // A platform owner session: root access, and no tenant permission reads.
+      return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: person.title, roleSlug: person.roleSlug, platformRole: person.platformRole ?? "owner", church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor }, permissions: platformOwnerMatrix() } } satisfies AuthState);
+    }
+    const { permissions, roleName } = await personPermissionSnapshot(session.church.id, session.person.id);
+    return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: roleName, roleSlug: person.roleSlug, platformRole: null, church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor }, permissions } } satisfies AuthState);
   }
   if (await hasDevSession(getCookie(c, devCookieName))) {
     // The developer console acts as the seeded platform owner.
