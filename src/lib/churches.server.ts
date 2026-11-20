@@ -14,6 +14,7 @@ import {
 } from "./church-directory";
 import { createWorkosOrganization, inviteAdmin } from "./workos.server";
 import { saveChurchDomain } from "./church-domains.server";
+import { provisionDefaultRoles } from "@/features/permissions/default-roles.server";
 
 // Server-only database work for the platform `/dev` portal.
 // The `churches` table is the single source of truth: the page reads rows from
@@ -183,9 +184,21 @@ export async function createChurch(input: NewChurchInput): Promise<ChurchResult>
     const [saved] = await db.select().from(churches).where(eq(churches.id, row.id)).limit(1);
     if (!saved) return { ok: false, error: "The church was created but could not be read back." };
 
+    // Baseline roles: a new church must not open empty with no roles at all.
+    // A failure here never loses the church — it is reported as a warning.
+    let roleWarning: string | undefined;
+    try {
+      await provisionDefaultRoles(saved.id);
+    } catch (error) {
+      roleWarning = `Church saved, but the default roles were not created: ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+    }
+
     const admin = input.admin;
-    const warning = admin ? await provisionFirstAdmin(saved, admin) : undefined;
+    const adminWarning = admin ? await provisionFirstAdmin(saved, admin) : undefined;
     const admins = await listChurchAdmins(saved.id);
+    const warning = [roleWarning, adminWarning].filter(Boolean).join(" ") || undefined;
     return { ok: true, church: toRecord(saved, admins), ...(warning ? { warning } : {}) };
   } catch (error) {
     return { ok: false, error: friendlyError(error) };
