@@ -49,7 +49,10 @@ const generic = "Invalid email, password, or church access.";
  */
 function cookieOptions(c: { req: { url: string; header: (name: string) => string | undefined } }) {
   const isHttps = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim() === "https" || new URL(c.req.url).protocol === "https:";
-  return { httpOnly: true, secure: isHttps, sameSite: (isHttps ? "None" : "Lax") as "None" | "Lax", path: "/" };
+  // `Partitioned` (CHIPS) keeps a third-party cookie usable when the browser
+  // isolates it per top-level site, which is what an embedded preview does.
+  // It is only valid next to `Secure`, so it rides with https.
+  return { httpOnly: true, secure: isHttps, sameSite: (isHttps ? "None" : "Lax") as "None" | "Lax", path: "/", ...(isHttps ? { partitioned: true } : {}) };
 }
 async function digest(value: string) { return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))).map(b => b.toString(16).padStart(2, "0")).join(""); }
 async function limited(id: string) {
