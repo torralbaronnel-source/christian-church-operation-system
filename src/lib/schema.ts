@@ -56,6 +56,9 @@ export const churches = sqliteTable(
   (table) => [
     uniqueIndex("churches_slug_idx").on(table.slug),
     uniqueIndex("churches_custom_domain_idx").on(table.customDomain),
+    // Edge hostname resolution looks a church up by its status and domain on
+    // every request, so that pair is indexed.
+    index("churches_status_lookup_idx").on(table.status, table.customDomain),
   ],
 );
 

@@ -4,13 +4,14 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churchAuthSessions, churchAuthThrottle, churches, people, platformUsers } from "@/lib/schema";
-import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, sameOrigin, type AuthState } from "@/lib/auth-directory";
+import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, sameOrigin, type AuthState } from "@/lib/auth-directory";
 import { authenticatePassword } from "@/lib/workos.server";
 import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles, resolveIdentity, sessionCookieName, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 import { platformOwnerMatrix } from "@/features/permissions/permissions-directory";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import { devCookieName, hasDevSession } from "@/lib/dev-access.server";
+import { extractHost } from "@/lib/host-resolution";
 
 // The sign-in endpoints. Identity itself stays in WorkOS: this module only
 // turns a verified WorkOS session into a CCOS profile. A platform operator gets
@@ -70,9 +71,23 @@ async function failed(id: string) {
 authApi.get("/platform-roles", (c) => c.json({ roles: platformRoles.map((role) => ({ role, label: platformRoleLabels[role] })) }));
 
 authApi.get("/domain", async c => {
-  const host = new URL(c.req.url).hostname.toLowerCase(); const db = await getDb();
-  const [church] = await db.select({ id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, faviconUrl: churches.faviconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor }).from(churches).where(and(eq(churches.customDomain, host), eq(churches.status, "active"), eq(churches.dnsStatus, "verified")));
-  return c.json(church ?? null);
+  const host = extractHost({ forwardedHost: c.req.header("x-forwarded-host"), host: c.req.header("host"), url: c.req.url });
+  if (!host.customDomain && !host.subdomainSlug) {
+    // The platform's own host: no tenant, so the page asks for a church address.
+    return c.json(null);
+  }
+  const db = await getDb();
+  const brand = { id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, faviconUrl: churches.faviconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor, enabledModules: churches.enabledModules };
+
+  if (host.customDomain) {
+    // A church's own domain resolves only once its DNS and certificate are live.
+    const [church] = await db.select(brand).from(churches).where(and(eq(churches.customDomain, host.customDomain), eq(churches.status, "active"), eq(churches.dnsStatus, "verified")));
+    return c.json(church ? { ...church, enabledModules: parseEnabledModules(church.enabledModules) } : null);
+  }
+
+  // A free `<slug>.ccos.app` subdomain resolves by slug, so no church name is typed.
+  const [church] = await db.select(brand).from(churches).where(and(eq(churches.slug, host.subdomainSlug ?? ""), eq(churches.status, "active")));
+  return c.json(church ? { ...church, enabledModules: parseEnabledModules(church.enabledModules) } : null);
 });
 
 authApi.get("/churches/:slug", async c => {
@@ -93,6 +108,16 @@ authApi.post("/login", async c => {
   const db = await getDb();
   const [church] = await db.select().from(churches).where(and(eq(churches.id, churchId), eq(churches.status, "active")));
   if (!church) return c.json({ error: generic }, 401);
+  // A request made on one church's own domain may only sign that church in.
+  // Without this, a visitor on church-a.com could post another church's id.
+  const host = extractHost({ forwardedHost: c.req.header("x-forwarded-host"), host: c.req.header("host"), url: c.req.url });
+  if (host.customDomain || host.subdomainSlug) {
+    const byDomain = host.customDomain
+      ? await db.select({ id: churches.id }).from(churches).where(and(eq(churches.customDomain, host.customDomain), eq(churches.status, "active")))
+      : await db.select({ id: churches.id }).from(churches).where(and(eq(churches.slug, host.subdomainSlug ?? ""), eq(churches.status, "active")));
+    const [domainChurch] = byDomain;
+    if (!domainChurch || domainChurch.id !== church.id) return c.json({ error: "Invalid organization domain credentials." }, 403);
+  }
   // Check 1: a church staff person for this tenant.
   const [person] = await db.select().from(people).where(and(eq(people.churchId, churchId), eq(people.email, email), eq(people.status, "active")));
   // Check 2: a platform operator. They hold no tenant row by design, so the
@@ -137,10 +162,10 @@ authApi.get("/me", async c => {
     const { church, person } = session;
     if (session.isPlatform) {
       // A platform owner session: root access, and no tenant permission reads.
-      return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: person.title, roleSlug: person.roleSlug, platformRole: person.platformRole ?? "owner", church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor }, permissions: platformOwnerMatrix() } } satisfies AuthState);
+      return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: person.title, roleSlug: person.roleSlug, platformRole: person.platformRole ?? "owner", church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor, enabledModules: parseEnabledModules(church.enabledModules) }, permissions: platformOwnerMatrix() } } satisfies AuthState);
     }
     const { permissions, roleName } = await personPermissionSnapshot(session.church.id, session.person.id);
-    return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: roleName, roleSlug: person.roleSlug, platformRole: null, church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor }, permissions } } satisfies AuthState);
+    return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: roleName, roleSlug: person.roleSlug, platformRole: null, church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor, enabledModules: parseEnabledModules(church.enabledModules) }, permissions } } satisfies AuthState);
   }
   if (await hasDevSession(getCookie(c, devCookieName))) {
     // The developer console acts as the seeded platform owner.

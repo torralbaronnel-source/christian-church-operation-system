@@ -55,6 +55,12 @@ function Navigation({
   onNavigate?: () => void;
 }) {
   const auth = useAuth();
+  // A link shows only when the church has the module switched on in the developer
+  // console *and* this person holds read access. Either one missing hides it.
+  const activeModules = auth.authenticated ? auth.user.church.enabledModules ?? [] : undefined;
+  const moduleOn = (moduleId: string) => activeModules === undefined || activeModules.includes(moduleId);
+  const canSee = (moduleId: string, resource: string) =>
+    moduleOn(moduleId) && (!auth.authenticated || Boolean(auth.user.permissions[resource]?.["read"]));
   const canRead = (resource: string) => !auth.authenticated || Boolean(auth.user.permissions[resource]?.["read"]);
   const ministryActive = activePath.startsWith("/ministries");
   const activeSection = useRouterState({
@@ -86,7 +92,7 @@ function Navigation({
           </p>
         )}
         <div className="space-y-0.5">
-          {administrationLinks.filter(item => canRead(item.to === "/members" ? "membership" : item.to.slice(1))).map(({ to, label, icon: Icon }) => (
+          {administrationLinks.filter(item => canSee(item.to === "/members" ? "membership" : item.to.slice(1), item.to === "/members" ? "membership" : item.to.slice(1))).map(({ to, label, icon: Icon }) => (
             <Link
               key={to}
               to={to}
@@ -101,7 +107,7 @@ function Navigation({
         </div>
       </div>
 
-      {canRead("ministries") && <div className="mt-5">
+      {canSee("ministries", "ministries") && <div className="mt-5">
         <div className="flex items-center gap-1">
           <Link
             to="/ministries"
@@ -150,7 +156,7 @@ function Navigation({
           </div>
         )}
       </div>}
-      {canRead("finance") && <div className="mt-5">
+      {canSee("finance", "finance") && <div className="mt-5">
         {!collapsed ? (
           <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase text-muted-foreground">Finance</p>
         ) : (
@@ -178,7 +184,7 @@ function Navigation({
           <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase text-muted-foreground">System</p>
         )}
         <div className="space-y-0.5">
-          {systemLinks.filter(item => canRead(item.to.slice(1))).map(({ to, label, icon: Icon }) => (
+          {systemLinks.filter(item => canSee(item.to.slice(1), item.to.slice(1))).map(({ to, label, icon: Icon }) => (
             <Link
               key={to}
               to={to}

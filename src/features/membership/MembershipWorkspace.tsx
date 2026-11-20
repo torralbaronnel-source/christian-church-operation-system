@@ -14,6 +14,7 @@ import {
   updateMemberFn,
 } from "./membership.functions";
 import { useActiveChurch } from "@/lib/active-church";
+import { isModuleActive } from "@/lib/auth-directory";
 import { useAuth } from "@/lib/auth-query";
 import {
   canArchiveMember,
@@ -130,7 +131,9 @@ export function MembershipWorkspace({ role }: { role: string }) {
 
   const canEdit = auth.authenticated ? Boolean(auth.user.permissions["membership"]?.["write"]) : canEditMember(role) || canEditNotesOnly(role);
   const canArchive = auth.authenticated ? Boolean(auth.user.permissions["membership"]?.["delete"]) : canArchiveMember(role);
-  const canNotes = auth.authenticated ? Boolean(auth.user.permissions["membership.pastoral-notes"]?.["read"]) : canViewPastoralNotes(role);
+  const canNotes = auth.authenticated
+    ? Boolean(auth.user.permissions["membership.pastoral-notes"]?.["read"]) && isModuleActive(auth.user.church, "pastoral-care")
+    : canViewPastoralNotes(role);
 
   const refreshAfterSave = async (message: string) => {
     setPane({ kind: "none" });

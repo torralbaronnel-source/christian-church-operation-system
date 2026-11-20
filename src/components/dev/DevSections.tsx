@@ -383,8 +383,18 @@ export function ChurchesSection({
                       )}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{church.admins}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                      {church.enabledModules.length}/{moduleCatalog.length}
+                    <td className="px-3 py-2.5 text-right">
+                      <span
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums ${
+                          church.enabledModules.length >= moduleCatalog.length
+                            ? "bg-emerald-50 text-emerald-700"
+                            : church.enabledModules.length >= 5
+                              ? "bg-amber-50 text-amber-700"
+                              : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {church.enabledModules.length}/{moduleCatalog.length} active
+                      </span>
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       <RowAction onClick={() => onOpen(church.id)}>
@@ -567,9 +577,32 @@ export function ChurchDetail({
             </section>
 
             <section className="space-y-2 border-t border-border pt-4">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                Modules
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Modules
+                </p>
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+                  {church.enabledModules.length}/{moduleCatalog.length} active
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <RowAction
+                  onClick={() =>
+                    onUpdate(church.id, { enabledModules: moduleCatalog.map((m) => m.id) })
+                  }
+                >
+                  Enable all modules
+                </RowAction>
+                <RowAction
+                  onClick={() =>
+                    onUpdate(church.id, {
+                      enabledModules: ["dashboard", "membership", "events", "attendance", "ministries"],
+                    })
+                  }
+                >
+                  Core modules only
+                </RowAction>
+              </div>
               <div className="divide-y divide-border overflow-hidden rounded-md border border-border">
                 {moduleCatalog.map((module) => (
                   <label

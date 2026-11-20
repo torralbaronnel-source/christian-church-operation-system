@@ -3,6 +3,10 @@ import { getCookie } from "hono/cookie";
 import { getRequest, getRequestHeader, getCookie as getServerCookie } from "@tanstack/react-start/server";
 import { devCookieName, hasDevSession } from "@/lib/dev-access.server";
 import { requireAction, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
+import { and, eq } from "drizzle-orm";
+import { getDb } from "@/lib/db.server";
+import { churches } from "@/lib/schema";
+import { parseEnabledModules } from "@/lib/auth-directory";
 import type { PermissionAction } from "@/features/permissions/permissions-directory";
 
 // Server-side guards for the operational actions (approve, verify,
@@ -10,6 +14,17 @@ import type { PermissionAction } from "@/features/permissions/permissions-direct
 // work, and the answer names the reason — a refused action never quietly
 // succeeds, and the developer console session acts as the Platform Owner.
 export type Decision = { allowed: true } | { allowed: false; error: string; reason: string };
+
+/**
+ * The modules this church has switched on in the developer console. An
+ * unreadable setting yields an empty list, so a broken row closes modules
+ * instead of opening every one of them.
+ */
+async function activeModulesOf(churchId: string): Promise<string[] | null> {
+  const db = await getDb();
+  const [row] = await db.select({ enabledModules: churches.enabledModules }).from(churches).where(eq(churches.id, churchId)).limit(1);
+  return row ? parseEnabledModules(row.enabledModules) : null;
+}
 
 export async function authorize(input: {
   actorEmail?: string | null | undefined;
@@ -25,6 +40,17 @@ export async function authorize(input: {
   // Platform Owner session holds root access; a tenant session is judged by the
   // grants of the person it belongs to. Neither is ever taken from the browser.
   const session = await verifyChurchSession(input.sessionToken ?? undefined);
+  // The church this action lands on: the one named by the caller, or the one the
+  // session belongs to. A module the developer console left off is closed to
+  // every role, the Platform Owner included — so this check comes before any
+  // root bypass below.
+  const churchId = input.churchId ?? session?.church.id ?? null;
+  if (churchId) {
+    const enabled = await activeModulesOf(churchId);
+    if (!enabled || !enabled.includes(input.resource.split(".")[0] ?? input.resource)) {
+      return { allowed: false, error: `You may not ${input.action} ${input.resource}.`, reason: "Module not activated for this church." };
+    }
+  }
   if (session) {
     if (input.churchId && session.church.id !== input.churchId) return { allowed: false, error: `You may not ${input.action} ${input.resource}.`, reason: "Cross-church access denied." };
     if (session.isPlatform) {
