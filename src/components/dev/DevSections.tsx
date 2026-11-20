@@ -43,6 +43,7 @@ import {
   type ChurchPatch,
   type ChurchRecord,
 } from "@/lib/church-directory";
+import { edgeTargetDefault } from "@/lib/platform-domain";
 import { filterChurches, statusCounts, type DevStatusFilter, type DevSearch } from "@/lib/dev-search";
 import { moduleCatalog } from "@/lib/roles-directory";
 import { formatAdminCount, adminStatusTone } from "@/lib/admin-view";
@@ -829,7 +830,7 @@ export function DomainsSection({
     );
   }
 
-  const edgeTarget = report?.edgeTarget ?? "edge.ccos.app";
+  const edgeTarget = report?.edgeTarget ?? edgeTargetDefault();
   const state = domainStateFor(church, report?.mode ?? "manual");
   const records = dnsRecordsFor(church, edgeTarget);
   const detected = churchForHostname(churches, host);

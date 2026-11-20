@@ -35,7 +35,7 @@ Creating a church automatically also creates:
 
 ## 4. Domain & favicon routing (decision)
 
-- Subdomain maps from the slug: `<slug>.ccos.app`.
+- Subdomain maps from the slug: `<slug>.nextlevelpanel.site` (the current platform domain; see `src/lib/platform-domain.ts`).
 - Custom domain field holds the church's own domain (`portal.mychurch.org`).
 - Logo and favicon are stored in church settings, used for the browser tab and mobile web app icon.
 - **Host detection logic:** on load, read `window.location.hostname` and resolve the matching church branding and favicon dynamically.

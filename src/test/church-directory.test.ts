@@ -27,17 +27,17 @@ describe("Developer portal tenant helpers", () => {
     const grace = sampleChurches[0];
     const hope = sampleChurches[1];
     if (!grace || !hope) throw new Error("Missing fixture");
-    expect(churchForHostname(sampleChurches, "grace.ccos.app")?.id).toBe(grace.id);
+    expect(churchForHostname(sampleChurches, subdomainFor(grace))?.id).toBe(grace.id);
     expect(churchForHostname(sampleChurches, "https://portal.gracechurch.ph/")?.id).toBe(grace.id);
-    expect(churchForHostname(sampleChurches, "HOPE.ccos.app")?.id).toBe(hope.id);
-    expect(churchForHostname(sampleChurches, "unknown.ccos.app")).toBeNull();
+    expect(churchForHostname(sampleChurches, subdomainFor(hope).toUpperCase())?.id).toBe(hope.id);
+    expect(churchForHostname(sampleChurches, "unknown.nextlevelpanel.site")).toBeNull();
   });
 
   it("lists the free subdomain first and then the custom domain", () => {
     const grace = sampleChurches[0];
     if (!grace) throw new Error("Missing fixture");
-    expect(subdomainFor(grace)).toBe("grace.ccos.app");
-    expect(domainsFor(grace)).toEqual(["grace.ccos.app", "portal.gracechurch.ph"]);
+    expect(subdomainFor(grace)).toBe("grace.nextlevelpanel.site");
+    expect(domainsFor(grace)).toEqual(["grace.nextlevelpanel.site", "portal.gracechurch.ph"]);
     expect(dnsRecordsFor(grace)).toHaveLength(2);
   });
 

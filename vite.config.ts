@@ -12,4 +12,15 @@ export default defineConfig({
     // nitro/vite builds from this
     server: { entry: "server" },
   },
+  // The platform's own domain. Everything that hangs off it — a church's free
+  // `<slug>.<domain>` address and the `edge.<domain>` DNS target — is derived
+  // from this one value in src/lib/platform-domain.ts. Set PLATFORM_DOMAIN (or
+  // VITE_PLATFORM_DOMAIN) to the live domain when the app is deployed.
+  vite: {
+    define: {
+      "import.meta.env.VITE_PLATFORM_DOMAIN": JSON.stringify(
+        process.env["PLATFORM_DOMAIN"] ?? process.env["VITE_PLATFORM_DOMAIN"] ?? "nextlevelpanel.site",
+      ),
+    },
+  },
 });

@@ -29,6 +29,7 @@ import {
   defaultChurchRoles,
   type ChurchRecord,
 } from "@/lib/church-directory";
+import { churchSubdomainFor } from "@/lib/platform-domain";
 import { moduleCatalog } from "@/lib/roles-directory";
 
 export type WizardDraft = {
@@ -208,7 +209,7 @@ export function ProvisionWizard({
               <Field
                 label="Slug"
                 id="church-slug"
-                hint={slug ? `Their free portal URL: ${slug}.ccos.app` : "Lowercase letters, digits and dashes."}
+                hint={slug ? `Their free portal URL: ${churchSubdomainFor(slug)}` : "Lowercase letters, digits and dashes."}
               >
                 <Input
                   id="church-slug"

@@ -2,17 +2,22 @@
  * Which tenant a request arrived for, read from the address it was made to.
  *
  * In a white-label portal the domain *is* the tenant: a visitor on
- * `portal.gracechurch.ph` or `grace.ccos.app` must land in Grace's portal
+ * `portal.gracechurch.ph` or `grace.nextlevelpanel.site` must land in Grace's portal
  * without typing a church name. The host therefore has to be read carefully —
  * behind a proxy or Cloudflare the request URL still says `localhost`, so the
  * forwarded host comes first and the URL is only the last resort.
  */
 
-/** Hosts that belong to the platform itself rather than to any one church. */
-export const PLATFORM_ROOT_DOMAINS = ["ccos.app", "lovable.app", "localhost", "127.0.0.1"];
+import {
+  churchSubdomainSuffix,
+  platformRootDomains,
+} from "./platform-domain";
 
-/** The free subdomain every church gets, e.g. `grace.ccos.app`. */
-export const CHURCH_SUBDOMAIN_SUFFIX = ".ccos.app";
+/** Hosts that belong to the platform itself rather than to any one church. */
+export const PLATFORM_ROOT_DOMAINS = platformRootDomains();
+
+/** The free subdomain every church gets, e.g. `grace.nextlevelpanel.site`. */
+export const CHURCH_SUBDOMAIN_SUFFIX = churchSubdomainSuffix();
 
 /**
  * Lowercase a host, drop the protocol, the port, the path and any trailing dot.
@@ -45,7 +50,7 @@ export type HostResolution = {
   rawHost: string;
   /** The platform console or marketing site, not a church portal. */
   isPlatformRoot: boolean;
-  /** The `<slug>` of `<slug>.ccos.app`, when the request used a free subdomain. */
+  /** The `<slug>` of `<slug>.<platform domain>`, when the request used a free subdomain. */
   subdomainSlug: string | null;
   /** The custom domain the request used, when it was a church's own domain. */
   customDomain: string | null;
@@ -62,7 +67,7 @@ export function extractHost(input: HostInput): HostResolution {
 
   const isSubdomain = rawHost.endsWith(CHURCH_SUBDOMAIN_SUFFIX) && rawHost !== CHURCH_SUBDOMAIN_SUFFIX.slice(1);
   const subdomainSlug = isSubdomain ? rawHost.slice(0, -CHURCH_SUBDOMAIN_SUFFIX.length) : null;
-  // A `<slug>.ccos.app` host is also "on the platform's domain", but it names a
+  // A church subdomain host is also "on the platform's domain", but it names a
   // church, so it is deliberately not treated as the platform root.
   const isPlatformRoot = !isSubdomain && isPlatformHost(rawHost);
   const customDomain = !isSubdomain && !isPlatformRoot ? rawHost : null;

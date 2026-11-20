@@ -8,7 +8,7 @@
 //
 // Server only. Credentials come from the environment, never from the database:
 //   CLOUDFLARE_API_TOKEN   token with Zone:SSL and Zone:Zone Settings access
-//   CLOUDFLARE_ZONE_ID     the zone id of the platform edge zone (ccos.app)
+//   CLOUDFLARE_ZONE_ID     the zone id of the platform edge zone (PLATFORM_DOMAIN)
 //   CLOUDFLARE_EDGE_TARGET optional, CNAME target shown to churches
 //
 // With no credentials the module reports `enabled: false` and the console falls
@@ -16,6 +16,7 @@
 // nothing is created at the edge.
 
 import { asDnsStatus, asSslStatus, type DnsStatus, type SslStatus } from "./domain-status";
+import { edgeTargetDefault } from "./platform-domain";
 
 const API = "https://api.cloudflare.com/client/v4";
 
@@ -29,7 +30,7 @@ export type EdgeConfig = {
 export function edgeConfig(): EdgeConfig {
   const token = process.env["CLOUDFLARE_API_TOKEN"]?.trim();
   const zoneId = process.env["CLOUDFLARE_ZONE_ID"]?.trim();
-  const edgeTarget = process.env["CLOUDFLARE_EDGE_TARGET"]?.trim() || "edge.ccos.app";
+  const edgeTarget = process.env["CLOUDFLARE_EDGE_TARGET"]?.trim() || edgeTargetDefault();
   return {
     enabled: Boolean(token && zoneId),
     zoneId: zoneId ?? null,

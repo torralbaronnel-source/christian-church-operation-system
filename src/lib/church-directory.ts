@@ -4,6 +4,7 @@
 // pure helpers, so a real select from the `churches` table can replace this later
 // without touching the UI. Nothing here talks to the database.
 
+import { edgeTargetDefault, platformDomain } from "./platform-domain";
 import { moduleCatalog } from "./roles-directory";
 
 export type ChurchStatus = "active" | "pending" | "suspended";
@@ -65,8 +66,8 @@ export type ChurchPatch = Omit<
   faviconUrl?: string | null;
 };
 
-/** Subdomain suffix every church gets for free: <slug>.ccos.app */
-export const SUBDOMAIN_SUFFIX = "ccos.app";
+/** Subdomain suffix every church gets for free: <slug>.nextlevelpanel.site */
+export const SUBDOMAIN_SUFFIX = platformDomain();
 
 export const DEFAULT_PRIMARY_COLOR = "#172B4D";
 export const DEFAULT_ACCENT_COLOR = "#315EAB";
@@ -103,7 +104,7 @@ export function domainsFor(church: Pick<ChurchRecord, "slug" | "customDomain">):
 
 /**
  * Host detection: which church does a visited hostname belong to?
- * `<slug>.ccos.app` and any custom domain both resolve to their church.
+ * `<slug>.<platform domain>` and any custom domain both resolve to their church.
  */
 export function churchForHostname(churches: ChurchRecord[], hostname: string): ChurchRecord | null {
   const host = hostname.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
@@ -133,7 +134,7 @@ export const defaultChurchRoles = ["Senior Pastor", "Church Admin", "Ministry Le
 /** DNS instructions shown to the church. Target is the edge host churches point at. */
 export function dnsRecordsFor(
   church: Pick<ChurchRecord, "slug" | "customDomain">,
-  target = "edge.ccos.app",
+  target = edgeTargetDefault(),
 ) {
   const records = [
     { type: "CNAME", host: subdomainFor(church), target, purpose: "Free subdomain" },

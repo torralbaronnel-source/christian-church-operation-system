@@ -85,7 +85,7 @@ authApi.get("/domain", async c => {
     return c.json(church ? { ...church, enabledModules: parseEnabledModules(church.enabledModules) } : null);
   }
 
-  // A free `<slug>.ccos.app` subdomain resolves by slug, so no church name is typed.
+  // A free `<slug>.<platform domain>` subdomain resolves by slug, so no church name is typed.
   const [church] = await db.select(brand).from(churches).where(and(eq(churches.slug, host.subdomainSlug ?? ""), eq(churches.status, "active")));
   return c.json(church ? { ...church, enabledModules: parseEnabledModules(church.enabledModules) } : null);
 });
