@@ -6,7 +6,7 @@ import { getDb } from "@/lib/db.server";
 import { churchAuthSessions, churchAuthThrottle, churches, people, platformUsers } from "@/lib/schema";
 import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, sameOrigin, type AuthState } from "@/lib/auth-directory";
 import { authenticatePassword } from "@/lib/workos.server";
-import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles, resolveIdentity, sessionCookieName, verifyChurchSession } from "@/lib/auth-session.server";
+import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles, resolveIdentity, sessionCookieName, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 import { platformOwnerMatrix } from "@/features/permissions/permissions-directory";
 import { writeAudit } from "@/features/audit-log/audit.server";
@@ -39,7 +39,18 @@ async function claimsOf(c: { req: { header: (name: string) => string | undefined
 authApi.use("/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
 authApi.onError((_error, c) => c.json({ error: "Sign-in is temporarily unavailable. Please try again." }, 503));
 const generic = "Invalid email, password, or church access.";
-const cookie = (secure: boolean) => ({ httpOnly: true, secure, sameSite: "Lax" as const, path: "/" });
+
+/**
+ * Cookie flags for a session.
+ *
+ * Behind a reverse proxy the request reaches us over plain http even when the
+ * visitor is on https, so the forwarded protocol has to be believed. On https
+ * the cookie must be `SameSite=None; Secure` for an embedded preview to keep it.
+ */
+function cookieOptions(c: { req: { url: string; header: (name: string) => string | undefined } }) {
+  const isHttps = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim() === "https" || new URL(c.req.url).protocol === "https:";
+  return { httpOnly: true, secure: isHttps, sameSite: (isHttps ? "None" : "Lax") as "None" | "Lax", path: "/" };
+}
 async function digest(value: string) { return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))).map(b => b.toString(16).padStart(2, "0")).join(""); }
 async function limited(id: string) {
   const db = await getDb(); const now = Math.floor(Date.now() / 1000);
@@ -100,11 +111,13 @@ authApi.post("/login", async c => {
     if (!person.workosUserId) await db.update(people).set({ workosUserId: user.id }).where(and(eq(people.id, person.id), eq(people.churchId, churchId)));
     sessionToken = await issueChurchSession({ kind: "person", record: { ...person, workosUserId: user.id } });
   }
-  setCookie(c, sessionCookieName, sessionToken, { ...cookie(new URL(c.req.url).protocol === "https:"), maxAge: SESSION_SECONDS });
+  setCookie(c, sessionCookieName, sessionToken, { ...cookieOptions(c), maxAge: SESSION_SECONDS });
   await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, throttleId));
   await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, ipId));
   await writeAudit({ actor: operator?.id ?? person?.id ?? "unknown", action: "create", entity: "auth_session", entityId: operator?.id ?? person?.id ?? "unknown", churchId, summary: `${operator ? `${operator.fullName} (Platform Owner)` : person?.fullName ?? "Someone"} signed in` }).catch(() => undefined);
-  return c.json({ ok: true });
+  // The token is returned as well as set as a cookie: a blocked cookie in an
+  // embedded preview still leaves the client a usable session.
+  return c.json({ ok: true, token: sessionToken });
 });
 
 /**
@@ -115,7 +128,7 @@ authApi.post("/login", async c => {
 authApi.get("/me", async c => {
   c.header("Cache-Control", "no-store");
   const churchId = c.req.query("churchId") ?? c.req.header("x-ccos-church") ?? undefined;
-  const session = await verifyChurchSession(getCookie(c, sessionCookieName));
+  const session = await verifyChurchSession(sessionTokenFrom(c.req.raw));
 
   if (session) {
     const { church, person } = session;
@@ -154,8 +167,8 @@ authApi.get("/me", async c => {
 
 authApi.post("/logout", async c => {
   if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
-  const session = await verifyChurchSession(getCookie(c, sessionCookieName));
+  const session = await verifyChurchSession(sessionTokenFrom(c.req.raw));
   if (session) { const db = await getDb(); await db.delete(churchAuthSessions).where(and(eq(churchAuthSessions.id, session.claims.jti), eq(churchAuthSessions.churchId, session.claims.churchId))); await writeAudit({ actor: session.person.id, action: "delete", entity: "auth_session", entityId: session.person.id, churchId: session.church.id, summary: `${session.person.fullName} signed out` }).catch(() => undefined); }
-  deleteCookie(c, sessionCookieName, cookie(new URL(c.req.url).protocol === "https:"));
+  deleteCookie(c, sessionCookieName, cookieOptions(c));
   return c.json({ ok: true });
 });

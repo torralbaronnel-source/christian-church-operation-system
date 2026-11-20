@@ -5,7 +5,7 @@ import { z } from "zod";
 import { Church, ArrowRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { authRequest, churchBrandQuery } from "@/lib/auth-query";
+import { authRequest, churchBrandQuery, clearSessionToken, setSessionToken } from "@/lib/auth-query";
 import { applyChurchTheme } from "@/lib/church-theme";
 import type { ChurchBrand } from "@/lib/auth-directory";
 
@@ -25,7 +25,7 @@ function Login() {
     event.preventDefault(); setError("");
     if (!church) { if (churchInput.trim()) void navigate({ to: "/login", search: { church: churchInput.trim().toLowerCase() } }); return; }
     setBusy(true);
-    try { await authRequest("login", { method: "POST", body: JSON.stringify({ churchId: church.id, email, password }) }); cache.clear(); window.location.assign("/"); }
+    try { const result = await authRequest<{ ok: boolean; token?: string }>("login", { method: "POST", body: JSON.stringify({ churchId: church.id, email, password }) }); if (result.token) setSessionToken(result.token); else clearSessionToken(); cache.clear(); window.location.assign("/"); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not sign in."); setPassword(""); }
     finally { setBusy(false); }
   }

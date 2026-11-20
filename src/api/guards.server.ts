@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
-import { getRequestHeader, getCookie as getServerCookie } from "@tanstack/react-start/server";
+import { getRequest, getRequestHeader, getCookie as getServerCookie } from "@tanstack/react-start/server";
 import { devCookieName, hasDevSession } from "@/lib/dev-access.server";
-import { requireAction, sessionCookieName, verifyChurchSession } from "@/lib/auth-session.server";
+import { requireAction, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
 import type { PermissionAction } from "@/features/permissions/permissions-directory";
 
 // Server-side guards for the operational actions (approve, verify,
@@ -18,13 +18,13 @@ export async function authorize(input: {
   resource: string;
   action: PermissionAction;
   devCookie?: string | undefined;
-  sessionCookie?: string | undefined;
+  sessionToken?: string | null | undefined;
 }): Promise<Decision> {
   if (await hasDevSession(input.devCookie)) return { allowed: true };
   // A signed-in church session is the strongest identity available here. A
   // Platform Owner session holds root access; a tenant session is judged by the
   // grants of the person it belongs to. Neither is ever taken from the browser.
-  const session = await verifyChurchSession(input.sessionCookie);
+  const session = await verifyChurchSession(input.sessionToken ?? undefined);
   if (session) {
     if (input.churchId && session.church.id !== input.churchId) return { allowed: false, error: `You may not ${input.action} ${input.resource}.`, reason: "Cross-church access denied." };
     if (session.isPlatform) {
@@ -47,15 +47,16 @@ export async function authorize(input: {
   return { allowed: false, error: `You may not ${input.action} ${input.resource}.`, reason: decision.reason };
 }
 
-/** The actor named by a Hono request: header first, then a signed-in session. */
+/** The actor named by a Hono request. */
 export function actorOf(c: { req: { header: (name: string) => string | undefined } }) {
   return c.req.header("x-ccos-actor") ?? undefined;
 }
 
 /**
  * The same guard, called from inside a TanStack server function. It reads the
- * acting identity and the developer-console cookie straight from the incoming
- * request, so a module never has to trust a value sent by the browser.
+ * acting identity and the session token straight from the incoming request —
+ * cookie or Authorization header — so a module never has to trust a value
+ * sent by the browser.
  */
 export async function authorizeRequest(input: {
   churchId?: string | null | undefined;
@@ -65,17 +66,17 @@ export async function authorizeRequest(input: {
 }): Promise<Decision> {
   let devCookie: string | undefined;
   let actorEmail: string | null | undefined;
-  let sessionCookie: string | undefined;
+  let sessionToken: string | null = null;
   try {
     devCookie = getServerCookie(devCookieName);
-    sessionCookie = getServerCookie(sessionCookieName);
+    sessionToken = sessionTokenFrom(getRequest());
     actorEmail = getRequestHeader("x-ccos-actor");
   } catch {
     devCookie = undefined;
-    sessionCookie = undefined;
+    sessionToken = null;
     actorEmail = undefined;
   }
-  return authorize({ ...input, devCookie, sessionCookie, actorEmail });
+  return authorize({ ...input, devCookie, sessionToken, actorEmail });
 }
 
 export const guardApi = new Hono();
@@ -91,7 +92,7 @@ guardApi.get("/check", async (c) => {
     resource,
     action,
     devCookie: getCookie(c, devCookieName),
-    sessionCookie: getCookie(c, sessionCookieName),
+    sessionToken: sessionTokenFrom(c.req.raw),
   });
   return decision.allowed ? c.json({ allowed: true }) : c.json(decision, 403);
 });

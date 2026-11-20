@@ -45,7 +45,7 @@ function platformSessionPerson(operator: typeof platformUsers.$inferSelect, chur
   return { id: operator.id, churchId, workosUserId: operator.workosUserId, email: operator.email, fullName: operator.fullName, title: platformRoleLabels[role], roleSlug: platformRoleSlugs[role], status: "active", platformRole: role };
 }
 
-export async function verifyChurchSession(token?: string) {
+export async function verifyChurchSession(token?: string | null) {
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, key(), { issuer: "ccos", audience: "church-portal", algorithms: ["HS256"] });
@@ -63,8 +63,46 @@ export async function verifyChurchSession(token?: string) {
     return person ? { claims, person: person as SessionPerson, church, isPlatform: false as const } : null;
   } catch { return null; }
 }
+// ---------------------------------------------------------------------------
+// Token transport.
+//
+// An embedded preview on another site is a third-party context, so browsers can
+// drop our SameSite=Lax cookie from same-origin fetches made there. The session
+// token therefore travels on two channels: the HttpOnly cookie and an
+// `Authorization: Bearer` (or `x-ccos-session`) header. Both are checked, in
+// that order, so a blocked cookie can never look like a signed-out user.
+// ---------------------------------------------------------------------------
+
+/** The request in flight, if the server runtime has one. */
+function candidateRequest(): Request | null {
+  try {
+    return getRequest();
+  } catch {
+    return null;
+  }
+}
+
+/** The session token from a request: cookie first, then header. */
+export function sessionTokenFrom(request?: Request | null) {
+  let cookieToken: string | undefined;
+  try {
+    cookieToken = getCookie(sessionCookieName);
+  } catch {
+    // Outside an in-flight request there is no cookie jar to read.
+    cookieToken = undefined;
+  }
+  if (cookieToken) return cookieToken;
+  const headers = request?.headers ?? null;
+  if (!headers) return null;
+  const authorization = headers.get("authorization") ?? "";
+  const bearer = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (bearer) return bearer.trim();
+  const custom = headers.get("x-ccos-session");
+  return custom?.trim() || null;
+}
+
 export async function requestIdentity() {
-  const session = await verifyChurchSession(getCookie(sessionCookieName));
+  const session = await verifyChurchSession(sessionTokenFrom(candidateRequest()));
   if (session) return { session, developer: false };
   return { session: null, developer: await hasDevSession(getCookie(devCookieName)) };
 }
@@ -136,7 +174,6 @@ export type SessionIdentity =
 export type ActionDecision = { allowed: boolean; reason: string };
 
 const baseEmail = (email: string | null | undefined) => email?.trim().toLowerCase() ?? "";
-
 /** The platform operator behind a WorkOS user id or email, if any. */
 export async function findPlatformUser(input: { workosUserId?: string | null | undefined; email?: string | null | undefined }) {
   const db = await getDb();

@@ -25,7 +25,7 @@ import { financeSections } from "@/lib/finance-sections";
 import { accountCard, displayTitle, profileInitials, type AccountProfile } from "@/features/account/account-directory";
 import { getAccountProfileFn } from "@/features/account/account.functions";
 import { useActiveChurch } from "@/lib/active-church";
-import { authRequest, useAuth } from "@/lib/auth-query";
+import { authRequest, clearSessionToken, useAuth } from "@/lib/auth-query";
 import { useQueryClient } from "@tanstack/react-query";
 
 type FixedRoute = "/" | "/events" | "/members" | "/certificates" | "/users-roles" | "/settings";
@@ -198,7 +198,7 @@ function Navigation({
 
 export function AppShell({ children }: { children: ReactNode }) {
   const auth = useAuth(); const cache = useQueryClient();
-  async function logout() { await authRequest("logout", { method: "POST" }); cache.clear(); window.location.assign(auth.authenticated ? `/login?church=${encodeURIComponent(auth.user.church.slug)}` : "/login"); }
+  async function logout() { await authRequest("logout", { method: "POST" }).catch(() => undefined); clearSessionToken(); cache.clear(); window.location.assign(auth.authenticated ? `/login?church=${encodeURIComponent(auth.user.church.slug)}` : "/login"); }
   const [collapsed, setCollapsed] = useState(false);
   const [ministriesOpen, setMinistriesOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);

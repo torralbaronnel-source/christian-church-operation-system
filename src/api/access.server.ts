@@ -3,14 +3,14 @@ import { getCookie } from "hono/cookie";
 import { devCookieName, hasDevSession } from "@/lib/dev-access.server";
 import { accessWorkspace, effectivePersonAccess, saveAccessRole, savePersonAccess } from "@/features/permissions/permissions.server";
 import { savePersonAccessSchema, saveRoleSchema } from "@/features/permissions/permissions-directory";
-import { sessionCookieName, verifyChurchSession } from "@/lib/auth-session.server";
+import { sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
 import { sameOrigin } from "@/lib/auth-directory";
 
 export const accessApi = new Hono<{ Variables: { actor: string; platform: boolean; personId: string } }>();
 accessApi.use("/*", async (c, next) => {
   c.header("Cache-Control", "no-store");
   if (c.req.method !== "GET" && !sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
-  const session = await verifyChurchSession(getCookie(c, sessionCookieName));
+  const session = await verifyChurchSession(sessionTokenFrom(c.req.raw));
   if (session) {
     if (session.church.id !== c.req.param("churchId")) return c.json({ error: "Cross-church access denied." }, 403);
     // A Platform Owner holds no tenant role row, so the tenant grant check
