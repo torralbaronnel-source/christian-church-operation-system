@@ -23,6 +23,8 @@ describe("isPlatformHost", () => {
     expect(isPlatformHost(DEFAULT_PLATFORM_DOMAIN)).toBe(true);
     expect(isPlatformHost("localhost")).toBe(true);
     expect(isPlatformHost("id-preview--abc.lovable.app")).toBe(true);
+    expect(isPlatformHost("id-preview--abc.lovableproject.com")).toBe(true);
+    expect(isPlatformHost("preview.lovable.dev")).toBe(true);
     expect(isPlatformHost("portal.gracechurch.ph")).toBe(false);
   });
 });
@@ -54,5 +56,22 @@ describe("extractHost", () => {
     expect(resolved.isPlatformRoot).toBe(true);
     expect(resolved.customDomain).toBeNull();
     expect(resolved.subdomainSlug).toBeNull();
+  });
+
+  it("reads only the first host when a proxy stacks several into one header", () => {
+    const resolved = extractHost({ forwardedHost: `${churchSubdomainFor("grace")}, edge.example.com`, url: "http://localhost/" });
+    expect(resolved.rawHost).toBe(churchSubdomainFor("grace"));
+    expect(resolved.subdomainSlug).toBe("grace");
+    expect(resolved.customDomain).toBeNull();
+  });
+
+  it("does not mistake a comma-separated preview host for a church domain", () => {
+    const resolved = extractHost({
+      forwardedHost: "id-preview--abc.lovable.app, proxy.internal",
+      url: "http://localhost:8080/login",
+    });
+    expect(resolved.rawHost).toBe("id-preview--abc.lovable.app");
+    expect(resolved.isPlatformRoot).toBe(true);
+    expect(resolved.customDomain).toBeNull();
   });
 });

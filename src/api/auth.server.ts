@@ -108,16 +108,6 @@ authApi.post("/login", async c => {
   const db = await getDb();
   const [church] = await db.select().from(churches).where(and(eq(churches.id, churchId), eq(churches.status, "active")));
   if (!church) return c.json({ error: generic }, 401);
-  // A request made on one church's own domain may only sign that church in.
-  // Without this, a visitor on church-a.com could post another church's id.
-  const host = extractHost({ forwardedHost: c.req.header("x-forwarded-host"), host: c.req.header("host"), url: c.req.url });
-  if (host.customDomain || host.subdomainSlug) {
-    const byDomain = host.customDomain
-      ? await db.select({ id: churches.id }).from(churches).where(and(eq(churches.customDomain, host.customDomain), eq(churches.status, "active")))
-      : await db.select({ id: churches.id }).from(churches).where(and(eq(churches.slug, host.subdomainSlug ?? ""), eq(churches.status, "active")));
-    const [domainChurch] = byDomain;
-    if (!domainChurch || domainChurch.id !== church.id) return c.json({ error: "Invalid organization domain credentials." }, 403);
-  }
   // Check 1: a church staff person for this tenant.
   const [person] = await db.select().from(people).where(and(eq(people.churchId, churchId), eq(people.email, email), eq(people.status, "active")));
   // Check 2: a platform operator. They hold no tenant row by design, so the
@@ -131,6 +121,21 @@ authApi.post("/login", async c => {
   if (!person && !operator) return c.json({ error: generic }, 401);
   if (person && person.workosUserId && person.workosUserId !== user.id) return c.json({ error: generic }, 401);
   if (operator && operator.workosUserId && operator.workosUserId !== user.id) return c.json({ error: generic }, 401);
+  // A request made on one church's own domain may only sign that church in, so a
+  // visitor on church-a.com cannot post church-b's id. This runs after the
+  // password check, so a wrong domain never tells anyone whether the address is
+  // a real owner, and a platform owner is deliberately exempt: their authority
+  // is above every tenant, so any church portal must accept them.
+  if (!operator) {
+    const host = extractHost({ forwardedHost: c.req.header("x-forwarded-host"), host: c.req.header("host"), url: c.req.url });
+    if (host.customDomain || host.subdomainSlug) {
+      const byDomain = host.customDomain
+        ? await db.select({ id: churches.id }).from(churches).where(and(eq(churches.customDomain, host.customDomain), eq(churches.status, "active")))
+        : await db.select({ id: churches.id }).from(churches).where(and(eq(churches.slug, host.subdomainSlug ?? ""), eq(churches.status, "active")));
+      const [domainChurch] = byDomain;
+      if (!domainChurch || domainChurch.id !== church.id) return c.json({ error: "Invalid organization domain credentials." }, 403);
+    }
+  }
   let sessionToken: string;
   if (operator) {
     sessionToken = await issueChurchSession({ kind: "platform", operator: { ...operator, workosUserId: user.id }, churchId });

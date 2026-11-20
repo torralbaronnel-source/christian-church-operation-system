@@ -14,7 +14,13 @@
 export const DEFAULT_PLATFORM_DOMAIN = "nextlevelpanel.site";
 
 /** Hosts that belong to the platform itself rather than to any one church. */
-const EXTRA_PLATFORM_HOSTS = ["lovable.app", "localhost", "127.0.0.1"];
+const EXTRA_PLATFORM_HOSTS = [
+  "lovable.app",
+  "lovable.dev",
+  "lovableproject.com",
+  "localhost",
+  "127.0.0.1",
+];
 
 /**
  * Environment values, whichever runtime we are in: the server has `process.env`,

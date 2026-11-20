@@ -56,9 +56,25 @@ export type HostResolution = {
   customDomain: string | null;
 };
 
+/**
+ * Where a proxy may stack several hosts into one header, only the first is the
+ * one the visitor actually used; the rest are hops on the way in.
+ */
+function firstHost(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const first = raw.split(",")[0];
+  const trimmed = first?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
 /** Work out which of the three entry modes — custom domain, subdomain, platform root — this request used. */
 export function extractHost(input: HostInput): HostResolution {
-  const rawHost = normalizeDomain(input.forwardedHost ?? input.host ?? new URL(input.url).hostname);
+  // `X-Forwarded-Host` can arrive as `portal.gracechurch.ph, edge.example.com`,
+  // so it is split before anything else; reading the whole string would invent
+  // a host that no church owns and lock a visitor out of their own portal.
+  const rawHost = normalizeDomain(
+    firstHost(input.forwardedHost) ?? firstHost(input.host) ?? new URL(input.url).hostname,
+  );
 
   if (!rawHost) {
     // No usable host means no tenant can be derived; treat it as the platform.
