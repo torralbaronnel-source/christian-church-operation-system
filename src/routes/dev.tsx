@@ -252,9 +252,10 @@ function DevConsole() {
         </p>
       )}
 
-      <fieldset disabled={!canWrite} className="min-w-0 border-0 p-0 disabled:opacity-80">
+
       {section === "overview" && (
         <OverviewSection
+          readOnly={!canWrite}
           churches={churches}
           onSection={(next) => goTo(next as DevSection)}
           onSelect={(churchId) => patchSearch({ section: "churches", church: churchId })}
@@ -264,6 +265,7 @@ function DevConsole() {
 
       {section === "churches" && (
         <ChurchesSection
+          readOnly={!canWrite}
           churches={churches}
           search={search}
           onSearch={patchSearch}
@@ -275,6 +277,7 @@ function DevConsole() {
 
       {section === "admins" && (
         <AdminsSection
+          readOnly={!canWrite}
           churches={churches}
           search={search}
           onOpen={(churchId) => patchSearch({ section: "churches", church: churchId })}
@@ -284,6 +287,8 @@ function DevConsole() {
 
       {section === "people" && people && (
         <PeopleDesk
+          canDelete={canPlatform(staff.platformRole, "delete")}
+          readOnly={!canWrite}
           people={people}
           churches={churches}
           search={search}
@@ -300,6 +305,7 @@ function DevConsole() {
 
       {section === "domains" && (
         <DomainsSection
+          readOnly={!canWrite}
           churches={churches}
           selectedId={search.church}
           onSelect={(churchId) => patchSearch({ church: churchId })}
@@ -309,6 +315,7 @@ function DevConsole() {
 
       {section === "themes" && (
         <ThemesSection
+          readOnly={!canWrite}
           churches={churches}
           selectedId={search.church}
           onSelect={(churchId) => patchSearch({ church: churchId })}
@@ -317,6 +324,7 @@ function DevConsole() {
       )}
 
       <ChurchDetail
+          readOnly={!canWrite}
         church={section === "churches" ? selected : null}
         onClose={() => patchSearch({ church: "" })}
         onUpdate={updateChurch}
@@ -335,7 +343,7 @@ function DevConsole() {
         onClose={() => setInviteFor(null)}
         onInvite={inviteAdmin}
       />
-      </fieldset>
+
       {section === "overview" && staff.platformRole === "owner" && <PlatformStaffPanel />}
     </DevShell>
   );

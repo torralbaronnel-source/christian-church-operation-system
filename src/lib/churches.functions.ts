@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { writeAudit } from "@/features/audit-log/audit.server";
 import { requireDevAccess } from "./dev-access.server";
 import { type ChurchRecord, type ChurchStatus } from "./church-directory";
 import {
@@ -40,7 +41,7 @@ const createInput = z.object({
 
 export const createChurchFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => createInput.parse(data))
-  .handler(async ({ data }): Promise<ChurchResult> => { await requireDevAccess(); return createChurch(data); });
+  .handler(async ({ data }): Promise<ChurchResult> => { await requireDevAccess(); return auditChurch(await createChurch(data), "create", "Provisioned church"); });
 
 const updateInput = z.object({
   id: z.string().min(1),
@@ -60,7 +61,7 @@ export const updateChurchFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => updateInput.parse(data))
   .handler(
     async ({ data }): Promise<ChurchResult> => {
-      await requireDevAccess(); return updateChurch(data.id, data.changes as ChurchChange);
+      await requireDevAccess(); return auditChurch(await updateChurch(data.id, data.changes as ChurchChange), "update", "Updated church settings");
     },
   );
 
@@ -71,16 +72,21 @@ export const inviteChurchAdminFn = createServerFn({ method: "POST" })
     z.object({ churchId: z.string().min(1), admin: adminInput }).parse(data),
   )
   .handler(async ({ data }): Promise<ChurchResult> => {
-    await requireDevAccess(); return inviteChurchAdmin(data.churchId, data.admin);
+    await requireDevAccess(); return auditChurch(await inviteChurchAdmin(data.churchId, data.admin), "create", "Invited church administrator");
   },
   );
 
 /** Re-check a church's domain: provider verdict + live DNS, then save it. */
 export const checkChurchDomainFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => z.object({ id: z.string().min(1) }).parse(data))
-  .handler(async ({ data }): Promise<ChurchResult> => { await requireDevAccess(); return checkChurchDomain(data.id); });
+  .handler(async ({ data }): Promise<ChurchResult> => { await requireDevAccess(); return auditChurch(await checkChurchDomain(data.id), "update", "Checked church domain"); });
 
 /** Provider mode, edge target and what DNS currently says — for the Domain tab. */
 export const domainReportFn = createServerFn({ method: "GET" })
   .inputValidator((data: unknown) => z.object({ id: z.string().min(1) }).parse(data))
   .handler(async ({ data }): Promise<DomainReport | null> => { await requireDevAccess("read"); return domainReportFor(data.id); });
+
+async function auditChurch(result: ChurchResult, action: "create" | "update", summary: string): Promise<ChurchResult> {
+  if (result.ok) await writeAudit({ action, entity: "church", entityId: result.church.id, churchId: result.church.id, summary: `${summary}: ${result.church.name}` }).catch(() => undefined);
+  return result;
+}

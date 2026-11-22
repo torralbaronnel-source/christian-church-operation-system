@@ -40,6 +40,8 @@ export function PeopleDesk({
   onCreate,
   onUpdate,
   onDelete,
+  readOnly = false,
+  canDelete = true,
 }: {
   people: PersonRecord[];
   churches: ChurchRecord[];
@@ -48,6 +50,8 @@ export function PeopleDesk({
   onCreate: (input: PersonInput) => Promise<PeopleActionResult>;
   onUpdate: (id: string, changes: PersonChange) => Promise<PeopleActionResult>;
   onDelete: (id: string) => Promise<PeopleActionResult>;
+  readOnly?: boolean;
+  canDelete?: boolean;
 }) {
   const [editing, setEditing] = useState<PersonRecord | null>(null);
   const [creating, setCreating] = useState(false);
@@ -70,7 +74,7 @@ export function PeopleDesk({
         title="People Desk"
         description="Admins, pastors, staff and volunteers across every church. Credentials stay in WorkOS — this list holds roles and status only."
         actions={
-          <Button size="sm" className="h-8 text-[11px]" onClick={() => setCreating(true)}>
+          <Button size="sm" className="h-8 text-[11px]" onClick={() => setCreating(true)} disabled={readOnly}>
             <Plus className="mr-1.5 h-3.5 w-3.5" />
             Add person
           </Button>
@@ -157,7 +161,7 @@ export function PeopleDesk({
             }
             action={
               people.length === 0 ? (
-                <Button size="sm" className="h-8 text-[11px]" onClick={() => setCreating(true)}>
+                <Button size="sm" className="h-8 text-[11px]" onClick={() => setCreating(true)} disabled={readOnly}>
                   <Plus className="mr-1.5 h-3.5 w-3.5" />
                   Add person
                 </Button>
@@ -203,11 +207,11 @@ export function PeopleDesk({
                     </td>
                     <td className="px-4 py-2">
                       <div className="flex items-center justify-end gap-1">
-                        <RowAction onClick={() => setEditing(person)}>
+                        <RowAction disabled={readOnly} onClick={() => setEditing(person)}>
                           <Pencil className="mr-1 h-3 w-3" />
                           Edit
                         </RowAction>
-                        <RowAction onClick={() => void onDelete(person.id)}>
+                        <RowAction disabled={!canDelete} onClick={() => void onDelete(person.id)}>
                           <Trash2 className="mr-1 h-3 w-3" />
                           Delete
                         </RowAction>
@@ -231,6 +235,7 @@ export function PeopleDesk({
                 variant="outline"
                 size="sm"
                 className="h-7 text-[10px]"
+                disabled={readOnly}
                 onClick={() => setEditing(selected)}
               >
                 <Pencil className="mr-1 h-3 w-3" />
@@ -258,7 +263,7 @@ export function PeopleDesk({
             <Detail label="WorkOS user" value={selected.workosUserId ?? "Not linked yet"} mono />
             <Detail label="Notes" value={selected.notes ?? "—"} />
           </dl>
-          <div className="mt-4 border-t pt-4"><AccessWorkspace key={selected.id} churchId={selected.churchId} personId={selected.id} /></div>
+          <div className="mt-4 border-t pt-4"><fieldset disabled={readOnly}><AccessWorkspace key={selected.id} churchId={selected.churchId} personId={selected.id} /></fieldset></div>
         </Panel>
       )}
 

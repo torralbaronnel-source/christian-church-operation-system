@@ -102,10 +102,10 @@ export function sessionTokenFrom(request?: Request | null) {
 }
 
 export async function requestIdentity() {
-  const session = await verifyChurchSession(sessionTokenFrom(candidateRequest()));
-  if (session) return { session, developer: false };
   const platformStaff = await getDevStaff(getCookie(devCookieName));
-  return { session: null, developer: Boolean(platformStaff), platformStaff };
+  if (platformStaff) return { session: null, developer: true, platformStaff };
+  const session = await verifyChurchSession(sessionTokenFrom(candidateRequest()));
+  return { session, developer: false, platformStaff: null };
 }
 export async function requirePortalAccess(churchId: string | null | undefined, resource: string, action: PermissionAction) {
   const identity = await requestIdentity();

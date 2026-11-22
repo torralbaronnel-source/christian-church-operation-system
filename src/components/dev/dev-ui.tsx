@@ -183,9 +183,11 @@ export function Field({
 export function RowAction({
   children,
   onClick,
+  disabled = false,
 }: {
   children: React.ReactNode;
   onClick: () => void;
+  disabled?: boolean;
 }) {
   return (
     <Button
@@ -194,6 +196,7 @@ export function RowAction({
       size="sm"
       className="h-6 px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
       onClick={onClick}
+      disabled={disabled}
     >
       {children}
     </Button>
