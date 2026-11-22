@@ -21,7 +21,7 @@ export const provisionDefaultRolesFn = createServerFn({ method: "POST" })
 export const missingDefaultRolesFn = createServerFn({ method: "GET" })
   .inputValidator((data: unknown) => churchInput.parse(data))
   .handler(async ({ data }) => {
-    await requireDevAccess();
+    await requireDevAccess("read");
     const { missingDefaultRoles } = await import("./default-roles.server");
     return missingDefaultRoles(data.churchId);
   });

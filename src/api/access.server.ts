@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
-import { devCookieName, hasDevSession } from "@/lib/dev-access.server";
+import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { accessWorkspace, createCustomPermission, effectivePersonAccess, saveAccessRole, savePersonAccess } from "@/features/permissions/permissions.server";
 import { createResourceSchema, savePersonAccessSchema, saveRoleSchema } from "@/features/permissions/permissions-directory";
 import { sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
+import { canPlatform } from "@/lib/platform-access";
 import { sameOrigin } from "@/lib/auth-directory";
 
 export const accessApi = new Hono<{ Variables: { actor: string; platform: boolean; personId: string } }>();
@@ -31,7 +32,11 @@ accessApi.use("/:churchId/*", async (c, next) => {
     c.set("actor", personId); c.set("platform", false); c.set("personId", personId);
     return await next();
   }
-  if (await hasDevSession(getCookie(c, devCookieName))) { c.set("actor", "platform-admin"); c.set("platform", true); return await next(); }
+  const staff = await getDevStaff(getCookie(c, devCookieName));
+  if (staff) {
+    if (!canPlatform(staff.platformRole, c.req.method === "GET" ? "read" : "write")) return c.json({ error: "Permission denied." }, 403);
+    c.set("actor", `${staff.fullName} (${staff.id})`); c.set("platform", true); c.set("personId", staff.id); return await next();
+  }
   return c.json({ error: "Sign in to manage permissions." }, 401);
 });
 accessApi.get("/:churchId/access", async c => c.json(await accessWorkspace(c.req.param("churchId"))));

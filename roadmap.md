@@ -1,5 +1,10 @@
 # Roadmap
 
+## Current update — platform staff console
+- [ ] Replace the shared developer key with WorkOS staff sign-in and revocable platform sessions.
+- [ ] Enforce Owner/Admin/Moderator permissions and staff attribution across console operations.
+- [ ] Verify permission rules, sign-in handling, sign-out, and desktop/mobile presentation.
+
 ## Current update — church-branded authentication
 - [x] Add headless WorkOS password login and logout using existing church-scoped people records.
 - [x] Add signed, revocable sessions, same-origin protection, throttling, and strict Church ID checks.

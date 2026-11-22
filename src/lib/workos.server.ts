@@ -113,3 +113,8 @@ export async function authenticatePassword(email: string, password: string) {
     method: "POST", body: { client_id: clientId, client_secret: apiKey(), grant_type: "password", email, password },
   });
 }
+
+/** Locate an existing verified identity; never create a second WorkOS account. */
+export async function findWorkosStaff(email: string) {
+  return call<{ data: { id: string; email: string; email_verified: boolean; first_name?: string; last_name?: string }[] }>(`/user_management/users?email=${encodeURIComponent(email)}`, { method: 'GET' });
+}

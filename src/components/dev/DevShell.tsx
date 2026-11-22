@@ -1,7 +1,9 @@
+import { platformRoleLabels, type PlatformStaff } from "@/lib/platform-access";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   ArrowUpRight,
+  LogOut,
   Building2,
   Globe,
   History,
@@ -48,12 +50,16 @@ export function DevShell({
   onSearch,
   onNavigate,
   children,
+  staff,
+  onSignOut,
 }: {
   section: DevSection;
   search: DevSearch;
   onSearch: (query: string) => void;
   onNavigate: (section: DevSection) => void;
   children: React.ReactNode;
+  staff: PlatformStaff;
+  onSignOut: () => void;
 }) {
   const [navOpen, setNavOpen] = useState(false);
 
@@ -162,13 +168,11 @@ export function DevShell({
               )}
             </div>
             <div className="ml-auto flex items-center gap-2">
-              <span className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 sm:inline-flex">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
-                Production
-              </span>
-              <span className="hidden text-[10px] text-muted-foreground md:inline">
-                Platform level · CCOS
-              </span>
+              <div className="min-w-0 text-right">
+                <span className="block max-w-36 truncate text-xs font-medium">{staff.fullName}</span>
+                <span className="block text-[10px] text-muted-foreground">{platformRoleLabels[staff.platformRole]}</span>
+              </div>
+              <Button variant="ghost" size="icon" title="Sign out" aria-label="Sign out" onClick={onSignOut}><LogOut className="h-4 w-4" /></Button>
             </div>
           </div>
         </header>
@@ -188,7 +192,7 @@ function BrandBlock() {
       <span className="min-w-0">
         <span className="block truncate text-[12px] font-semibold leading-tight">CCOS Console</span>
         <span className="block text-[10px] uppercase tracking-wide text-muted-foreground">
-          Super admin
+          Platform staff
         </span>
       </span>
     </div>

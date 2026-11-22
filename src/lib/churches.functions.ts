@@ -20,7 +20,7 @@ import {
 // They only validate input; the database work stays in churches.server.ts.
 
 export const listChurchesFn = createServerFn({ method: "GET" }).handler(
-  async (): Promise<ChurchRecord[]> => { await requireDevAccess(); return listChurches(); },
+  async (): Promise<ChurchRecord[]> => { await requireDevAccess("read"); return listChurches(); },
 );
 
 const adminInput = z.object({
@@ -83,4 +83,4 @@ export const checkChurchDomainFn = createServerFn({ method: "POST" })
 /** Provider mode, edge target and what DNS currently says — for the Domain tab. */
 export const domainReportFn = createServerFn({ method: "GET" })
   .inputValidator((data: unknown) => z.object({ id: z.string().min(1) }).parse(data))
-  .handler(async ({ data }): Promise<DomainReport | null> => { await requireDevAccess(); return domainReportFor(data.id); });
+  .handler(async ({ data }): Promise<DomainReport | null> => { await requireDevAccess("read"); return domainReportFor(data.id); });
