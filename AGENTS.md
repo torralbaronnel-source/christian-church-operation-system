@@ -18,3 +18,4 @@
 - Church authentication uses headless WorkOS verification plus signed HttpOnly cookies backed by revocable Turso sessions; revalidate active person and church on every request and never trust browser role labels.
 - Existing module server-function adapters authorize through the shared session guard before domain helpers; every tenant read or write derives Church ID from the session, preventing legacy direct-call bypasses.
 - Account preferences use a church/person-scoped key and identity comes from the people row; the legacy owner preference row is only for authenticated platform developers.
+- Validate church session responses at the auth query boundary; route platform-only sessions to the developer console without creating tenant permissions, so incompatible identity payloads cannot crash or unlock the church shell.

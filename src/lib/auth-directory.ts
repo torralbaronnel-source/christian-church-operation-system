@@ -44,3 +44,34 @@ export type PlatformTier = "owner" | "admin" | "moderator";
 // portal hooks keep working. It is never written into any church's people table.
 export type SessionPerson = { id: string; churchId: string; workosUserId: string; email: string; fullName: string; title: string; roleSlug: string; status: string; platformRole?: PlatformTier };
 export type AuthState = { authenticated: false; developer?: boolean } | { authenticated: true; user: { id: string; churchId: string; email: string; name: string; title: string | null; role: string | null; roleSlug: string; platformRole?: PlatformTier | null; church: ChurchBrand; permissions: Record<string, Record<string, boolean>> } };
+
+const portalAuthSchema = z.discriminatedUnion("authenticated", [
+  z.object({ authenticated: z.literal(false), developer: z.boolean().optional() }),
+  z.object({ authenticated: z.literal(true), user: z.object({
+    id: z.string().min(1), churchId: z.string().min(1), email: z.string(), name: z.string(),
+    title: z.string().nullable(), role: z.string().nullable(), roleSlug: z.string(),
+    platformRole: z.enum(["owner", "admin", "moderator"]).nullable().optional(),
+    church: z.object({ id: z.string().min(1), slug: z.string().min(1), name: z.string(),
+      logoUrl: z.string().nullable(), faviconUrl: z.string().nullable(), primaryColor: z.string(),
+      accentColor: z.string(), enabledModules: z.array(z.string()).optional() }),
+    permissions: z.record(z.record(z.boolean())),
+  }) }),
+]);
+
+export class PlatformSessionError extends Error {
+  constructor() { super("Open the developer console to continue with your platform staff session."); }
+}
+
+/** Platform identities are not church users and must never receive synthetic tenant grants. */
+export function parsePortalAuthState(payload: unknown): AuthState {
+  if (payload && typeof payload === "object" && "authenticated" in payload && payload.authenticated === true && "tier" in payload && payload.tier === "platform") {
+    throw new PlatformSessionError();
+  }
+  const parsed = portalAuthSchema.safeParse(payload);
+  if (!parsed.success) throw new Error("Your church session is incomplete. Please sign in again.");
+  const state = parsed.data;
+  if (state.authenticated && state.user.churchId !== state.user.church.id) {
+    throw new Error("Your church session does not match this church. Please sign in again.");
+  }
+  return state as AuthState;
+}
