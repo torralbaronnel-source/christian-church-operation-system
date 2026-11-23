@@ -1,10 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
 import { PageHeader } from "@/components/AppShell";
-import { actingRoles } from "@/features/events/events-directory";
 import { EventsWorkspace } from "@/features/events/EventsWorkspace";
-import { RolePicker } from "@/features/events/events-ui";
-import { useAuth } from "@/lib/auth-query";
 
 export const Route = createFileRoute("/events")({
   head: () => ({
@@ -21,16 +17,13 @@ export const Route = createFileRoute("/events")({
 });
 
 function Page() {
-  const auth = useAuth();
-  // No auth session yet: the page asks which role is operating it, so the
-  // "Church Admin schedules, ushers check in" rules can be exercised.
-  const [role, setRole] = useState("church-admin");
+  // Scheduling rights are resolved on the server from the signed-in session. The
+  // page no longer asks a visitor which role they are acting as.
+  const role = "church-admin";
 
   return (
     <>
-      <PageHeader title="Events" subtitle="Schedule services and gatherings, and open the check-in desk.">
-        {!auth.authenticated && <RolePicker value={role} onChange={setRole} roles={actingRoles} />}
-      </PageHeader>
+      <PageHeader title="Events" subtitle="Schedule services and gatherings, and open the check-in desk." />
       <EventsWorkspace role={role} />
     </>
   );

@@ -1,11 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
 import { z } from "zod";
 import { PageHeader } from "@/components/AppShell";
-import { RolePicker } from "@/features/events/events-ui";
-import { actingRoles, lifecycleTabs } from "@/features/membership/membership-directory";
+import { lifecycleTabs } from "@/features/membership/membership-directory";
 import { MembershipWorkspace } from "@/features/membership/MembershipWorkspace";
-import { useAuth } from "@/lib/auth-query";
 
 // The household filter lives in the URL so the view can be shared and the back
 // button brings the same list back. `none` shows the people still unassigned.
@@ -39,19 +36,17 @@ export const Route = createFileRoute("/members")({
 });
 
 function Page() {
-  const auth = useAuth();
-  // No auth session yet: the page asks which role is operating it, so the
-  // membership RBAC matrix (pastoral notes, edit, archive) can be exercised.
-  const [role, setRole] = useState("church-admin");
+  // The role a record is read or written under always comes from the signed-in
+  // session on the server. The page no longer lets a visitor name a role: a
+  // picker there told bots which roles to claim, and the server ignored it.
+  const role = "church-admin";
 
   return (
     <>
       <PageHeader
         title="Church Membership"
         subtitle="Every soul under the church's care — each with a permanent number and QR pass."
-      >
-        {!auth.authenticated && <RolePicker value={role} onChange={setRole} roles={actingRoles} />}
-      </PageHeader>
+      />
       <MembershipWorkspace role={role} />
     </>
   );

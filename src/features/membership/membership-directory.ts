@@ -427,9 +427,9 @@ export function milestoneBadgeOf(member: MemberRecord): string {
 /* ── Permissions (RBAC matrix) ───────────────────────────────────────────── */
 
 /**
- * The roles offered in the "Acting as" picker. `deacon` and `general-staff` are
- * not in the shared catalog (they hold no module write power beyond notes), so
- * they are defined here next to the matrix that uses them.
+ * The roles the membership RBAC matrix recognises. `deacon` and
+ * `general-staff` are not in the shared catalog (they hold no module write power
+ * beyond notes), so they are defined here next to the matrix that uses them.
  */
 export const actingRoles = [
   { id: "platform-super-admin", name: "Platform Super Admin" },

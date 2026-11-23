@@ -1,11 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
 import { z } from "zod";
 import { PageHeader } from "@/components/AppShell";
-import { actingRoles } from "@/features/events/events-directory";
 import { AttendanceDesk } from "@/features/events/AttendanceDesk";
-import { RolePicker } from "@/features/events/events-ui";
-import { useAuth } from "@/lib/auth-query";
 
 const searchSchema = z.object({
   eventId: z.string().optional().catch(undefined),
@@ -27,15 +23,15 @@ export const Route = createFileRoute("/attendance")({
 });
 
 function Page() {
-  const auth = useAuth();
   const { eventId } = Route.useSearch();
-  const [role, setRole] = useState("usher");
+  // The desk records who marked a check-in from the signed-in session on the
+  // server. The page no longer offers a role picker, which only handed bots a
+  // list of role names to try.
+  const role = "church-admin";
 
   return (
     <>
-      <PageHeader title="Attendance" subtitle="Live check-in station — QR scan or search a member.">
-        {!auth.authenticated && <RolePicker value={role} onChange={setRole} roles={actingRoles} />}
-      </PageHeader>
+      <PageHeader title="Attendance" subtitle="Live check-in station — QR scan or search a member." />
       <AttendanceDesk eventId={eventId} role={role} />
     </>
   );

@@ -197,30 +197,3 @@ export function SubmitButton({ busy, label, form }: { busy: boolean; label: stri
   );
 }
 
-/** Who is operating the console. There is no auth session yet, so the page asks. */
-export function RolePicker({
-  value,
-  onChange,
-  roles,
-}: {
-  value: string;
-  onChange: (next: string) => void;
-  roles: readonly { id: string; name: string }[];
-}) {
-  return (
-    <label className="flex items-center gap-2 text-[10px] text-muted-foreground">
-      Acting as
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-7 rounded-md border border-input bg-background px-1.5 text-[11px] text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        {roles.map((role) => (
-          <option key={role.id} value={role.id}>
-            {role.name}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
