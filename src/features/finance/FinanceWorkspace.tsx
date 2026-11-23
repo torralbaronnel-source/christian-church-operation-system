@@ -26,6 +26,7 @@ import {
   ExpenseDialog,
 } from "./finance-dialogs";
 import { Empty, Field, Kpi, Meter, Modal, Money, Notice, Panel, Pill } from "./finance-ui";
+import { CashChainPanel } from "./CashChainPanel";
 import {
   accountKindLabels,
   budgetPercent,
@@ -206,7 +207,9 @@ export function FinanceWorkspace({
       {section === "tithes" && (
         <TithesSection
           batches={snapshot.batches}
+          churchId={churchId ?? null}
           onNew={() => setDialog({ kind: "batch" })}
+          onStepDone={done}
           onLock={async (id) => done(await lockBatchFn({ data: { id, churchId: churchId ?? null } }))}
         />
       )}
@@ -522,11 +525,15 @@ function OverviewSection({
 
 function TithesSection({
   batches,
+  churchId,
   onNew,
+  onStepDone,
   onLock,
 }: {
   batches: BatchRecord[];
+  churchId?: string | null;
   onNew: () => void;
+  onStepDone: (result: Done) => void;
   onLock: (id: string) => Promise<Done>;
 }) {
   const [openBatch, setOpenBatch] = useState<BatchRecord | null>(null);
@@ -638,6 +645,14 @@ function TithesSection({
             <Row label="Status" value={openBatch.status} />
             {openBatch.lockedAt && <Row label="Locked at" value={openBatch.lockedAt} />}
           </dl>
+          <CashChainPanel
+            batch={openBatch}
+            churchId={churchId}
+            onDone={(result) => {
+              setOpenBatch(null);
+              onStepDone(result);
+            }}
+          />
         </Modal>
       )}
     </div>

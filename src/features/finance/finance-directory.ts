@@ -113,6 +113,103 @@ export type ServiceCategory = (typeof serviceCategories)[number];
 export const batchStatuses = ["draft", "locked"] as const;
 export type BatchStatus = (typeof batchStatuses)[number];
 
+/* ── The Sunday cash chain ────────────────────────────────────────────────
+ * A batch only counts money. The chain that makes it auditable has four steps,
+ * and each one names the person who took responsibility for it:
+ *
+ *   collected  the head usher collects the sealed bag at the end of service
+ *   counted    two named counters open it together and break it into notes
+ *   handed     both counters sign the total over to the treasury
+ *   deposit    the treasurer banks it and records the deposit reference
+ *
+ * Nothing here sets a permission: the server decides who may write.
+ */
+
+export const cashChainSteps = ["collected", "counted", "handed", "deposit"] as const;
+export type CashChainStep = (typeof cashChainSteps)[number];
+
+export const cashChainLabels: Record<CashChainStep, string> = {
+  collected: "Bag collected",
+  counted: "Counted by two",
+  handed: "Handed to treasury",
+  deposit: "Banked",
+};
+
+/**
+ * How far along the chain a batch is, worked out from the record itself rather
+ * than from a stored flag — so a row can never claim a step it did not go
+ * through.
+ */
+export function cashChainStep(batch: BatchRecord): CashChainStep | undefined {
+  if (batch.depositAt && (batch.depositMinor ?? 0) > 0) return "deposit";
+  if (batch.handoverAt) return "handed";
+  if (batch.totalMinor > 0 && batch.counter1.trim() && batch.counter2.trim()) return "counted";
+  if (batch.bagNo?.trim() || batch.headUsher?.trim()) return "collected";
+  return undefined;
+}
+
+/** Every step still to do, in order. Empty means the chain is finished. */
+export function cashChainOutstanding(batch: BatchRecord): CashChainStep[] {
+  const done = cashChainStep(batch);
+  if (!done) return [...cashChainSteps];
+  const index = cashChainSteps.indexOf(done);
+  return cashChainSteps.slice(index + 1);
+}
+
+/** A short line for the list: "Handed to treasury · waiting for banked". */
+export function cashChainSummary(batch: BatchRecord): string {
+  const done = cashChainStep(batch);
+  if (!done) return "Not collected yet";
+  const next = cashChainOutstanding(batch)[0];
+  return next
+    ? `${cashChainLabels[done]} · waiting for ${cashChainLabels[next].toLowerCase()}`
+    : `${cashChainLabels[done]} · chain complete`;
+}
+
+/**
+ * A handover needs both counters named, a counted total, and the bag or the
+ * head usher on record. Otherwise the treasury would be signing for money
+ * nobody can trace back to a bucket.
+ */
+export function handoverRuleError(batch: BatchRecord, handedBy: string, receivedBy: string): string | undefined {
+  if (batch.handoverAt) return "This batch was already handed over.";
+  const rule = batchRuleError(batch.counter1, batch.counter2);
+  if (rule) return rule;
+  if (batch.totalMinor <= 0) return "Count the money before handing it over.";
+  if (!batch.bagNo?.trim() && !batch.headUsher?.trim()) {
+    return "Record the sealed bag number or the head usher first, so the money can be traced.";
+  }
+  if (!handedBy.trim()) return "Name the counter handing the money over.";
+  if (!receivedBy.trim()) return "Name the treasury officer receiving the money.";
+  if (handedBy.trim().toLowerCase() === receivedBy.trim().toLowerCase()) {
+    return "Two different people take part in a handover — one giver and one receiver.";
+  }
+  return undefined;
+}
+
+/**
+ * A deposit cannot be recorded before the handover, and the banked amount can
+ * never be more than what was counted.
+ */
+export function depositRuleError(
+  batch: BatchRecord,
+  depositMinor: number,
+  reference: string,
+): string | undefined {
+  if (!batch.handoverAt) return "Hand the money over to the treasury before recording a deposit.";
+  if (batch.depositAt) return "This batch already has a deposit recorded.";
+  if (!Number.isInteger(depositMinor) || depositMinor <= 0) return "Enter the amount that reached the bank.";
+  if (depositMinor > batch.totalMinor) return "The deposit cannot be more than the amount counted.";
+  if (!reference.trim()) return "Enter the deposit slip or transaction reference.";
+  return undefined;
+}
+
+/** What is still unbanked on a batch, in minor units. */
+export function unbankedMinor(batch: BatchRecord): number {
+  if (batch.depositAt) return Math.max(0, batch.totalMinor - (batch.depositMinor ?? 0));
+  return batch.totalMinor;
+}
+
 /** Common Philippine cash denominations, largest first. */
 export const cashDenominations = [1000, 500, 200, 100, 50, 20] as const;
 
@@ -316,6 +413,14 @@ export type BatchRecord = {
   status: BatchStatus;
   lockedAt?: string | undefined;
   notes?: string | undefined;
+  // The sealed-bag chain, filled in as the money travels from the bucket to
+  // the bank. Every field is optional because the chain grows one step at a time.
+  bagNo?: string | undefined;
+  headUsher?: string | undefined;
+  handoverAt?: string | undefined;
+  depositRef?: string | undefined;
+  depositAt?: string | undefined;
+  depositMinor?: number | undefined;
 };
 
 export type DonationRecord = {

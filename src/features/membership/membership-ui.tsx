@@ -122,12 +122,15 @@ export function MemberWorkspace({
   household,
   onEdit,
   onArchive,
+  milestonePanel,
 }: {
   member: MemberRecord;
   churchName: string;
   canViewNotes: boolean;
   /** The family unit this member is linked to, when their church keeps one. */
   household?: HouseholdRecord | null | undefined;
+  /** The recorded milestones and the form that adds the next one. */
+  milestonePanel?: ReactNode;
   onEdit: () => void;
   onArchive: () => void;
 }) {
@@ -196,6 +199,11 @@ export function MemberWorkspace({
               <InfoRow label="Serving title" value={member.servingTitle} />
               <InfoRow label="Household" value={member.householdName} />
             </dl>
+            {milestonePanel && (
+              <Section title="Milestones & certificates">
+                {milestonePanel}
+              </Section>
+            )}
           </div>
         )}
 

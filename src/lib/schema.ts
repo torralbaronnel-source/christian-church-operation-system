@@ -288,6 +288,14 @@ export const offeringBatches = sqliteTable(
     totalMinor: integer("total_minor").notNull().default(0),
     denominationsJson: text("denominations_json"),
     notes: text("notes"),
+    // The sealed-bag chain that starts at the offering bucket: who collected
+    // it, the bag number, the two-person handover and the bank deposit.
+    bagNo: text("bag_no"),
+    headUsher: text("head_usher"),
+    handoverAt: text("handover_at"),
+    depositRef: text("deposit_ref"),
+    depositAt: text("deposit_at"),
+    depositMinor: integer("deposit_minor").notNull().default(0),
     status: text("status").notNull().default("draft"), // draft | locked
     lockedAt: text("locked_at"),
     ...timestamps,
@@ -551,6 +559,79 @@ export const households = sqliteTable(
 );
 
 /**
+ * One step of a person's spiritual journey, with who officiated and where.
+ *
+ * A milestone that has been printed carries a certificate number and an issue
+ * date. The number is unique inside its church, so the same person can hold a
+ * baptism and a wedding certificate without either overwriting the other.
+ */
+export const memberMilestones = sqliteTable(
+  "member_milestones",
+  {
+    id: text("id").primaryKey(), // mst_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    memberId: text("member_id")
+      .notNull()
+      .references(() => churchMembers.id, { onDelete: "cascade" }),
+    // decision | baptism | dedication | membership-class | wedding
+    kind: text("kind").notNull(),
+    occurredOn: text("occurred_on").notNull(), // YYYY-MM-DD
+    officiant: text("officiant"),
+    location: text("location"),
+    witness: text("witness"),
+    notes: text("notes"),
+    certificateNo: text("certificate_no"),
+    issuedAt: text("issued_at"),
+    ...timestamps,
+  },
+  (table) => [
+    index("member_milestones_member_idx").on(table.churchId, table.memberId, table.occurredOn),
+    uniqueIndex("member_milestones_certificate_idx").on(table.churchId, table.certificateNo),
+  ],
+);
+
+/**
+ * A member moving from one church to another.
+ *
+ * `churchId` is the sending church — the tenant that owns the row — and
+ * `toChurchId` is the receiving one. Only the receiving church may accept, and
+ * accepting copies the person (and their milestones) into that church while the
+ * sending row stays, marked inactive, so neither church loses the history.
+ */
+export const memberTransfers = sqliteTable(
+  "member_transfers",
+  {
+    id: text("id").primaryKey(), // trf_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    toChurchId: text("to_church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    memberId: text("member_id")
+      .notNull()
+      .references(() => churchMembers.id, { onDelete: "cascade" }),
+    reason: text("reason"),
+    // requested | cleared | accepted | declined | cancelled
+    status: text("status").notNull().default("requested"),
+    requestedBy: text("requested_by"),
+    effectiveOn: text("effective_on"),
+    clearedBy: text("cleared_by"),
+    clearedAt: text("cleared_at"),
+    decidedBy: text("decided_by"),
+    decidedAt: text("decided_at"),
+    decisionNote: text("decision_note"),
+    ...timestamps,
+  },
+  (table) => [
+    index("member_transfers_from_idx").on(table.churchId, table.status),
+    index("member_transfers_to_idx").on(table.toChurchId, table.status),
+  ],
+);
+
+/**
  * The member-number counter for one church.
  *
  * Numbers are issued from here, never from the highest row on the roll: a
@@ -736,6 +817,9 @@ export type BudgetRow = typeof budgets.$inferSelect;
 export type FinanceAssignmentRow = typeof financeAssignments.$inferSelect;
 export type MinistryRow = typeof ministries.$inferSelect;
 export type ChurchMemberRow = typeof churchMembers.$inferSelect;
+export type MemberMilestoneRow = typeof memberMilestones.$inferSelect;
+export type MemberTransferRow = typeof memberTransfers.$inferSelect;
+export type HouseholdRow = typeof households.$inferSelect;
 export type MemberNumberCounterRow = typeof memberNumberCounters.$inferSelect;
 export type ChurchEventRow = typeof churchEvents.$inferSelect;
 export type EventCheckinRow = typeof eventCheckins.$inferSelect;

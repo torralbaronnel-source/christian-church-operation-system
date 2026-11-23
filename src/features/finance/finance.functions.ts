@@ -3,6 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { loadFinance } from "./finance.server";
 import type { FinanceSnapshot } from "./finance-directory";
+import { parseMoneyToMinor } from "./finance-directory";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 
 // Client-callable server functions for the Church Finance module.
@@ -233,4 +234,61 @@ export const saveAssignmentFn = createServerFn({ method: "POST" })
     const access = await requirePortalAccess(data.churchId, "finance.users", "delegate"); data.churchId = access.churchId;
     const { saveAssignment } = await import("./finance.server");
     return saveAssignment({ ...data, email: data.email || undefined });
+  });
+
+/* ------------------------------------------------ Sunday cash chain */
+// Each step of the sealed-bag chain is its own guarded server function, so a
+// browser that only shows the counting screen cannot record a bank deposit.
+
+export const recordCollectionFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        id: z.string().min(1),
+        bagNo: z.string().trim().min(1, "Enter the sealed bag number."),
+        headUsher: z.string().trim().min(1, "Name the head usher who collected the bag."),
+        churchId: churchRef,
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.tithes", "write"); data.churchId = access.churchId;
+    const { recordCollection } = await import("./finance.server");
+    return recordCollection(data);
+  });
+
+export const recordHandoverFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        id: z.string().min(1),
+        handedBy: z.string().trim().min(1, "Name the counter handing the money over."),
+        receivedBy: z.string().trim().min(1, "Name the treasury officer receiving the money."),
+        churchId: churchRef,
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.tithes", "approve"); data.churchId = access.churchId;
+    const { recordHandover } = await import("./finance.server");
+    return recordHandover(data);
+  });
+
+export const recordDepositFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        id: z.string().min(1),
+        amount: z.string().min(1, "Enter the amount that reached the bank."),
+        reference: z.string().trim().min(1, "Enter the deposit slip reference."),
+        churchId: churchRef,
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const access = await requirePortalAccess(data.churchId, "finance.tithes", "approve"); data.churchId = access.churchId;
+    const minor = parseMoneyToMinor(data.amount);
+    if (minor === undefined) return { ok: false as const, error: "Enter the amount as a number, for example 1250.50." };
+    const { recordDeposit } = await import("./finance.server");
+    return recordDeposit({ id: data.id, depositMinor: minor, reference: data.reference, churchId: data.churchId });
   });

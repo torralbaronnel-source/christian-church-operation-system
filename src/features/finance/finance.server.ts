@@ -25,6 +25,9 @@ import {
   parsePermissions,
   requiresDualApproval,
   voidError,
+  cashChainSummary,
+  depositRuleError,
+  handoverRuleError,
   type AccountKind,
   type BatchRecord,
   type BudgetRecord,
@@ -153,6 +156,12 @@ function toBatch(row: typeof offeringBatches.$inferSelect): BatchRecord {
     status: row.status as BatchRecord["status"],
     lockedAt: row.lockedAt ?? undefined,
     notes: row.notes ?? undefined,
+    bagNo: row.bagNo ?? undefined,
+    headUsher: row.headUsher ?? undefined,
+    handoverAt: row.handoverAt ?? undefined,
+    depositRef: row.depositRef ?? undefined,
+    depositAt: row.depositAt ?? undefined,
+    depositMinor: row.depositMinor ?? 0,
   };
 }
 
@@ -1018,4 +1027,189 @@ export async function saveAssignment(input: {
   } catch (error) {
     return fail(error, "Could not assign the finance role.");
   }
+}
+
+/* ------------------------------------------------------- Sunday cash chain */
+
+async function readBatch(id: string, churchId?: string | null) {
+  const db = await getDb();
+  const [row] = await db.select().from(offeringBatches).where(eq(offeringBatches.id, id)).limit(1);
+  if (!row) return { row: undefined, error: "That batch no longer exists." } as const;
+  if (!(await rowBelongsTo(row.churchId, churchId))) return { row: undefined, error: otherChurchMessage } as const;
+  return { row, error: undefined } as const;
+}
+
+/**
+ * Step 1 — the head usher seals the bag at the end of service and names it.
+ * Nothing is posted to the ledger here: the money is only located, not counted.
+ */
+export async function recordCollection(input: {
+  id: string;
+  bagNo: string;
+  headUsher: string;
+  churchId?: string | null | undefined;
+}): Promise<FinanceResult<BatchRecord>> {
+  try {
+    if (!input.bagNo.trim()) return { ok: false, error: "Enter the sealed bag number." };
+    if (!input.headUsher.trim()) return { ok: false, error: "Name the head usher who collected the bag." };
+    const { row, error } = await readBatch(input.id, input.churchId);
+    if (!row) return { ok: false, error: error ?? "That batch no longer exists." };
+    if (row.handoverAt) return { ok: false, error: "That money already left the counting room; the bag cannot be changed now." };
+
+    const db = await getDb();
+    await db
+      .update(offeringBatches)
+      .set({
+        bagNo: input.bagNo.trim(),
+        headUsher: input.headUsher.trim(),
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(offeringBatches.id, input.id));
+
+    const warning = await audit({
+      action: "update",
+      entity: "offering_batches",
+      entityId: input.id,
+      churchId: row.churchId,
+      summary: `Bag ${input.bagNo.trim()} collected by ${input.headUsher.trim()}`,
+      before: { bag_no: row.bagNo, head_usher: row.headUsher },
+      after: { bag_no: input.bagNo.trim(), head_usher: input.headUsher.trim() },
+    });
+    const saved = await toBatchById(input.id);
+    if (!saved) return { ok: false, error: "The collection was saved but could not be read back." };
+    return { ok: true, data: saved, ...(warning ? { warning } : {}) };
+  } catch (error) {
+    return fail(error, "Could not record the collection.");
+  }
+}
+
+/**
+ * Step 3 — the two counters sign the total over to the treasury.
+ * Both names are on the record afterwards, and the chain can no longer be
+ * rewound: the batch freezes at the handover point.
+ */
+export async function recordHandover(input: {
+  id: string;
+  handedBy: string;
+  receivedBy: string;
+  churchId?: string | null | undefined;
+}): Promise<FinanceResult<BatchRecord>> {
+  try {
+    const { row, error } = await readBatch(input.id, input.churchId);
+    if (!row) return { ok: false, error: error ?? "That batch no longer exists." };
+    const rule = handoverRuleError(toBatch(row), input.handedBy, input.receivedBy);
+    if (rule) return { ok: false, error: rule };
+
+    const handoverAt = new Date().toISOString();
+    const db = await getDb();
+    await db
+      .update(offeringBatches)
+      .set({
+        handoverAt,
+        notes: [row.notes, `Handed over by ${input.handedBy.trim()} to ${input.receivedBy.trim()}.`]
+          .filter((part) => part && part.trim())
+          .join(" "),
+        updatedAt: handoverAt,
+      })
+      .where(eq(offeringBatches.id, input.id));
+
+    const warning = await audit({
+      action: "update",
+      entity: "offering_batches",
+      entityId: input.id,
+      churchId: row.churchId,
+      summary: `Handed over ${row.totalMinor / 100} from ${input.handedBy.trim()} to ${input.receivedBy.trim()}`,
+      before: { handover_at: row.handoverAt },
+      after: { handover_at: handoverAt },
+    });
+    const saved = await toBatchById(input.id);
+    if (!saved) return { ok: false, error: "The handover was saved but could not be read back." };
+    return { ok: true, data: saved, ...(warning ? { warning } : {}) };
+  } catch (error) {
+    return fail(error, "Could not record the handover.");
+  }
+}
+
+/**
+ * Step 4 — the treasury banks the money and records the slip reference.
+ * The batch is locked at the same moment, which posts the inflow to the ledger:
+ * the ledger entry therefore means "counted, handed over and banked", not just
+ * "counted".
+ */
+export async function recordDeposit(input: {
+  id: string;
+  depositMinor: number;
+  reference: string;
+  churchId?: string | null | undefined;
+}): Promise<FinanceResult<BatchRecord>> {
+  try {
+    const { row, error } = await readBatch(input.id, input.churchId);
+    if (!row) return { ok: false, error: error ?? "That batch no longer exists." };
+    const rule = depositRuleError(toBatch(row), input.depositMinor, input.reference);
+    if (rule) return { ok: false, error: rule };
+
+    const depositAt = new Date().toISOString();
+    const db = await getDb();
+    const generalFund = await db
+      .select({ id: funds.id })
+      .from(funds)
+      .where(and(eq(funds.churchId, row.churchId), eq(funds.kind, "general")))
+      .limit(1);
+    const existing = await db.select({ id: financeTransactions.id }).from(financeTransactions);
+    const txnId = `txn_${row.churchId.slice(-6)}_${String(existing.length + 1).padStart(3, "0")}`;
+
+    await db
+      .update(offeringBatches)
+      .set({
+        depositRef: input.reference.trim(),
+        depositAt,
+        depositMinor: input.depositMinor,
+        status: "locked",
+        lockedAt: depositAt,
+        updatedAt: depositAt,
+      })
+      .where(eq(offeringBatches.id, input.id));
+
+    // Only what actually reached the bank is posted, so a short deposit leaves
+    // the difference visible instead of silently overstating the ledger.
+    await db.insert(financeTransactions).values({
+      id: txnId,
+      churchId: row.churchId,
+      fundId: generalFund[0]?.id ?? null,
+      kind: "inflow",
+      reference: `DEPOSIT-${row.id}-${input.reference.trim()}`,
+      memo: `Offering ${row.serviceDate} — ${row.serviceCategory} banked`,
+      amountMinor: input.depositMinor,
+      occurredAt: depositAt.slice(0, 10),
+      status: "posted",
+      sourceType: "offering",
+      sourceId: row.id,
+    });
+
+    const warning = await audit({
+      action: "update",
+      entity: "offering_batches",
+      entityId: row.id,
+      churchId: row.churchId,
+      summary: `Banked ${input.depositMinor / 100} against ${row.totalMinor / 100} counted — ref ${input.reference.trim()}`,
+      before: { deposit_at: row.depositAt, deposit_minor: String(row.depositMinor) },
+      after: { deposit_at: depositAt, deposit_minor: String(input.depositMinor), deposit_ref: input.reference.trim() },
+    });
+    const saved = await toBatchById(row.id);
+    if (!saved) return { ok: false, error: "The deposit was saved but could not be read back." };
+    return { ok: true, data: saved, ...(warning ? { warning } : {}) };
+  } catch (error) {
+    return fail(error, "Could not record the deposit.");
+  }
+}
+
+async function toBatchById(id: string): Promise<BatchRecord | undefined> {
+  const db = await getDb();
+  const [row] = await db.select().from(offeringBatches).where(eq(offeringBatches.id, id)).limit(1);
+  return row ? toBatch(row) : undefined;
+}
+
+/** The chain line for one batch, used by the treasury screen. */
+export function batchChainLine(batch: BatchRecord): string {
+  return cashChainSummary(batch);
 }

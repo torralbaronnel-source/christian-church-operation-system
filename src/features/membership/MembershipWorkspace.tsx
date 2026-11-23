@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Search, Table2, Users, LayoutGrid, Home, HardDrive } from "lucide-react";
+import { Plus, Search, Table2, Users, LayoutGrid, Home, HardDrive, ArrowRightLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -39,8 +39,10 @@ import { householdForMemberFn } from "@/features/households/households.functions
 import { MemberForm } from "./MemberForm";
 import { MemberWorkspace, MemberCard, MetricTile, Avatar, MemberNoBadge, MilestoneBadge, StatusBadge } from "./membership-ui";
 import { MembershipPass } from "./MembershipPass";
+import { MemberMilestones } from "@/features/certificates/MemberMilestones";
 import { householdRoleLabels, type HouseholdRecord } from "@/features/households/households-directory";
 import { HouseholdsPanel } from "@/features/households/HouseholdsPanel";
+import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 
 type Pane =
   | { kind: "none" }
@@ -49,6 +51,7 @@ type Pane =
   | { kind: "edit"; member: MemberRecord }
   | { kind: "pass"; member: MemberRecord }
   | { kind: "families" }
+  | { kind: "transfers" }
   | { kind: "archive"; member: MemberRecord };
 
 function toDraft(member: MemberRecord): MemberDraft {
@@ -338,6 +341,16 @@ export function MembershipWorkspace({ role }: { role: string }) {
           </Button>
 
           <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setPane({ kind: "transfers" })}
+            className="h-8 text-[11px]"
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" /> Transfers
+          </Button>
+
+          <Button
             size="sm"
             onClick={() => {
               setError(undefined);
@@ -531,6 +544,17 @@ export function MembershipWorkspace({ role }: { role: string }) {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={pane.kind === "transfers"} onOpenChange={(open) => !open && setPane({ kind: "none" })}>
+        <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-3xl overflow-y-auto rounded-t-xl p-0 sm:rounded-lg">
+          {pane.kind === "transfers" && (
+            <div className="p-3">
+              <h3 className="mb-2 text-sm font-semibold">Member transfers</h3>
+              <TransfersPanel canWrite={canEdit} canSettle={canArchive} />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
       {/* View workspace — a two-column card on desktop, a bottom sheet on mobile */}
       <Dialog open={pane.kind === "view"} onOpenChange={(open) => !open && setPane({ kind: "none" })}>
         <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-5xl overflow-y-auto rounded-t-xl p-0 sm:rounded-lg">
@@ -557,6 +581,16 @@ export function MembershipWorkspace({ role }: { role: string }) {
                 household={linkedHousehold}
                 onEdit={() => setPane({ kind: "edit", member: pane.member })}
                 onArchive={() => setPane({ kind: "archive", member: pane.member })}
+                milestonePanel={
+                  demo ? null : (
+                    <MemberMilestones
+                      memberId={pane.member.id}
+                      churchId={churchId}
+                      canWrite={canEdit}
+                      canDelete={canArchive}
+                    />
+                  )
+                }
               />
               {/* Thumb-zone action bar: the four things a leader does on a phone */}
               <div className="sticky bottom-0 flex gap-1 border-t border-border bg-card px-2 py-1 md:hidden">

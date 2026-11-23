@@ -2,8 +2,9 @@
 
 **Christian Church Operation System (CCOS)**
 Benchmarked against ChurchPortal.in (Tamil Nadu, India).
-This file is the working plan for the next update. It records what is already built, what is
-missing, and the order to build it in.
+This file is the working plan for this update. It records what is already built, what is
+missing, and the evidence in the code for each claim. Keep it true: when a screen or a table
+moves, update the line that names it in the same change.
 
 ---
 
@@ -22,138 +23,204 @@ Checked against the code in this repository, not against marketing notes.
 | Legal baseline | Terms, Privacy Notice, cookie preferences | `src/routes/terms.tsx`, `src/routes/privacy.tsx`, `docs/legal-compliance.md` |
 
 **Verdict:** on speed, white-label purity, QR check-in and rostering, CCOS is ahead of
-ChurchPortal.in. The four gaps below are workflow gaps, not architecture gaps.
+ChurchPortal.in. The four gaps below were workflow gaps, not architecture gaps, and this
+update closes three of them.
 
 ---
 
-## 2. The Four Gaps, Verified in Code
-
-### Gap A — Families are a text field, not a unit
-Today a member carries `household_name`, `family_role` and `family_notes` as free text on the
-person row (`src/lib/schema.ts`, membership form Family tab). Consequences:
-
-- Two people living in one home are not linked, so nobody can see the household as one object.
-- There is no household head, so Kids Church cannot pair a guardian pass with a child pass.
-- Reports cannot answer "how many families attend", only "how many people".
-
-### Gap B — Certificates page has no engine
-`src/routes/certificates.tsx` shows three tabs — Baptismal, Appreciation, Custom — and each
-renders an empty "No certificates yet" panel. `water_baptism_date` exists on the person row
-(`src/lib/schema.ts`), but there is no record of officiant, location, or a generated document.
-
-### Gap C — Finance stops before the counting room
-Finance has funds, transactions and role assignments (`src/features/finance/`), all integer
-centavos. What is missing is the Sunday cash chain: sealed-bag collection, dual count with a
-denomination breakdown, two-person digital handover, then deposit reconciliation. Without it the
-audit trail starts at the deposit slip rather than at the offering bucket.
-
-### Gap D — Members cannot move between churches
-A member belongs to exactly one `church_id`. A family that relocates, or a satellite campus
-transfer, has no workflow: no pastoral clearance, no receiving-church acceptance, no history that
-follows the person. Today the only option is manual re-entry, which loses baptism history.
-
----
-
-## 3. Build Order
+## 2. Build Order and Current State
 
 ```text
-PHASE 1 — Family Units (Foundation)
-├── households table + people.household_id, household_role
-├── Household card on the member profile (head, spouse, children)
-├── Family filter in the Members list
-└── Kids Church pairing: guardian pass shows linked children
-
-PHASE 2 — Sunday Cash Chain (Finance)
-├── Collection batch: sealed bag, service, head usher
-├── Denomination counter (₱1,000 / ₱500 / ₱100 / ₱50 / coins)
-└── Dual digital handover, then deposit reconciliation
-
-PHASE 3 — Milestones and Certificates
-├── Milestone records: decision, baptism, dedication, membership class, wedding
-├── Officiant, location, witness fields
-└── Generated branded PDF certificate from /certificates
-
-PHASE 4 — Multi-Branch Transfer
-├── Transfer request with pastoral clearance
-├── Receiving church acceptance
-└── Move church_id while keeping baptism and attendance history
+PHASE 1 — Family Units (Foundation) .......... BUILT, two screens still open
+PHASE 2 — Sunday Cash Chain (Finance) ........ BUILT
+PHASE 3 — Milestones and Certificates ........ BUILT
+PHASE 4 — Multi-Branch Transfer .............. BUILT
 ```
 
-Phase 1 must land first: Kids Church pairing and family reporting both depend on the
-`households` table, so building anything else first means doing it twice.
+Migration file for every table this update added: `db/changes/20261125-v28-phases-2-4.sql`
+(plus `db/changes/20261124-households.sql` for Phase 1). Both have been applied to Turso.
 
 ---
 
-## 4. Phase 1 Schema (Turso / Drizzle)
+## 3. Phase 1 — Family Units
 
-```sql
-CREATE TABLE households (
-  id TEXT PRIMARY KEY,
-  church_id TEXT NOT NULL REFERENCES churches(id),
-  family_name TEXT NOT NULL,
-  head_person_id TEXT REFERENCES people(id),
-  address TEXT,
-  created_at INTEGER NOT NULL
-);
+**What a church can do now**
 
-ALTER TABLE people ADD COLUMN household_id TEXT REFERENCES households(id);
-ALTER TABLE people ADD COLUMN household_role TEXT
-  CHECK (household_role IN ('head', 'spouse', 'child', 'relative'));
-```
+- Create a family from the Member workspace, name it, and link members to it by household role
+  (head, spouse, child, relative). Unlink, rename and delete a family at any time.
+- Deleting a family keeps every person: the members are unlinked, never removed
+  (`households.server.ts`, `deleteHousehold`).
+- A linked member's profile shows their whole family on the Family tab, head first.
 
-Rules that keep this safe in a multi-tenant database:
+**Where it lives**
 
-1. Every household row carries `church_id`; every query filters on the session's church.
-2. `head_person_id` must belong to the same church as the household — enforce in the server
-   helper, not only in the form.
-3. Deleting a household never deletes people: set `household_id` to null, keep the person row.
-4. The existing free-text `household_name` stays readable until it is migrated, so no member
-   record loses information during the change.
-
-Migration file goes in `db/changes/` and is applied to Turso before the UI ships.
-
----
-
-## 5. Phase 1 Screens
-
-| Screen | Change |
+| Piece | File |
 |---|---|
-| `/members` | New "Family unit" filter; household shown as a linked object, not plain text |
-| Member profile | Family tab gains head / spouse / children pickers and a household card |
-| Household view | New: family name, address, members, combined attendance summary |
-| `/attendance` | Guardian pass lists linked children for Kids Church check-in and dismissal |
+| Table and columns | `src/lib/schema.ts` (`households`, `church_members.household_id`) |
+| Pure rules | `src/features/households/households-directory.ts` |
+| Tenant-scoped database work | `src/features/households/households.server.ts` |
+| Client-callable functions | `src/features/households/households.functions.ts` |
+| The Families panel | `src/features/households/HouseholdsPanel.tsx` |
 
-Access: household read is ministry/membership read; household write needs membership write. The
-deny-by-default resolver decides, never the browser.
+**Still open in this phase**
 
----
-
-## 6. Definition of Done for Phase 1
-
-- [x] A household can be created from the member profile and appears linked to every member in it.
-- [x] Two members in the same household show each other on their profiles.
-- [ ] The Members list filters by household and the filter survives a page reload (URL search param).
-- [ ] Checking in a guardian shows the linked children with their own check-in state.
-- [x] Deleting a household leaves every person record intact.
-- [x] Project check passes and every existing test still passes.
-
-**Built so far (Phase 1, step 1):** the `households` table and `church_members.household_id` /
-`household_role` columns (migration `db/changes/20261124-households.sql`, applied to Turso); the
-pure rules in `src/features/households/households-directory.ts`; the tenant-scoped server work in
-`households.server.ts` and `households.functions.ts`; and the **Families** panel in the Member
-workspace (`HouseholdsPanel.tsx`), where a family is created, members are linked by household role,
-unlinked, renamed and deleted — deleting keeps every person. A linked member's profile shows their
-whole family in the Family tab.
-
-Still open: the Members list filter, and the guardian/child pairing on the check-in desk.
+- The Members list has no household filter yet.
+- The check-in desk does not pair a guardian's pass with the children in their family.
 
 ---
 
-## 7. Not In This Update
+## 4. Phase 2 — Sunday Cash Chain
+
+The four steps are recorded against one offering batch, and each step names a person:
+
+```text
+collected  head usher seals the bag and writes the bag number on it
+counted    two named counters open it together and count the denominations
+handed     both counters sign the total over to the treasury officer
+deposit    the treasurer banks it and records the slip reference
+```
+
+**What makes it auditable**
+
+- The chain position is worked out from the record itself, never from a stored flag, so a row
+  cannot claim a step it did not go through (`cashChainStep`).
+- A handover needs two *different* named people and a counted total
+  (`handoverRuleError`).
+- A deposit cannot be recorded before the handover, cannot exceed what was counted, and needs a
+  reference (`depositRuleError`).
+- Only the amount that reached the bank is posted to the ledger, so a short deposit leaves the
+  difference visible instead of overstating the books.
+- Every step writes an audit row.
+
+**Where it lives**
+
+| Piece | File |
+|---|---|
+| Columns on `offering_batches` | `src/lib/schema.ts` (`bag_no`, `head_usher`, `handover_at`, `deposit_ref`, `deposit_at`, `deposit_minor`) |
+| Chain rules | `src/features/finance/finance-directory.ts` (`cashChainStep`, `handoverRuleError`, `depositRuleError`) |
+| Database work | `src/features/finance/finance.server.ts` (`recordCollection`, `recordHandover`, `recordDeposit`) |
+| Guarded endpoints | `src/features/finance/finance.functions.ts` |
+| The panel | `src/features/finance/CashChainPanel.tsx`, shown inside a batch's Details |
+
+Each step has its own permission: collection needs `finance.tithes` write, handover and deposit
+need `finance.tithes` approve.
+
+---
+
+## 5. Phase 3 — Milestones and Certificates
+
+**Milestones recorded per member:** decision for Christ, water baptism, child dedication,
+membership class, wedding — each with the date, officiant, place, witness and notes.
+
+**Rules that keep the journey true**
+
+- A baptism cannot be dated before the person's decision; a wedding cannot happen without a
+  recorded baptism, and cannot be dated before it (`journeyRuleError`).
+- The same milestone cannot be recorded twice for one person on one day
+  (`duplicateRuleError`).
+- A milestone cannot be dated in the future (`validateMilestoneDraft`).
+
+**Certificates**
+
+- A certificate number is issued once, is permanent, and says which kind it is —
+  `BAP-2026-0007`, `WED-2026-0002` (`formatCertificateNo`).
+- The number is unique inside its church, so one person can hold a baptism and a wedding
+  certificate without either overwriting the other.
+- A milestone that has issued a certificate can no longer be deleted.
+
+**Where it lives**
+
+| Piece | File |
+|---|---|
+| Table | `src/lib/schema.ts` (`member_milestones`) |
+| Pure rules | `src/features/certificates/certificates-directory.ts` |
+| Database work | `src/features/certificates/certificates.server.ts` |
+| Guarded endpoints | `src/features/certificates/certificates.functions.ts` |
+| Journey panel on the member profile | `src/features/certificates/MemberMilestones.tsx` |
+| The certificate register | `src/features/certificates/CertificatesPanel.tsx`, `src/routes/certificates.tsx` |
+
+The register groups issued certificates by kind and lists the records still waiting for one.
+Printing uses the browser's own print instead of a generated PDF, which keeps this update free
+of a PDF dependency.
+
+---
+
+## 6. Phase 4 — Member Transfers Between Churches
+
+A member moving from one church to another goes through three recorded steps:
+
+```text
+requested  the sending church asks for the member to move, with a reason and a date
+cleared    the sending pastor confirms the member is in good standing
+accepted   the receiving church takes them in  (or: declined, with a reason)
+```
+
+**Rules**
+
+- Only the sending church may clear or cancel; only the receiving church may accept or decline
+  (`canClear`, `canDecide`, `canCancel`), and the server checks the same rules again.
+- Acceptance cannot happen before clearance (`acceptanceRuleError`).
+- One member can have only one transfer in progress at a time.
+- On acceptance the member is **copied** into the receiving church with a number from that
+  church's own counter, their milestones follow, and the sending row is marked inactive — so
+  neither church loses the history it is responsible for.
+- A third church never sees another pair's request: every query matches the sending or the
+  receiving column, never neither.
+
+**Where it lives**
+
+| Piece | File |
+|---|---|
+| Table | `src/lib/schema.ts` (`member_transfers`) |
+| Pure rules | `src/features/transfers/transfers-directory.ts` |
+| Database work | `src/features/transfers/transfers.server.ts` |
+| Guarded endpoints | `src/features/transfers/transfers.functions.ts` |
+| The transfer desk | `src/features/transfers/TransfersPanel.tsx`, the **Transfers** button in the Member workspace |
+
+Permissions: starting and clearing a transfer needs `membership` write; accepting or declining
+needs `membership` delete, because it takes a person off the sending roll.
+
+---
+
+## 7. How to Walk Through It
+
+1. **Cash chain** — Finance → Tithes → open a batch → *Sunday cash chain*. Enter the bag number
+   and head usher, then the two counters' names, then the deposit reference. The batch locks and
+   posts only when the deposit is recorded.
+2. **Milestones** — Members → open a member → *Spiritual journey* → *Record a milestone*. Add a
+   decision first, then a baptism, then press *Issue certificate*.
+3. **Certificates** — Certificates page → pick the kind → the issued number is listed with the
+   member and the date.
+4. **Transfers** — Members → *Transfers* → *Start a transfer*. The sending side presses *Clear*;
+   the receiving church then sees *Accept* and *Decline*.
+
+---
+
+## 8. Definition of Done for This Update
+
+- [x] Phase 1: a household can be created, members linked and unlinked, and deleting it keeps
+      every person.
+- [x] Phase 1: two members in one household show each other on their profiles.
+- [ ] Phase 1: the Members list filters by household, remembered in the URL.
+- [ ] Phase 1: checking in a guardian shows the linked children with their own check-in state.
+- [x] Phase 2: the four chain steps are recorded in order, and a step cannot be skipped.
+- [x] Phase 2: a deposit posts only what reached the bank, and the batch locks at that moment.
+- [x] Phase 3: a milestone records officiant, place and witness, and follows the journey rules.
+- [x] Phase 3: a certificate number is issued once, is permanent, and is listed on its page.
+- [x] Phase 4: request, clearance and acceptance all recorded; only the right church can act.
+- [x] Phase 4: accepting copies the member and their milestones into the receiving church.
+- [x] Every new table has a migration in `db/changes/` and has been applied to Turso.
+- [x] The project check passes and every existing test still passes.
+
+---
+
+## 9. Not In This Update
 
 Deferred on purpose, so the scope stays honest:
 
 - SMS or WhatsApp notifications.
 - Online giving checkout (PayMongo / GCash) — needs its own spec and webhook handling.
+- A generated PDF certificate file — the register prints through the browser.
 - Mobile app packaging (APK).
 - Removing the Lovable primary-domain redirect — that is a dashboard setting, not code.
+- The two Phase 1 items still open above.
