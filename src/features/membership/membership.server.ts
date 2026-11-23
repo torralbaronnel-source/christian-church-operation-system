@@ -1,9 +1,10 @@
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { churchMembers, memberNumberCounters } from "@/lib/schema";
+import { churchMembers, eventCheckins, memberNumberCounters } from "@/lib/schema";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { authorizeRequest } from "@/api/guards.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
+import { fileMemberIntoHousehold } from "@/features/households/households.server";
 import {
   archiveDeniedMessage,
   canArchiveMember,
@@ -326,6 +327,16 @@ export async function createMember(input: MemberInput): Promise<MembershipResult
     if (!saved) return { ok: false, error: "The member was saved but could not be read back." };
     const record = toRecord(saved);
 
+    // A member who typed a family name is put into that family right away, so
+    // the Families tab does not start out empty for a church that filled in its
+    // roll. A failure here must not lose the member: it is reported, not hidden.
+    let familyWarning: string | undefined;
+    try {
+      await fileMemberIntoHousehold(id, church.id);
+    } catch {
+      familyWarning = "Saved, but the family could not be linked yet.";
+    }
+
     const warning = await audit({
       action: "create",
       entityId: id,
@@ -334,7 +345,10 @@ export async function createMember(input: MemberInput): Promise<MembershipResult
       after: snapshot(record),
     });
 
-    return { ok: true, data: redactForRole(record, input.actorRole), ...(warning ? { warning } : {}) };
+    const result: MembershipResult<MemberRecord> = { ok: true, data: redactForRole(record, input.actorRole) };
+    const warn = warning ?? familyWarning;
+    if (warn) result.warning = warn;
+    return result;
   } catch (error) {
     return fail(error, "Could not save the member. Try again.");
   }
@@ -420,6 +434,30 @@ export async function updateMember(
     const record = toRecord(after);
     const beforeRecord = toRecord(before);
 
+    // Changing the family name on the profile moves the person with it: the new
+    // name files them into that family, and only an unlink does not.
+    let familyWarning: string | undefined;
+    if (permitted.householdName !== undefined || permitted.familyRole !== undefined) {
+      if (before.householdId && !permitted.householdName) {
+        await db
+          .update(churchMembers)
+          .set({ householdId: null, householdRole: null })
+          .where(eq(churchMembers.id, id));
+      } else if (permitted.householdName) {
+        try {
+          if (before.householdId) {
+            await db
+              .update(churchMembers)
+              .set({ householdId: null, householdRole: null })
+              .where(eq(churchMembers.id, id));
+          }
+          await fileMemberIntoHousehold(id, church?.id ?? before.churchId);
+        } catch {
+          familyWarning = "Changes saved, but the family could not be updated yet.";
+        }
+      }
+    }
+
     const warning = await audit({
       action: "update",
       entityId: id,
@@ -429,7 +467,10 @@ export async function updateMember(
       after: snapshot(record),
     });
 
-    return { ok: true, data: redactForRole(record, roleSlug), ...(warning ? { warning } : {}) };
+    const result: MembershipResult<MemberRecord> = { ok: true, data: redactForRole(record, roleSlug) };
+    const warn = warning ?? familyWarning;
+    if (warn) result.warning = warn;
+    return result;
   } catch (error) {
     return fail(error, "Could not save the changes. Try again.");
   }
@@ -548,6 +589,33 @@ export async function exportMembers(
 export async function currentChurchName(churchId?: string | null): Promise<string | null> {
   const church = await resolveChurch(churchId);
   return church?.name ?? null;
+}
+
+/** A member's most recent check-in timestamp, keyed by permanent member number. */
+export type AttendanceRecency = Record<string, string>;
+
+export async function memberAttendanceRecency(
+  churchId?: string | null,
+): Promise<MembershipResult<AttendanceRecency>> {
+  try {
+    const church = await resolveChurch(churchId);
+    if (!church) return { ok: false, error: "Create a church in the platform portal first." };
+    const db = await getDb();
+    const rows = await db
+      .select({ memberNo: eventCheckins.memberNo, checkedInAt: eventCheckins.checkedInAt })
+      .from(eventCheckins)
+      .where(eq(eventCheckins.churchId, church.id));
+    // One row per member: the newest check-in wins.
+    const latest: AttendanceRecency = {};
+    for (const row of rows) {
+      const key = row.memberNo.toUpperCase();
+      const current = latest[key];
+      if (!current || row.checkedInAt > current) latest[key] = row.checkedInAt;
+    }
+    return { ok: true, data: latest };
+  } catch (error) {
+    return fail(error, "Could not read the attendance history. Try again.");
+  }
 }
 
 /** Look a member up by their scanned permanent number (check-in desks use it). */

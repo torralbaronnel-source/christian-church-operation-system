@@ -7,6 +7,7 @@ import {
   deleteHousehold,
   householdForMember,
   listHouseholds,
+  syncHouseholdsFromMembers,
   updateHousehold,
   type HouseholdsResult,
 } from "./households.server";
@@ -71,6 +72,15 @@ export const deleteHouseholdFn = createServerFn({ method: "POST" })
       ? { ok: true, ...(result.warning ? { warning: result.warning } : {}) }
       : { ok: false, error: result.error };
   });
+
+export const syncHouseholdsFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => churchInput.parse(data ?? {}))
+  .handler(
+    async ({ data }): Promise<HouseholdsResult<{ created: number; linked: number }>> => {
+      const access = await requirePortalAccess(data.churchId, "membership", "write");
+      return syncHouseholdsFromMembers(access.churchId);
+    },
+  );
 
 export const assignMemberToHouseholdFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>

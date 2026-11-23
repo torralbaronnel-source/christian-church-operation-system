@@ -232,7 +232,7 @@ export function firstDraftError(errors: DraftErrors): string | undefined {
 
 /* ── Lifecycle tabs, search and metrics ──────────────────────────────────── */
 
-export const lifecycleTabs = ["all", "active", "new_convert", "baptized", "under_care"] as const;
+export const lifecycleTabs = ["all", "active", "new_convert", "baptized", "under_care", "inactive_attendance"] as const;
 export type LifecycleTab = (typeof lifecycleTabs)[number];
 
 export const lifecycleTabLabels: Record<LifecycleTab, string> = {
@@ -241,7 +241,31 @@ export const lifecycleTabLabels: Record<LifecycleTab, string> = {
   new_convert: "New Converts",
   baptized: "Water Baptized",
   under_care: "Under Pastoral Care",
+  inactive_attendance: "Inactive Members",
 };
+
+/** No check-in for this long means a member counts as inactive. */
+export const inactiveAfterMonths = 3;
+
+// The membership lists that earn their own place in the sidebar. Each one is a
+// lifecycle view the workspace filters by, and `module` names the church module
+// that must be switched on before the link is offered at all - a church without
+// Pastoral Care never sees a list it cannot fill.
+export const memberViewLinks: { id: LifecycleTab; label: string; module?: string }[] = [
+  { id: "all", label: "All Members" },
+  { id: "active", label: "Active Members" },
+  { id: "new_convert", label: "New Believers" },
+  { id: "baptized", label: "Water Baptized" },
+  { id: "under_care", label: "Under Pastoral Care", module: "pastoral-care" },
+  { id: "inactive_attendance", label: "Inactive Members" },
+];
+
+/** The links a church may see: an unlisted module means every link is fine. */
+export function visibleMemberViewLinks(enabledModules?: readonly string[]): typeof memberViewLinks {
+  return memberViewLinks.filter(
+    (entry) => !entry.module || !enabledModules || enabledModules.includes(entry.module),
+  );
+}
 
 export function matchesLifecycle(member: MemberRecord, tab: LifecycleTab): boolean {
   switch (tab) {
@@ -255,16 +279,47 @@ export function matchesLifecycle(member: MemberRecord, tab: LifecycleTab): boole
       return Boolean(member.waterBaptismDate?.trim());
     case "under_care":
       return member.status === "under_care";
+    case "inactive_attendance":
+      // Decided from attendance, which the caller passes in - see matchesInactiveAttendance.
+      return false;
   }
 }
 
-export function lifecycleCounts(members: MemberRecord[]): Record<LifecycleTab, number> {
+/**
+ * The first day that still counts as "recent". A member whose last check-in is
+ * older than this has not attended for the whole window.
+ */
+export function inactivityWindowStart(today: string = localDateIso()): string {
+  const date = new Date(`${today}T00:00:00`);
+  date.setMonth(date.getMonth() - inactiveAfterMonths);
+  return localDateIso(date);
+}
+
+/**
+ * No attendance in the last three months. A member who has never checked in
+ * counts as inactive too: there is no evidence they ever attended.
+ */
+export function matchesInactiveAttendance(
+  member: Pick<MemberRecord, "permanentMemberNo">,
+  lastCheckinByMemberNo: Record<string, string>,
+  today: string = localDateIso(),
+): boolean {
+  const last = lastCheckinByMemberNo[member.permanentMemberNo.toUpperCase()];
+  if (!last) return true;
+  return last.slice(0, 10) < inactivityWindowStart(today);
+}
+
+export function lifecycleCounts(
+  members: MemberRecord[],
+  lastCheckinByMember: Record<string, string> = {},
+): Record<LifecycleTab, number> {
   return {
     all: members.length,
     active: members.filter((m) => matchesLifecycle(m, "active")).length,
     new_convert: members.filter((m) => matchesLifecycle(m, "new_convert")).length,
     baptized: members.filter((m) => matchesLifecycle(m, "baptized")).length,
     under_care: members.filter((m) => matchesLifecycle(m, "under_care")).length,
+    inactive_attendance: members.filter((m) => matchesInactiveAttendance(m, lastCheckinByMember)).length,
   };
 }
 
@@ -289,11 +344,18 @@ export function matchesQuery(member: MemberRecord, query: string): boolean {
 
 export function filterMembers(
   members: MemberRecord[],
-  options: { query?: string; tab?: LifecycleTab; ministry?: string | null } = {},
+  options: {
+    query?: string;
+    tab?: LifecycleTab;
+    ministry?: string | null;
+    lastCheckinByMember?: Record<string, string>;
+  } = {},
 ): MemberRecord[] {
-  const { query = "", tab = "all", ministry = null } = options;
+  const { query = "", tab = "all", ministry = null, lastCheckinByMember = {} } = options;
   return members.filter((member) => {
-    if (!matchesLifecycle(member, tab)) return false;
+    if (tab === "inactive_attendance") {
+      if (!matchesInactiveAttendance(member, lastCheckinByMember)) return false;
+    } else if (!matchesLifecycle(member, tab)) return false;
     if (ministry && normalizeMinistry(member.ministry) !== ministry) return false;
     return matchesQuery(member, query);
   });

@@ -228,6 +228,107 @@ export function dependentsByPermanentNo(
     }));
 }
 
+/* ── Building families from what a member already has ───────────────────── */
+
+/**
+ * The family name a member implies, from the household name they typed on their
+ * profile. Nothing typed means no family: a person is never filed under a made
+ * up name, so "unassigned" stays visible in the member list instead of being
+ * quietly buried in a fake household.
+ */
+export function impliedFamilyName(raw: string | null | undefined): string | undefined {
+  const clean = normalizeFamilyName(raw ?? "");
+  return clean ? clean : undefined;
+}
+
+/** Two people typed into the same family only if their names match inside one
+ * church — the same rule the unique index enforces on the table. */
+export function sameImpliedFamily(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = impliedFamilyName(a);
+  const right = impliedFamilyName(b);
+  return Boolean(left && right && left.toLowerCase() === right.toLowerCase());
+}
+
+/**
+ * The role a typed family word means. Only the four known words map; anything
+ * else is kept as a relative, which is what the table stores for an unknown
+ * role too. A spouse typed by one member is not used to overwrite what the
+ * profile already says.
+ */
+export function impliedHouseholdRole(raw: string | null | undefined): HouseholdRole {
+  const clean = raw?.trim().toLowerCase();
+  if (!clean) return "relative";
+  if (householdRoles.includes(clean as HouseholdRole)) return clean as HouseholdRole;
+  if (clean === "husband" || clean === "wife") return "spouse";
+  if (clean === "son" || clean === "daughter" || clean === "kid") return "child";
+  if (clean === "father" || clean === "mother" || clean === "parent") return "head";
+  return "relative";
+}
+
+/**
+ * Someone to be filed into a family: the typed household name plus the words
+ * that decide their role and whether they head the family. This is the shape
+ * both the member desk and the sorting sweep produce, so the same rule files
+ * them either way.
+ */
+export type HouseholdCandidate = {
+  memberId: string;
+  householdName?: string | null | undefined;
+  familyRole?: string | null | undefined;
+  /** First adult is the head when nobody typed "head" explicitly. */
+  civilStatus?: string | null | undefined;
+};
+
+/** One planned family, ready to be created with its members attached. */
+export type HouseholdPlan = {
+  familyName: string;
+  headMemberId?: string | undefined;
+  members: { memberId: string; role: HouseholdRole }[];
+};
+
+/**
+ * Every family the candidates imply, in a stable order.
+ *
+ * Rule 1: members who typed the same family name (case and space insensitive)
+ * are one family. Rule 2: one of them is the head — whoever typed "head", or
+ * else the first married adult, or else the first adult by name. Nothing else
+ * is guessed: two people never join a family they did not both name.
+ */
+export function planHouseholds(candidates: HouseholdCandidate[]): HouseholdPlan[] {
+  const groups = new Map<string, { familyName: string; members: HouseholdCandidate[] }>();
+  for (const candidate of candidates) {
+    const familyName = impliedFamilyName(candidate.householdName);
+    if (!familyName) continue;
+    const key = familyName.toLowerCase();
+    const group = groups.get(key) ?? { familyName, members: [] };
+    group.members.push(candidate);
+    groups.set(key, group);
+  }
+
+  return [...groups.values()]
+    .map((group) => {
+      const roles = group.members.map((member) => ({
+        memberId: member.memberId,
+        role: impliedHouseholdRole(member.familyRole),
+      }));
+      const typedHead = roles.find((entry) => entry.role === "head");
+      const married = group.members.find(
+        (member) => (member.civilStatus ?? "").trim().toLowerCase() === "married",
+      );
+      const headMemberId = typedHead?.memberId ?? married?.memberId ?? group.members[0]?.memberId;
+      return {
+        familyName: group.familyName,
+        headMemberId,
+        // One head per family: anyone else who typed the word becomes a spouse,
+        // so the roster never shows two people claiming the same place.
+        members: roles.map((entry) =>
+          entry.memberId === headMemberId ? { ...entry, role: "head" as HouseholdRole } : entry,
+        ),
+      };
+    })
+    .sort((a, b) => a.familyName.localeCompare(b.familyName));
+}
+
 export function matchesHouseholdQuery(household: HouseholdRecord, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;

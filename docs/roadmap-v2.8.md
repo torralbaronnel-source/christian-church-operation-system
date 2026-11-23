@@ -31,7 +31,7 @@ update closes three of them.
 ## 2. Build Order and Current State
 
 ```text
-PHASE 1 — Family Units (Foundation) .......... BUILT, two screens still open
+PHASE 1 — Family Units (Foundation) .......... BUILT, families now build themselves
 PHASE 2 — Sunday Cash Chain (Finance) ........ BUILT
 PHASE 3 — Milestones and Certificates ........ BUILT
 PHASE 4 — Multi-Branch Transfer .............. BUILT
@@ -46,8 +46,17 @@ Migration file for every table this update added: `db/changes/20261125-v28-phase
 
 **What a church can do now**
 
-- Create a family from the Member workspace, name it, and link members to it by household role
-  (head, spouse, child, relative). Unlink, rename and delete a family at any time.
+- Families are created automatically. Typing a household name on a member's Family tab is
+  enough — the family is created on that save, and the next member naming the same family
+  joins it instead of starting a second one (`fileMemberIntoHousehold`,
+  `membership.server.ts`).
+- Changing the family name on a profile moves the person with it; clearing the name unlinks
+  them and keeps their record.
+- One press of **Group automatically** in the Families panel files everyone who already typed
+  a family name, so a church whose roll was filled in before this update is grouped in one
+  step. Running it twice changes nothing.
+- The demo church groups the same way, worked out from the members stored on that device —
+  no server call, no database write.
 - Deleting a family keeps every person: the members are unlinked, never removed
   (`households.server.ts`, `deleteHousehold`).
 - A linked member's profile shows their whole family on the Family tab, head first.
@@ -68,11 +77,14 @@ Migration file for every table this update added: `db/changes/20261125-v28-phase
 | Client-callable functions | `src/features/households/households.functions.ts` |
 | The Families panel | `src/features/households/HouseholdsPanel.tsx` |
 | Family filter on the member list | `matchesHouseholdSelection` in `households-directory.ts`, wired in `MembershipWorkspace.tsx` |
+| The rule that builds a family from typed names | `planHouseholds` in `households-directory.ts` |
+| Auto-create on save, and the one-click sweep | `fileMemberIntoHousehold` and `syncHouseholdsFromMembers` in `households.server.ts` |
+| Demo families (on-device only) | `demoHouseholds` in `demo-membership.ts` |
 | Guardian → children at check-in | `dependentsByPermanentNo` in `households-directory.ts`, used by `AttendanceDesk.tsx` |
 
 **Still open in this phase**
 
-- Nothing. Both open items above are now built.
+- Nothing.
 
 ---
 

@@ -1,5 +1,5 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   Award,
   CalendarDays,
@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ministryDirectory } from "@/lib/ministry-directory";
 import { financeSections } from "@/lib/finance-sections";
+import { visibleMemberViewLinks } from "@/features/membership/membership-directory";
 import { accountCard, displayTitle, profileInitials, type AccountProfile } from "@/features/account/account-directory";
 import { getAccountProfileFn } from "@/features/account/account.functions";
 import { useActiveChurch } from "@/lib/active-church";
@@ -46,14 +47,18 @@ const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[]
 function Navigation({
   collapsed,
   ministriesOpen,
+  memberViewsOpen,
   activePath,
   onToggleMinistries,
+  onToggleMemberViews,
   onNavigate,
 }: {
   collapsed: boolean;
   ministriesOpen: boolean;
+  memberViewsOpen: boolean;
   activePath: string;
   onToggleMinistries: () => void;
+  onToggleMemberViews: () => void;
   onNavigate?: () => void;
 }) {
   const auth = useAuth();
@@ -68,6 +73,11 @@ function Navigation({
   const activeSection = useRouterState({
     select: (state) => ((state.location.search as { section?: string }).section ?? "overview"),
   });
+  // The list picked under Church Membership. "all" is the unfiltered roll.
+  const memberView = useRouterState({
+    select: (state) => ((state.location.search as { view?: string }).view ?? "all"),
+  });
+  const memberViews = visibleMemberViewLinks(activeModules);
   const itemClass = (active: boolean) =>
     `flex min-h-8 items-center gap-2.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
       active
@@ -95,16 +105,63 @@ function Navigation({
         )}
         <div className="space-y-0.5">
           {administrationLinks.filter(item => canSee(item.to === "/members" ? "membership" : item.to.slice(1), item.to === "/members" ? "membership" : item.to.slice(1))).map(({ to, label, icon: Icon }) => (
-            <Link
-              key={to}
-              to={to}
-              onClick={onNavigate}
-              title={collapsed ? label : undefined}
-              className={itemClass(activePath === to)}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {!collapsed && <span className="truncate">{label}</span>}
-            </Link>
+            <Fragment key={to}>
+              {
+                /*
+                 * Church Membership carries its own list of views, so it gets a
+                 * chevron: the lists can be folded away when the person is done
+                 * with them, the way Ministries already folds.
+                 */
+              }
+              <div className={to === "/members" ? "flex items-center gap-1" : undefined}>
+                <Link
+                  to={to}
+                  onClick={onNavigate}
+                  title={collapsed ? label : undefined}
+                  className={`${itemClass(activePath === to && (to !== "/members" || memberView === "all"))} min-w-0 flex-1`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {!collapsed && <span className="truncate">{label}</span>}
+                </Link>
+                {to === "/members" && !collapsed && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={memberViewsOpen ? "Collapse membership views" : "Expand membership views"}
+                    aria-expanded={memberViewsOpen}
+                    title={memberViewsOpen ? "Collapse membership views" : "Expand membership views"}
+                    className="h-7 w-7 shrink-0 text-muted-foreground"
+                    onClick={onToggleMemberViews}
+                  >
+                    {memberViewsOpen ? <ChevronDown /> : <ChevronRight />}
+                  </Button>
+                )}
+              </div>
+              {to === "/members" && memberViewsOpen && !collapsed && (
+                <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                  {memberViews.map((entry) => (
+                    <Link
+                      key={entry.id}
+                      to="/members"
+                      search={(previous: Record<string, unknown>) => ({
+                        ...previous,
+                        view: entry.id === "all" ? undefined : entry.id,
+                      })}
+                      onClick={onNavigate}
+                      title={entry.label}
+                      className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                        activePath === "/members" && memberView === entry.id
+                          ? "bg-accent text-accent-foreground"
+                          : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                      }`}
+                    >
+                      <span className="truncate">{entry.label}</span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </Fragment>
           ))}
         </div>
       </div>
@@ -209,6 +266,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   async function logout() { await authRequest("logout", { method: "POST" }).catch(() => undefined); clearSessionToken(); cache.clear(); window.location.assign(auth.authenticated ? `/login?church=${encodeURIComponent(auth.user.church.slug)}` : "/login"); }
   const [collapsed, setCollapsed] = useState(false);
   const [ministriesOpen, setMinistriesOpen] = useState(true);
+  const [memberViewsOpen, setMemberViewsOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profile, setProfile] = useState<AccountProfile | undefined>(undefined);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -268,8 +326,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Navigation
           collapsed={collapsed}
           ministriesOpen={ministriesOpen}
+          memberViewsOpen={memberViewsOpen}
           activePath={pathname}
           onToggleMinistries={() => setMinistriesOpen((open) => !open)}
+          onToggleMemberViews={() => setMemberViewsOpen((open) => !open)}
         />
         <div className="border-t border-sidebar-border p-2">
           <Link
@@ -316,8 +376,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Navigation
                   collapsed={false}
                   ministriesOpen={ministriesOpen}
+                  memberViewsOpen={memberViewsOpen}
                   activePath={pathname}
                   onToggleMinistries={() => setMinistriesOpen((open) => !open)}
+                  onToggleMemberViews={() => setMemberViewsOpen((open) => !open)}
                   onNavigate={() => setMobileOpen(false)}
                 />
                 <div className="border-t border-border p-2">

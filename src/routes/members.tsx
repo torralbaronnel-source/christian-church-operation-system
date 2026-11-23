@@ -3,14 +3,16 @@ import { useState } from "react";
 import { z } from "zod";
 import { PageHeader } from "@/components/AppShell";
 import { RolePicker } from "@/features/events/events-ui";
-import { actingRoles } from "@/features/membership/membership-directory";
+import { actingRoles, lifecycleTabs } from "@/features/membership/membership-directory";
 import { MembershipWorkspace } from "@/features/membership/MembershipWorkspace";
 import { useAuth } from "@/lib/auth-query";
 
 // The household filter lives in the URL so the view can be shared and the back
 // button brings the same list back. `none` shows the people still unassigned.
+// `view` is the list picked in the sidebar under Church Membership.
 const searchSchema = z.object({
   household: z.string().optional().catch(undefined),
+  view: z.enum(lifecycleTabs).optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/members")({

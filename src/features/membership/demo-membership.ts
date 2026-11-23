@@ -12,6 +12,10 @@ import {
   type DemoMember,
 } from "@/lib/demo-church";
 import {
+  planHouseholds,
+  type HouseholdRecord,
+} from "@/features/households/households-directory";
+import {
   formatMemberId,
   formatPermanentMemberNo,
   nextSequenceFrom,
@@ -128,6 +132,69 @@ export function demoArchiveMember(id: string): DemoMembershipResult<true> {
   }
   writeDemoMembers(members.filter((member) => member.id !== id));
   return { ok: true, data: true };
+}
+
+/**
+ * The demo church's families, built from the household names its members typed.
+ * Nothing is stored separately: a family exists exactly as long as its members
+ * say they belong to it, so the demo is grouped automatically and the Families
+ * tab always agrees with the member profiles on this device.
+ */
+export function demoHouseholds(): HouseholdRecord[] {
+  const plans = planHouseholds(
+    demoMemberRecords().map((member) => ({
+      memberId: member.id,
+      householdName: member.householdName,
+      familyRole: member.familyRole,
+      civilStatus: member.civilStatus,
+    })),
+  );
+  return plans.map((plan) => {
+    const byId = new Map(demoMemberRecords().map((member) => [member.id, member]));
+    return {
+      id: `hhd_demo_${plan.familyName.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+      churchId: demoChurchId,
+      familyName: plan.familyName,
+      headMemberId: plan.headMemberId,
+      headMemberName: plan.headMemberId
+        ? (() => {
+            const head = byId.get(plan.headMemberId);
+            return head ? `${head.firstName} ${head.lastName}` : undefined;
+          })()
+        : undefined,
+      members: plan.members.map((entry) => {
+        const member = byId.get(entry.memberId);
+        return {
+          memberId: entry.memberId,
+          householdRole: entry.role,
+          fullName: member ? `${member.firstName} ${member.lastName}` : entry.memberId,
+          permanentMemberNo: member?.permanentMemberNo ?? "",
+        };
+      }),
+    };
+  });
+}
+
+/**
+ * The demo church's attendance history, worked out on this device.
+ *
+ * The first two people were in church recently, everyone else's last visit is
+ * older than the three-month window - so the Inactive Members list has real
+ * rows to show without anything being read from or written to the database.
+ */
+export function demoLastCheckins(): Record<string, string> {
+  const today = new Date();
+  const daysAgo = (days: number) => {
+    const date = new Date(today);
+    date.setDate(date.getDate() - days);
+    return date.toISOString();
+  };
+  const latest: Record<string, string> = {};
+  demoMemberRecords().forEach((member, index) => {
+    const gap = index === 0 ? 5 : index === 1 ? 20 : 200;
+    latest[member.permanentMemberNo.toUpperCase()] = daysAgo(gap);
+  });
+  return latest;
 }
 
 /** Put the bundled starting roll back. */

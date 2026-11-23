@@ -119,6 +119,10 @@ function seed(): DemoMember[] {
     ...(member.homeAddress ? { homeAddress: member.homeAddress } : {}),
     status: statusSlug(member.status),
     ministry: member.ministry,
+    ...(member.civilStatus ? { civilStatus: member.civilStatus } : {}),
+    ...(member.household ? { householdName: member.household } : {}),
+    ...(member.familyRole ? { familyRole: member.familyRole } : {}),
+    ...(member.familyNotes ? { familyNotes: member.familyNotes } : {}),
     ...(member.servingTitle ? { servingTitle: member.servingTitle } : {}),
   }));
 }

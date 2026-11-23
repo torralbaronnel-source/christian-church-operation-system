@@ -10,10 +10,12 @@ import {
   findMemberByNo,
   getMember,
   listMembers,
+  memberAttendanceRecency,
   nextMemberNo,
   searchMembers,
   updateMember,
   type MembershipResult,
+  type AttendanceRecency,
 } from "./membership.server";
 import type { MemberChange, MemberInput, MemberRecord } from "./membership-directory";
 
@@ -65,6 +67,10 @@ export const listMembersFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => listInput.parse(data ?? {}))
   .handler(async ({ data }): Promise<MembershipResult<MemberRecord[]>> => { const access = await requirePortalAccess(data.churchId, "membership", "read"); return redactResult(await listMembers(access.churchId, "church-admin"), access.churchId); }
   );
+
+export const memberAttendanceFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) => z.object({ churchId: z.string().optional() }).parse(data ?? {}))
+  .handler(async ({ data }): Promise<MembershipResult<AttendanceRecency>> => { const access = await requirePortalAccess(data.churchId, "membership", "read"); return memberAttendanceRecency(access.churchId); });
 
 export const nextMemberNoFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => z.object({ churchId: z.string().optional() }).parse(data ?? {}))

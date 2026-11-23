@@ -7,11 +7,14 @@ import {
   firstHouseholdDraftError,
   formatHouseholdId,
   fullNameOf,
+  impliedFamilyName,
   normalizeHouseholdRole,
   normalizeFamilyName,
+  planHouseholds,
   sortHouseholdMembers,
   validateHouseholdDraft,
   type HouseholdChange,
+  type HouseholdCandidate,
   type HouseholdDraft,
   type HouseholdMember,
   type HouseholdRecord,
@@ -319,6 +322,163 @@ export async function deleteHousehold(
     return warning ? { ok: true, warning } : { ok: true };
   } catch (error) {
     return fail(error, "Could not delete the household. Try again.");
+  }
+}
+
+/**
+ * File one member into the family their profile names, creating the family on
+ * the spot when it does not exist yet.
+ *
+ * This is what makes families automatic: saving a member with a household name
+ * is enough, and a second member naming the same family joins it instead of
+ * starting another. A member already in a family is left alone, so an admin who
+ * linked them by hand is never overruled.
+ */
+export async function fileMemberIntoHousehold(
+  memberId: string,
+  churchId?: string | null,
+): Promise<HouseholdRecord | undefined> {
+  const church = await resolveChurch(churchId);
+  const db = await getDb();
+  const [member] = await db
+    .select()
+    .from(churchMembers)
+    .where(and(eq(churchMembers.churchId, church.id), eq(churchMembers.id, memberId)))
+    .limit(1);
+  if (!member || member.householdId) return undefined;
+
+  const familyName = impliedFamilyName(member.householdName);
+  if (!familyName) return undefined;
+
+  const role = normalizeHouseholdRole(member.familyRole);
+  const [existing] = await db
+    .select()
+    .from(households)
+    .where(and(eq(households.churchId, church.id), eq(households.familyName, familyName)))
+    .limit(1);
+
+  let household = existing;
+  if (!household) {
+    const id = await nextHouseholdId(church.id, church.slug);
+    await db.insert(households).values({
+      id,
+      churchId: church.id,
+      familyName,
+      // The person who brought the family into existence heads it until an
+      // admin says otherwise.
+      headMemberId: role === "head" ? memberId : null,
+      address: member.homeAddress ?? null,
+    });
+    const [inserted] = await db.select().from(households).where(eq(households.id, id)).limit(1);
+    if (!inserted) throw new Error("The family was created but could not be read back.");
+    household = inserted;
+  }
+
+  await db
+    .update(churchMembers)
+    .set({ householdId: household.id, householdRole: role })
+    .where(eq(churchMembers.id, memberId));
+
+  // A family with no head yet adopts the first person marked head.
+  if (!household.headMemberId && role === "head") {
+    await db.update(households).set({ headMemberId: memberId }).where(eq(households.id, household.id));
+  }
+
+  return getHousehold(household.id, church.id);
+}
+
+/**
+ * File every member whose profile names a family into that family, creating the
+ * family when it does not exist yet.
+ *
+ * It is safe to run again: a member already in a family is left where they are,
+ * so the second run changes nothing. It also never touches a household an admin
+ * set up by hand with a different name — that admin's choice wins.
+ */
+export async function syncHouseholdsFromMembers(
+  churchId?: string | null,
+): Promise<HouseholdsResult<{ created: number; linked: number }>> {
+  try {
+    const church = await resolveChurch(churchId);
+    const db = await getDb();
+    const [members, existing] = await Promise.all([
+      db.select().from(churchMembers).where(eq(churchMembers.churchId, church.id)),
+      db.select().from(households).where(eq(households.churchId, church.id)),
+    ]);
+
+    const byName = new Map<string, HouseholdRow>();
+    for (const row of existing) byName.set(row.familyName.toLowerCase(), row);
+
+    // Only the people still loose are filed; anyone already in a family is kept.
+    const candidates: HouseholdCandidate[] = members
+      .filter((row) => !row.householdId)
+      .map((row) => ({
+        memberId: row.id,
+        householdName: row.householdName,
+        familyRole: row.familyRole,
+        civilStatus: row.civilStatus,
+      }));
+    const plans = planHouseholds(candidates);
+
+    let created = 0;
+    let linked = 0;
+    let auditWarning: string | undefined;
+
+    for (const plan of plans) {
+      const familyName = normalizeFamilyName(plan.familyName);
+      let household = byName.get(familyName.toLowerCase());
+
+      if (!household) {
+        const message = firstHouseholdDraftError(validateHouseholdDraft({ familyName }));
+        if (message) continue;
+        const id = await nextHouseholdId(church.id, church.slug);
+        await db.insert(households).values({
+          id,
+          churchId: church.id,
+          familyName,
+          headMemberId: plan.headMemberId ?? null,
+        });
+        const [inserted] = await db.select().from(households).where(eq(households.id, id)).limit(1);
+        if (!inserted) continue;
+        household = inserted;
+        byName.set(familyName.toLowerCase(), inserted);
+        created += 1;
+      }
+
+      for (const entry of plan.members) {
+        await db
+          .update(churchMembers)
+          .set({ householdId: household.id, householdRole: entry.role })
+          .where(and(eq(churchMembers.churchId, church.id), eq(churchMembers.id, entry.memberId)));
+        linked += 1;
+      }
+
+      // The head is only filled when the family has none, so an admin's chosen
+      // head is never replaced by whoever happened to be filed first.
+      const head = plan.headMemberId;
+      if (!household.headMemberId && head) {
+        await db.update(households).set({ headMemberId: head }).where(eq(households.id, household.id));
+      }
+    }
+
+    if (created > 0 || linked > 0) {
+      try {
+        await writeAudit({
+          action: "update",
+          entity: "households",
+          entityId: church.id,
+          churchId: church.id,
+          summary: `Grouped members into families — ${created} new, ${linked} linked`,
+          after: { created: String(created), linked: String(linked) },
+        });
+      } catch {
+        auditWarning = "Grouped, but the audit entry could not be written.";
+      }
+    }
+
+    return { ok: true, data: { created, linked }, ...(auditWarning ? { warning: auditWarning } : {}) };
+  } catch (error) {
+    return fail(error, "Could not group the members into families. Try again.");
   }
 }
 

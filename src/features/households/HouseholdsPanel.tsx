@@ -8,11 +8,14 @@ import { Choice, Empty, Notice } from "@/features/events/events-ui";
 import { listMembersFn } from "@/features/membership/membership.functions";
 import { fullName, type MemberRecord } from "@/features/membership/membership-directory";
 import { useActiveChurch } from "@/lib/active-church";
+import { isDemoChurch } from "@/lib/demo-church";
+import { demoHouseholds, demoMemberRecords } from "@/features/membership/demo-membership";
 import {
   assignMemberToHouseholdFn,
   createHouseholdFn,
   deleteHouseholdFn,
   listHouseholdsFn,
+  syncHouseholdsFn,
   updateHouseholdFn,
 } from "./households.functions";
 import {
@@ -51,6 +54,18 @@ export function HouseholdsPanel({ canWrite, canDelete }: { canWrite: boolean; ca
 
   const load = useCallback(async () => {
     setLoading(true);
+    // Nothing is asked of the server until the acting church is known: asking
+    // early is what made a demo visitor see "Sign in required."
+    if (!churchId) return;
+    // The demo church keeps its families on this device, built from what its
+    // members typed — the same rule the database uses, with no write.
+    if (isDemoChurch(churchId)) {
+      setHouseholds(demoHouseholds());
+      setMembers(demoMemberRecords());
+      setError(undefined);
+      setLoading(false);
+      return;
+    }
     try {
       const [families, roll] = await Promise.all([
         listHouseholdsFn({ data: { churchId } }),
@@ -167,6 +182,34 @@ export function HouseholdsPanel({ canWrite, canDelete }: { canWrite: boolean; ca
     await load();
   };
 
+  // The sweep: every member whose profile names a family is filed into it,
+  // creating the family if it does not exist yet. Running it twice changes
+  // nothing the second time, so it is safe to press again.
+  const groupAutomatically = async () => {
+    // The demo church has no database to sweep: its families are already worked
+    // out from the members on this device, so a reload is the whole job.
+    if (isDemoChurch(churchId)) {
+      await load();
+      setNotice("Demo families are worked out from the members on this device.");
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    const result = await syncHouseholdsFn({ data: { churchId } });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    const { created, linked } = result.data;
+    setNotice(
+      created === 0 && linked === 0
+        ? "Everyone who named a family is already grouped — nothing new to file."
+        : `Grouped automatically: ${created} new ${created === 1 ? "family" : "families"}, ${linked} ${linked === 1 ? "member" : "members"} filed.`,
+    );
+    await load();
+  };
+
   if (pane.kind !== "list") {
     return (
       <div className="flex max-h-[80dvh] flex-col gap-3 overflow-y-auto p-4">
@@ -245,6 +288,16 @@ export function HouseholdsPanel({ canWrite, canDelete }: { canWrite: boolean; ca
         <Button size="sm" onClick={startCreate} disabled={!canWrite} className="h-8 text-[11px]">
           <Plus className="h-3.5 w-3.5" /> New family
         </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void groupAutomatically()}
+          disabled={!canWrite || busy}
+          title="File every member who typed a family name into that family"
+          className="h-8 text-[11px]"
+        >
+          <Users className="h-3.5 w-3.5" /> Group automatically
+        </Button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -256,7 +309,7 @@ export function HouseholdsPanel({ canWrite, canDelete }: { canWrite: boolean; ca
             title={households.length === 0 ? "No families yet" : "No family matches this search"}
             text={
               households.length === 0
-                ? "Group members into a household so Kids Church can pair a guardian's pass with their children."
+                ? "Families are created from what each member typed on their profile. Press “Group automatically” to file them now."
                 : "Try another family name, address or member."
             }
             action={

@@ -18,6 +18,7 @@ export type MemberRecord = {
   emergencyContact?: string;
   emergencyPhone?: string;
   household?: string;
+  familyRole?: string;
   familyNotes?: string;
   firstVisit?: string;
   salvation?: string;
@@ -66,8 +67,8 @@ export function findMember(
 }
 
 export const sampleMembers: MemberRecord[] = [
-  { memberNo: formatMemberNo(1), title: "Ptr.", firstName: "Juan", lastName: "Dela Cruz", phone: "0917 123 4567", email: "juan@example.com", ministry: "Music Team (Worship)", servingTitle: "Lead Vocalist", status: "Active" },
-  { memberNo: formatMemberNo(2), firstName: "Maria", lastName: "Santos", phone: "0918 222 3344", email: "maria@example.com", ministry: "Kids Department", servingTitle: "Kids Teacher", status: "Active" },
-  { memberNo: formatMemberNo(3), firstName: "Paolo", lastName: "Reyes", phone: "0920 555 1010", email: "paolo@example.com", ministry: "Production & Tech Team", status: "New Convert" },
-  { memberNo: formatMemberNo(4), firstName: "Ana", lastName: "Garcia", phone: "0915 777 8899", email: "ana@example.com", ministry: null, status: "Visitor" },
+  { memberNo: formatMemberNo(1), title: "Ptr.", firstName: "Juan", lastName: "Dela Cruz", phone: "0917 123 4567", email: "juan@example.com", ministry: "Music Team (Worship)", servingTitle: "Lead Vocalist", status: "Active", civilStatus: "Married", household: "Dela Cruz", familyRole: "head" },
+  { memberNo: formatMemberNo(2), firstName: "Maria", lastName: "Santos", phone: "0918 222 3344", email: "maria@example.com", ministry: "Kids Department", servingTitle: "Kids Teacher", status: "Active", civilStatus: "Married", household: "Dela Cruz", familyRole: "spouse" },
+  { memberNo: formatMemberNo(3), firstName: "Paolo", lastName: "Reyes", phone: "0920 555 1010", email: "paolo@example.com", ministry: "Production & Tech Team", status: "New Convert", household: "Reyes", familyRole: "head" },
+  { memberNo: formatMemberNo(4), firstName: "Ana", lastName: "Garcia", phone: "0915 777 8899", email: "ana@example.com", ministry: null, status: "Visitor", household: "Dela Cruz", familyRole: "child" },
 ];

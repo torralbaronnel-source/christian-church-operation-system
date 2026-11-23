@@ -10,12 +10,13 @@ import {
   createMemberFn,
   currentChurchNameFn,
   listMembersFn,
+  memberAttendanceFn,
   nextMemberNoFn,
   updateMemberFn,
 } from "./membership.functions";
 import { useActiveChurch } from "@/lib/active-church";
 import { demoBadge, demoChurch, isDemoChurch } from "@/lib/demo-church";
-import { demoArchiveMember, demoCreateMember, demoMemberRecords, demoNextMemberNo, demoUpdateMember } from "./demo-membership";
+import { demoArchiveMember, demoCreateMember, demoHouseholds, demoLastCheckins, demoMemberRecords, demoNextMemberNo, demoUpdateMember } from "./demo-membership";
 import { isModuleActive } from "@/lib/auth-directory";
 import { useAuth } from "@/lib/auth-query";
 import {
@@ -25,9 +26,6 @@ import {
   canViewPastoralNotes,
   filterMembers,
   fullName,
-  lifecycleCounts,
-  lifecycleTabLabels,
-  lifecycleTabs,
   memberMetrics,
   ministryOptions,
   normalizeMinistry,
@@ -98,13 +96,15 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<LifecycleTab>("all");
   const [ministry, setMinistry] = useState<string>("all");
   // The household filter lives in the URL, so a shared link and the back button
   // both bring the same list back. "all" means no family filter.
   const search = useSearch({ from: "/members" });
   const navigate = useNavigate({ from: "/members" });
   const householdFilter = search.household ?? "all";
+  // Which list is open. The sidebar under Church Membership sets this, so the
+  // choice survives a reload and a shared link opens the same list.
+  const tab: LifecycleTab = search.view ?? "all";
   const setHouseholdFilter = (value: string) => {
     void navigate({
       search: (previous) => ({ ...previous, household: value === "all" ? undefined : value }),
@@ -112,6 +112,9 @@ export function MembershipWorkspace({ role }: { role: string }) {
     });
   };
   const [households, setHouseholds] = useState<HouseholdRecord[]>([]);
+  // Each member's newest check-in, keyed by permanent number. Only the
+  // Inactive Members list reads this.
+  const [lastCheckins, setLastCheckins] = useState<Record<string, string>>({});
   const [density, setDensity] = useState<"table" | "cards">("table");
   const [pane, setPane] = useState<Pane>({ kind: "none" });
   const [linkedHousehold, setLinkedHousehold] = useState<HouseholdRecord | null>(null);
@@ -135,10 +138,17 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const load = useCallback(
     async (actorRole: string, churchId?: string) => {
       setLoading(true);
+      // Before the acting church is known there is nobody to ask about: calling
+      // the server now is what the demo visitor saw as "Sign in required."
+      if (!churchId) {
+        setLoading(false);
+        return;
+      }
       // The demo church never reaches the database: its roll is read from this
       // device, so opening it is safe for a visitor with no account.
       if (isDemoChurch(churchId)) {
         setMembers(demoMemberRecords());
+        setHouseholds(demoHouseholds());
         setChurchName(demoChurch.name);
         setPreviewNo(demoNextMemberNo());
         setError(undefined);
@@ -172,8 +182,10 @@ export function MembershipWorkspace({ role }: { role: string }) {
   // desk's guardian-to-children pairing.
   useEffect(() => {
     let active = true;
+    if (!churchId) return;
     if (isDemoChurch(churchId)) {
-      setHouseholds([]);
+      // Demo families are worked out from the members stored on this device.
+      setHouseholds(demoHouseholds());
       return;
     }
     void listHouseholdsFn({ data: { churchId } })
@@ -185,14 +197,39 @@ export function MembershipWorkspace({ role }: { role: string }) {
   }, [churchId]);
   const householdLinks = useMemo(() => memberHouseholdLinks(households), [households]);
 
+  // Attendance history for the acting church, asked for only when it is needed.
+  useEffect(() => {
+    let active = true;
+    if (!churchId || isDemoChurch(churchId)) {
+      // The demo church answers from this device: a few people were in church
+      // recently, the rest have not been seen for months.
+      setLastCheckins(isDemoChurch(churchId) ? demoLastCheckins() : {});
+      return;
+    }
+    void memberAttendanceFn({ data: { churchId } })
+      .then((result) => active && setLastCheckins(result.ok ? result.data : {}))
+      .catch(() => active && setLastCheckins({}));
+    return () => {
+      active = false;
+    };
+  }, [churchId]);
+  // A church that has not switched Pastoral Care on cannot open that list, even
+  // from an old link: the picked list falls back to the full roll.
+  const pastoralModuleOn = auth.authenticated ? isModuleActive(auth.user.church, "pastoral-care") : true;
+  const activeTab: LifecycleTab = tab === "under_care" && !pastoralModuleOn ? "all" : tab;
+
   const rows = useMemo(
     () =>
-      filterMembers(members, { query, tab, ministry: ministry === "all" ? null : ministry }).filter(
+      filterMembers(members, {
+        query,
+        tab: activeTab,
+        ministry: ministry === "all" ? null : ministry,
+        lastCheckinByMember: lastCheckins,
+      }).filter(
         (member) => matchesHouseholdSelection(member.id, householdLinks, householdFilter),
       ),
-    [members, query, tab, ministry, householdLinks, householdFilter],
+    [members, query, activeTab, ministry, householdLinks, householdFilter, lastCheckins],
   );
-  const counts = useMemo(() => lifecycleCounts(members), [members]);
   const metrics = useMemo(() => memberMetrics(members), [members]);
   const ministries = useMemo(
     () => ministryOptions(members).concat(
@@ -311,25 +348,6 @@ export function MembershipWorkspace({ role }: { role: string }) {
       )}
 
       <section className="overflow-hidden rounded-lg border border-border bg-card">
-        {/* Lifecycle tabs */}
-        <div className="flex gap-1 overflow-x-auto border-b border-border px-2 pt-2">
-          {lifecycleTabs.map((entry) => (
-            <button
-              key={entry}
-              type="button"
-              onClick={() => setTab(entry)}
-              className={`shrink-0 rounded-t-md border-b-2 px-2.5 py-1.5 text-[11px] font-medium ${
-                tab === entry
-                  ? "border-primary text-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {lifecycleTabLabels[entry]}{" "}
-              <span className="text-muted-foreground">({counts[entry]})</span>
-            </button>
-          ))}
-        </div>
-
         {/* Toolbar */}
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-2.5">
           <div className="relative min-w-[180px] flex-1">
