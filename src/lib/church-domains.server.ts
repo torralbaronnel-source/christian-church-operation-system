@@ -13,7 +13,7 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "./db.server";
 import { churches } from "./schema";
-import { checkCname } from "./dns.server";
+import { checkCname, probeHttps, type HttpsProbe } from "./dns.server";
 import { createHostname, deleteHostname, edgeConfig, getHostname, refreshHostname } from "./cloudflare.server";
 import { asDnsStatus, asSslStatus, type DomainMode } from "./domain-status";
 import { listChurchAdmins, toChurchRecord, type ChurchResult } from "./churches.server";
@@ -25,6 +25,8 @@ export type DomainReport = {
   dnsStatus: string;
   sslStatus: string;
   found: string | null;
+  /** What HTTPS on the church's own domain actually answered. */
+  https: HttpsProbe | null;
   note?: string | undefined;
 };
 
@@ -193,6 +195,7 @@ export async function domainReportFor(id: string): Promise<DomainReport | null> 
   const host = cleanHost(row.customDomain);
   const mode: DomainMode = config.enabled ? "cloudflare-saas" : "manual";
   const found = host ? (await checkCname(host, config.edgeTarget)).found : null;
+  const https = host ? await probeHttps(host) : null;
   return {
     mode: row.domainProvider ? (row.domainProvider as DomainMode) : mode,
     edgeTarget: config.edgeTarget,
@@ -200,6 +203,7 @@ export async function domainReportFor(id: string): Promise<DomainReport | null> 
     dnsStatus: row.dnsStatus,
     sslStatus: row.sslStatus,
     found,
+    https,
     note: config.enabled ? undefined : "Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID to create hostnames and certificates automatically.",
   };
 }

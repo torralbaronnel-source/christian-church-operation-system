@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   Building2,
   CheckCircle2,
+  ChevronDown,
   Clock,
+  ExternalLink,
   Globe,
   Mail,
   Plus,
@@ -36,14 +39,22 @@ import {
   brandingFor,
   churchForHostname,
   defaultChurchRoles,
-  dnsRecordsFor,
   domainsFor,
   statusTotals,
   subdomainFor,
   type ChurchPatch,
   type ChurchRecord,
 } from "@/lib/church-directory";
-import { edgeTargetDefault } from "@/lib/platform-domain";
+import { edgeTargetDefault, platformDomain } from "@/lib/platform-domain";
+import {
+  PLATFORM_WORKER_CODE,
+  cleanDomainInput,
+  computeDnsGuidance,
+  dnsProviders,
+  looksLikeHostname,
+  platformSetupSteps,
+  type DnsProvider,
+} from "@/lib/domain-guidance";
 import { filterChurches, statusCounts, type DevStatusFilter, type DevSearch } from "@/lib/dev-search";
 import { moduleCatalog } from "@/lib/roles-directory";
 import { formatAdminCount, adminStatusTone } from "@/lib/admin-view";
@@ -53,10 +64,12 @@ import {
   dnsStatusLabel,
   domainStateFor,
   domainSteps,
+  httpsVerdict,
   nextStepFor,
   sslStatusLabel,
   statusTone,
   type DomainMode,
+  type HttpsProbe,
 } from "@/lib/domain-status";
 import { checkChurchDomainFn, domainReportFn } from "@/lib/churches.functions";
 
@@ -791,10 +804,17 @@ export function DomainsSection({
   const church = churches.find((c) => c.id === selectedId) ?? churches[0];
   const [domain, setDomain] = useState(church?.customDomain ?? "");
   const [host, setHost] = useState("");
-  const [report, setReport] = useState<{ mode: DomainMode; edgeTarget: string; found: string | null } | null>(null);
+  const [provider, setProvider] = useState<DnsProvider>("cloudflare");
+  const [report, setReport] = useState<{
+    mode: DomainMode;
+    edgeTarget: string;
+    found: string | null;
+    https: HttpsProbe | null;
+  } | null>(null);
   const [checking, setChecking] = useState(false);
   const [reportTick, setReportTick] = useState(0);
   const [checkError, setCheckError] = useState<string | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
 
   useEffect(() => {
     setDomain(church?.customDomain ?? "");
@@ -804,7 +824,7 @@ export function DomainsSection({
     setHost(typeof window === "undefined" ? "" : window.location.hostname);
   }, []);
 
-  // Live provider/DNS answer for this church — refreshed on switch and on demand.
+  // Live provider/DNS/SSL answer for this church — refreshed on switch and on demand.
   useEffect(() => {
     if (!church) return;
     let live = true;
@@ -813,7 +833,12 @@ export function DomainsSection({
         (next) =>
           live &&
           next &&
-          setReport({ mode: next.mode, edgeTarget: next.edgeTarget, found: next.found }),
+          setReport({
+            mode: next.mode,
+            edgeTarget: next.edgeTarget,
+            found: next.found,
+            https: next.https ?? null,
+          }),
       )
       .catch(() => live && setReport(null));
     return () => {
@@ -832,8 +857,13 @@ export function DomainsSection({
 
   const edgeTarget = report?.edgeTarget ?? edgeTargetDefault();
   const state = domainStateFor(church, report?.mode ?? "manual");
-  const records = dnsRecordsFor(church, edgeTarget);
   const detected = churchForHostname(churches, host);
+
+  // The values the church's DNS provider expects, for the chosen provider tab.
+  const typed = looksLikeHostname(domain) ? domain : church.customDomain;
+  const guidance = computeDnsGuidance(typed, provider, platformDomain());
+  const portalUrl = `https://${subdomainFor(church)}`;
+  const domainInvalid = domain.trim() !== "" && !looksLikeHostname(domain);
 
   const subject = church;
 
@@ -862,32 +892,61 @@ export function DomainsSection({
         <Panel title="Free subdomain" description="Automatic from the slug — always active.">
           <div className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2">
             <Globe className="h-3.5 w-3.5 text-muted-foreground" />
-            <span className="truncate font-mono text-[11px]">{subdomainFor(church)}</span>
+            <span className="truncate font-mono text-[11px]">{portalUrl}</span>
             <span className="ml-auto flex items-center gap-1.5">
-              <MetaPill>active</MetaPill>
-              <CopyButton value={subdomainFor(church)} />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
+                Active & routing automatically
+              </span>
+              <CopyButton value={portalUrl} />
+            </span>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <a
+              href={portalUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] font-medium transition-colors hover:bg-muted"
+            >
+              <ExternalLink className="h-3 w-3" /> Open church login
+            </a>
+            <span className="text-[10px] text-muted-foreground">
+              Opens this church's portal in a new tab.
             </span>
           </div>
           <ul className="mt-3 space-y-1 text-[11px] text-muted-foreground">
+            <li>No DNS record and no certificate upload: CCOS serves this address itself.</li>
             <li>Host detection matches this subdomain to {church.name}.</li>
-            <li>Both the subdomain and the custom domain load the same branding.</li>
+            <li>The DNS steps below are only for the church's own domain.</li>
           </ul>
         </Panel>
 
-        <Panel title="Custom domain" description="The church's own hostname — DNS and the certificate are handled for them.">
-          <Field label="Domain" id="domains-custom" hint="No https:// — just the hostname.">
+        <Panel title="Custom domain" description="The church's own hostname: one DNS record, then HTTPS is automatic.">
+          <Field
+            label="Domain"
+            id="domains-custom"
+            hint="Just the hostname. https://, slashes and spaces are removed as you type."
+          >
             <Input
               id="domains-custom"
               className="h-8 font-mono text-xs"
               value={domain}
               placeholder="portal.gracechurch.ph"
-              onChange={(e) => setDomain(e.target.value)}
-              onBlur={() =>
-                domain.trim() !== (church.customDomain ?? "") &&
-                onUpdate(church.id, { customDomain: domain.trim() || null })
-              }
+              onChange={(e) => setDomain(cleanDomainInput(e.target.value))}
+              onBlur={() => {
+                const cleaned = cleanDomainInput(domain);
+                setDomain(cleaned);
+                if (cleaned !== (church.customDomain ?? "")) {
+                  onUpdate(church.id, { customDomain: cleaned || null });
+                }
+              }}
             />
           </Field>
+          {domainInvalid && (
+            <p className="mt-1 text-[10px] text-destructive">
+              That is not a full domain yet. It needs a dot, like portal.gracechurch.ph.
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
             <StatusDot ok={state.dnsStatus === "verified"} />
             <span className="text-muted-foreground">{dnsStatusLabel(state.dnsStatus)}</span>
@@ -933,55 +992,157 @@ export function DomainsSection({
         </div>
         <p className="mt-3 text-[11px] text-muted-foreground">{nextStepFor(state)}</p>
         {checkError && <p className="mt-1 text-[11px] text-destructive">{checkError}</p>}
+        {report && (
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            {httpsVerdict(report.https)}
+          </p>
+        )}
         {state.hostname && (
           <p className="mt-1 text-[10px] text-muted-foreground">
             Looking for a CNAME to <span className="font-mono text-foreground">{edgeTarget}</span>
             {report?.found ? (
               <>
-                {" — found "}
+                {" — whois says "}
                 <span className="font-mono text-foreground">{report.found}</span>
               </>
-            ) : null}
+            ) : (
+              " — nothing published yet"
+            )}
           </p>
         )}
       </Panel>
 
       <Panel
-        title="DNS records to publish"
-        description="One record at the church's DNS provider — nothing else is needed."
+        title="DNS record for the church's own domain"
+        description="Pick the panel where the church's domain lives. Only one record is ever needed."
         padded={false}
       >
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[520px] text-left text-xs">
-            <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="px-4 py-2 font-medium">Type</th>
-                <th className="px-4 py-2 font-medium">Host</th>
-                <th className="px-4 py-2 font-medium">Target</th>
-                <th className="px-4 py-2 font-medium">Purpose</th>
-                <th className="px-4 py-2 font-medium" aria-label="Copy" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {records.map((record) => (
-                <tr key={`${record.type}-${record.host}`}>
-                  <td className="px-4 py-2 font-mono text-[11px]">{record.type}</td>
-                  <td className="px-4 py-2 font-mono text-[11px]">{record.host}</td>
-                  <td className="px-4 py-2 font-mono text-[11px] text-muted-foreground">{record.target}</td>
-                  <td className="px-4 py-2 text-[11px] text-muted-foreground">{record.purpose}</td>
-                  <td className="px-4 py-2 text-right">
-                    <CopyButton value={`${record.type} ${record.host} ${record.target}`} />
-                  </td>
-                </tr>
+        <Tabs value={provider} onValueChange={(next) => setProvider(next as DnsProvider)}>
+          <div className="border-b border-border px-4 pt-3">
+            <TabsList className="h-auto flex-wrap gap-1 bg-transparent p-0">
+              {dnsProviders.map((entry) => (
+                <TabsTrigger
+                  key={entry.key}
+                  value={entry.key}
+                  className="h-7 rounded-md border border-border px-2.5 text-[11px] data-[state=active]:bg-accent"
+                >
+                  {entry.label}
+                </TabsTrigger>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TabsList>
+          </div>
+
+          {dnsProviders.map((entry) => (
+            <TabsContent key={entry.key} value={entry.key} className="mt-0">
+              {guidance ? (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[480px] text-left text-xs">
+                      <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
+                        <tr>
+                          <th className="px-4 py-2 font-medium">Field</th>
+                          <th className="px-4 py-2 font-medium">Value</th>
+                          <th className="px-4 py-2 font-medium" aria-label="Copy" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {guidance.rows.map((row) => (
+                          <tr key={row.label} className={row.important ? "bg-amber-50/60" : undefined}>
+                            <td className="w-40 px-4 py-2 text-[11px] font-medium text-foreground">
+                              {row.label}
+                            </td>
+                            <td className="px-4 py-2">
+                              <span className="font-mono text-[11px]">{row.value}</span>
+                              {row.hint && (
+                                <span className="mt-0.5 block text-[10px] text-muted-foreground">
+                                  {row.hint}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2 text-right">
+                              <CopyButton value={row.value} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {guidance.apexNote && (
+                    <p className="border-t border-border px-4 py-2 text-[10px] text-muted-foreground">
+                      {guidance.apexNote}
+                    </p>
+                  )}
+                  {entry.key === "cloudflare" && (
+                    <p className="flex items-start gap-1.5 border-t border-border bg-amber-50/60 px-4 py-2 text-[10px] text-amber-900">
+                      <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                      <span>
+                        Keep this record on <strong>DNS Only (grey cloud)</strong>. An orange-cloud record
+                        points at the app host and Cloudflare answers with Error 1000.
+                      </span>
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
+                  Save the church's own domain above and the exact values appear here.
+                </p>
+              )}
+            </TabsContent>
+          ))}
+        </Tabs>
         <p className="border-t border-border px-4 py-2 text-[10px] text-muted-foreground">
-          {report?.mode === "cloudflare-saas"
-            ? "Certificates are issued automatically once the record resolves — no upload, no support ticket."
-            : "Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID to create hostnames and certificates automatically."}
+          The name is the prefix only (<span className="font-mono">{guidance?.host ?? "portal"}</span>) —
+          never the whole domain, or the provider appends it again and the record becomes
+          portal.gracechurch.ph.gracechurch.ph.
         </p>
+      </Panel>
+
+      <Panel
+        title="One-time platform setup (developer only)"
+        description="Done once for the whole platform, not per church. Every slug subdomain then works automatically."
+        padded={false}
+        actions={
+          <button
+            type="button"
+            onClick={() => setSetupOpen((open) => !open)}
+            aria-expanded={setupOpen}
+            className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-1.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <ChevronDown className={`h-3 w-3 transition-transform ${setupOpen ? "rotate-180" : ""}`} />
+            {setupOpen ? "Hide" : "Show"}
+          </button>
+        }
+      >
+        {setupOpen && (
+          <div className="divide-y divide-border">
+            <ol className="space-y-2 px-4 py-3 text-[11px]">
+              {platformSetupSteps(platformDomain()).map((step, index) => (
+                <li key={step.title} className="flex gap-2">
+                  <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border border-border bg-muted/50 text-[10px] font-medium text-muted-foreground">
+                    {index + 1}
+                  </span>
+                  <span>
+                    <span className="font-medium text-foreground">{step.title}.</span>{" "}
+                    <span className="text-muted-foreground">{step.detail}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <div>
+              <div className="flex items-center justify-between gap-2 px-4 py-2">
+                <span className="text-[11px] font-medium">Worker script</span>
+                <CopyButton value={PLATFORM_WORKER_CODE} label="Copy script" />
+              </div>
+              <pre className="max-h-64 overflow-auto border-t border-border bg-muted/30 px-4 py-3 font-mono text-[10px] leading-relaxed text-muted-foreground">
+                {PLATFORM_WORKER_CODE}
+              </pre>
+            </div>
+            <p className="px-4 py-2 text-[10px] text-muted-foreground">
+              Nothing here is per church — a church admin never pastes code or touches Cloudflare.
+              Their free subdomain is already live.
+            </p>
+          </div>
+        )}
       </Panel>
 
       <Panel title="Host detection" description="How CCOS picks the tenant from the browser address.">

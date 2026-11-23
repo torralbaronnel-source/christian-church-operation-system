@@ -50,6 +50,41 @@ export function sslStatusLabel(value: SslStatus): string {
         : "certificate failed";
 }
 
+/**
+ * What an HTTPS attempt on the church's own domain found. Kept here (no server
+ * imports) so the console and the DNS probe describe the same facts.
+ */
+export type HttpsProbe = {
+  /** Answered at all: the TCP/TLS layer worked. */
+  reached: boolean;
+  /** Response code, when we got one. */
+  status: number | null;
+  /** A certificate was presented and accepted. */
+  ssl: boolean;
+  /** Cloudflare refused the record (Error 1000 family). */
+  blocked: boolean;
+  /** Short technical line, for the console's detail row. */
+  detail: string;
+};
+
+/** One plain sentence for the diagnostics result — never a raw error code. */
+export function httpsVerdict(probe: HttpsProbe | null): string {
+  if (!probe) return "Save a domain, then run the check to see what HTTPS answers.";
+  if (probe.blocked) {
+    return "Cloudflare is refusing this hostname (Error 1000). Set the record's proxy status to DNS Only (grey cloud), then re-check.";
+  }
+  if (!probe.reached) {
+    return "HTTPS did not answer yet. The record may still be spreading, or the certificate is not issued.";
+  }
+  if (!probe.ssl) {
+    return "The host answered but no valid certificate was offered yet. Re-check in a minute — issuing is automatic.";
+  }
+  if (probe.status !== null && probe.status < 400) {
+    return `HTTPS is live — the site answered ${probe.status}. Nothing else to do.`;
+  }
+  return `HTTPS answered ${probe.status ?? "an error"}. The record points here, but the app rejected the request — check the host detection panel below.`;
+}
+
 /** Tone classes reused by pills, dots and rows. */
 export function statusTone(value: string): string {
   if (value === "verified" || value === "active") {
