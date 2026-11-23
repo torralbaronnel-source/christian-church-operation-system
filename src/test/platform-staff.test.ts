@@ -5,7 +5,7 @@ import { drizzle } from 'drizzle-orm/libsql';
 import * as schema from '@/lib/schema';
 import { writeAudit } from '@/features/audit-log/audit.server';
 import { getDb } from '@/lib/db.server';
-import { authenticatePassword } from '@/lib/workos.server';
+import { authenticatePassword, findWorkosStaff } from '@/lib/workos.server';
 import { platformAuthApi } from '@/api/platform-auth.server';
 import { canPlatform, staffLoginSchema } from '@/lib/platform-access';
 import { getDevSession, hasDevSession, requireDevAccess } from '@/lib/dev-access.server';
@@ -47,6 +47,19 @@ describe('platform staff permission policy', () => {
   it('does not require a church on platform login', () => { expect(staffLoginSchema.safeParse({ email, password: 'secret' }).success).toBe(true); });
 });
 describe('verified, revocable platform sessions', () => {
+  it('lets an Owner assign an existing verified WorkOS staff account and persists its role', async () => {
+    const value = await token();
+    vi.mocked(findWorkosStaff).mockResolvedValue({ ok: true, data: { data: [{ id: 'user_admin', email: 'admin@example.test', email_verified: true, first_name: 'Test', last_name: 'Admin' }] } });
+    const response = await platformAuthApi.request('http://localhost/staff', { method: 'POST', headers: { origin: 'http://localhost', cookie: `ccos_dev_session=${value}`, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'admin@example.test', platformRole: 'admin' }) });
+    expect(response.status).toBe(200);
+    const list = await platformAuthApi.request('/staff', { headers: { cookie: `ccos_dev_session=${value}` } });
+    expect(await list.json()).toEqual(expect.arrayContaining([expect.objectContaining({ email: 'admin@example.test', platformRole: 'admin', fullName: 'Test Admin' })]));
+  });
+  it('prevents Admin from promoting platform staff through the API', async () => {
+    const value = await token(); await client.execute("UPDATE platform_users SET platform_role='admin'");
+    const response = await platformAuthApi.request('http://localhost/staff', { method: 'POST', headers: { origin: 'http://localhost', cookie: `ccos_dev_session=${value}`, 'content-type': 'application/json' }, body: JSON.stringify({ email, platformRole: 'owner' }) });
+    expect(response.status).toBe(403); expect(findWorkosStaff).not.toHaveBeenCalled();
+  });
   it('signs in through WorkOS with no church row and reads identity back', async () => {
     const value = await token(); expect(authenticatePassword).toHaveBeenCalledWith(email, 'test-password');
     const response = await platformAuthApi.request('/me', { headers: { cookie: `ccos_dev_session=${value}` } });
