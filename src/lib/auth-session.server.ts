@@ -6,6 +6,7 @@ import { churchAuthSessions, churches, people, platformUsers } from "./schema";
 import { SESSION_SECONDS, sessionClaimsSchema, sameOrigin, tenantMatches, type PlatformTier, type SessionPerson } from "./auth-directory";
 import { devCookieName, getDevStaff } from "./dev-access.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
+import { demoChurchId as DEMO_CHURCH_ID } from "./demo-church";
 import type { PermissionAction } from "@/features/permissions/permissions-directory";
 export const sessionCookieName = "ccos_session";
 function key() { const value = process.env["CCOS_SESSION_SECRET"]; if (!value) throw new Error("Sign-in is not configured."); return new TextEncoder().encode(value); }
@@ -108,6 +109,10 @@ export async function requestIdentity() {
   return { session, developer: false, platformStaff: null };
 }
 export async function requirePortalAccess(churchId: string | null | undefined, resource: string, action: PermissionAction) {
+  // The bundled demo church has no row in the database, so any request naming it
+  // is refused outright. Its data lives on the device, and a write that
+  // reached here would land on a real church instead.
+  if (churchId === DEMO_CHURCH_ID) throw new Error("The demo church is stored on this device only.");
   const identity = await requestIdentity();
   if (!identity.session && !identity.developer) throw new Error("Sign in required.");
   if (action !== "read" && action !== "export" && !sameOrigin(getRequest())) throw new Error("Same-origin request required.");

@@ -5,7 +5,14 @@
 // Every tenant-owned table carries an orgId so multi-tenant scoping stays
 // possible (Organization → Church → Ministry → Member).
 import { sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+  type AnySQLiteColumn,
+} from "drizzle-orm/sqlite-core";
 
 const timestamps = {
   createdAt: text("created_at")
@@ -474,10 +481,17 @@ export const churchMembers = sqliteTable(
     emergencyContact: text("emergency_contact"),
     emergencyPhone: text("emergency_phone"),
 
-    // Household and family ties
+    // Household and family ties. The free-text fields are the legacy record
+    // and stay readable; `householdId` is the link to the household unit.
     householdName: text("household_name"),
     familyRole: text("family_role"),
     familyNotes: text("family_notes"),
+    // Resolved lazily: `households` points back at this table, so a direct
+    // reference here would be circular.
+    householdId: text("household_id").references((): AnySQLiteColumn => households.id, {
+      onDelete: "set null",
+    }),
+    householdRole: text("household_role"), // head | spouse | child | relative
 
     // Spiritual journey (the milestones the timeline renders)
     // active | new_convert | visitor | inactive | under_care
@@ -501,6 +515,38 @@ export const churchMembers = sqliteTable(
     uniqueIndex("church_members_church_no_idx").on(table.churchId, table.permanentMemberNo),
     index("church_members_church_idx").on(table.churchId),
     index("church_members_church_status_idx").on(table.churchId, table.status),
+    // The member list filters by household, so the pair is indexed like the
+    // other tenant-owned columns.
+    index("church_members_church_household_idx").on(table.churchId, table.householdId),
+  ],
+);
+
+/**
+ * One family under one church: a head, a spouse, children and relatives.
+ *
+ * The head is a `church_members` row of the SAME church — the server helper
+ * checks the two church ids match, because a foreign key alone would happily
+ * point at another tenant's member. Deleting a household clears the members'
+ * `household_id` (ON DELETE SET NULL) and never removes a person.
+ */
+export const households = sqliteTable(
+  "households",
+  {
+    id: text("id").primaryKey(), // hhd_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    familyName: text("family_name").notNull(),
+    headMemberId: text("head_member_id").references(() => churchMembers.id, {
+      onDelete: "set null",
+    }),
+    address: text("address"),
+    notes: text("notes"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("households_church_name_idx").on(table.churchId, table.familyName),
+    index("households_church_head_idx").on(table.churchId, table.headMemberId),
   ],
 );
 

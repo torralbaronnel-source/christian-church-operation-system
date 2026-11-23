@@ -4,6 +4,7 @@ import { ArrowLeft, Check, Clock, ScanLine, Search, UserCheck, Users } from "luc
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { findMember, memberOptions, type MemberRecord } from "@/lib/member-directory";
+import { demoDirectory, isDemoChurch } from "@/lib/demo-church";
 import {
   attendanceDeniedMessage,
   attendanceMethodLabels,
@@ -129,26 +130,29 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
       return;
     }
     let alive = true;
+    // The bundled demo church searches its own local roll. A real church searches
+    // only what it has saved: an empty directory stays empty, so no church ever
+    // borrows another church's names.
+    if (isDemoChurch(churchId)) {
+      setSuggestions(memberOptions(needle, demoDirectory()).slice(0, 6));
+      return;
+    }
     const id = window.setTimeout(() => {
       searchMembersFn({ data: { query: needle, churchId } })
         .then((result) => {
           if (!alive) return;
-          // A church with nothing saved yet may show the sample roll so a demo
-          // install keeps working; a church with records never borrows anyone.
           setSuggestions(
-            result.source === "empty"
-              ? memberOptions(needle).slice(0, 6)
-              : result.members.map((row) => ({
-                  memberNo: row.permanentMemberNo,
-                  firstName: row.firstName,
-                  lastName: row.lastName,
-                  ministry: row.ministry,
-                  phone: row.phone ?? "",
-                  email: row.email ?? "",
-                  status: "Active" as const,
-                  ...(row.title ? { title: row.title } : {}),
-                  ...(row.servingTitle ? { servingTitle: row.servingTitle } : {}),
-                })),
+            result.members.map((row) => ({
+              memberNo: row.permanentMemberNo,
+              firstName: row.firstName,
+              lastName: row.lastName,
+              ministry: row.ministry,
+              phone: row.phone ?? "",
+              email: row.email ?? "",
+              status: "Active" as const,
+              ...(row.title ? { title: row.title } : {}),
+              ...(row.servingTitle ? { servingTitle: row.servingTitle } : {}),
+            })),
           );
         })
         .catch(() => alive && setSuggestions([]));
@@ -273,8 +277,11 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     setError(undefined);
     setResolving(true);
     try {
-      const saved = await lookupMemberFn({ data: { memberNo, churchId } });
-      const demo = findMember(memberNo);
+      // The demo church reads its own local roll; a real church asks the server
+      // for its saved member and falls back to the bare number only. Neither one
+      // ever borrows the bundled sample directory.
+      const saved = isDemoChurch(churchId) ? undefined : await lookupMemberFn({ data: { memberNo, churchId } });
+      const demo = isDemoChurch(churchId) ? findMember(memberNo, demoDirectory()) : undefined;
       let ref: MemberRecord | undefined = demo;
       if (saved) {
         ref = {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Search, Table2, Users, LayoutGrid } from "lucide-react";
+import { Plus, Search, Table2, Users, LayoutGrid, Home, HardDrive } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -14,6 +14,8 @@ import {
   updateMemberFn,
 } from "./membership.functions";
 import { useActiveChurch } from "@/lib/active-church";
+import { demoBadge, demoChurch, isDemoChurch } from "@/lib/demo-church";
+import { demoArchiveMember, demoCreateMember, demoMemberRecords, demoNextMemberNo, demoUpdateMember } from "./demo-membership";
 import { isModuleActive } from "@/lib/auth-directory";
 import { useAuth } from "@/lib/auth-query";
 import {
@@ -33,9 +35,12 @@ import {
   type MemberDraft,
   type MemberRecord,
 } from "./membership-directory";
+import { householdForMemberFn } from "@/features/households/households.functions";
 import { MemberForm } from "./MemberForm";
 import { MemberWorkspace, MemberCard, MetricTile, Avatar, MemberNoBadge, MilestoneBadge, StatusBadge } from "./membership-ui";
 import { MembershipPass } from "./MembershipPass";
+import { householdRoleLabels, type HouseholdRecord } from "@/features/households/households-directory";
+import { HouseholdsPanel } from "@/features/households/HouseholdsPanel";
 
 type Pane =
   | { kind: "none" }
@@ -43,6 +48,7 @@ type Pane =
   | { kind: "view"; member: MemberRecord }
   | { kind: "edit"; member: MemberRecord }
   | { kind: "pass"; member: MemberRecord }
+  | { kind: "families" }
   | { kind: "archive"; member: MemberRecord };
 
 function toDraft(member: MemberRecord): MemberDraft {
@@ -87,10 +93,37 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const [ministry, setMinistry] = useState<string>("all");
   const [density, setDensity] = useState<"table" | "cards">("table");
   const [pane, setPane] = useState<Pane>({ kind: "none" });
+  const [linkedHousehold, setLinkedHousehold] = useState<HouseholdRecord | null>(null);
+  const demo = isDemoChurch(churchId);
+
+  // The family a member belongs to, loaded when their profile opens.
+  useEffect(() => {
+    if (pane.kind !== "view" || demo) {
+      setLinkedHousehold(null);
+      return;
+    }
+    let active = true;
+    void householdForMemberFn({ data: { memberId: pane.member.id, churchId } })
+      .then((family) => active && setLinkedHousehold(family))
+      .catch(() => active && setLinkedHousehold(null));
+    return () => {
+      active = false;
+    };
+  }, [pane, churchId, demo]);
 
   const load = useCallback(
     async (actorRole: string, churchId?: string) => {
       setLoading(true);
+      // The demo church never reaches the database: its roll is read from this
+      // device, so opening it is safe for a visitor with no account.
+      if (isDemoChurch(churchId)) {
+        setMembers(demoMemberRecords());
+        setChurchName(demoChurch.name);
+        setPreviewNo(demoNextMemberNo());
+        setError(undefined);
+        setLoading(false);
+        return;
+      }
       const [result, church, nextNo] = await Promise.all([
         listMembersFn({ data: { role: actorRole, churchId } }),
         currentChurchNameFn({ data: { churchId } }),
@@ -129,8 +162,13 @@ export function MembershipWorkspace({ role }: { role: string }) {
     [members],
   );
 
-  const canEdit = auth.authenticated ? Boolean(auth.user.permissions["membership"]?.["write"]) : canEditMember(role) || canEditNotesOnly(role);
-  const canArchive = auth.authenticated ? Boolean(auth.user.permissions["membership"]?.["delete"]) : canArchiveMember(role);
+  const canEdit = auth.authenticated
+    ? Boolean(auth.user.permissions["membership"]?.["write"])
+    // The demo church is the one place a visitor with no account may edit, and
+    // only because the edits stay on this device. A real church is read-only
+    // for them, whatever role label the page shows.
+    : isDemoChurch(churchId);
+  const canArchive = auth.authenticated ? Boolean(auth.user.permissions["membership"]?.["delete"]) : isDemoChurch(churchId);
   const canNotes = auth.authenticated
     ? Boolean(auth.user.permissions["membership.pastoral-notes"]?.["read"]) && isModuleActive(auth.user.church, "pastoral-care")
     : canViewPastoralNotes(role);
@@ -144,7 +182,9 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const submitCreate = async (draft: MemberDraft) => {
     setBusy(true);
     setError(undefined);
-    const result = await createMemberFn({ data: { ...draft, role, churchId } });
+    const result = isDemoChurch(churchId)
+      ? demoCreateMember(draft)
+      : await createMemberFn({ data: { ...draft, role, churchId } });
     setBusy(false);
     if (!result.ok) {
       setError(result.error);
@@ -159,7 +199,9 @@ export function MembershipWorkspace({ role }: { role: string }) {
     setError(undefined);
     const changes = { ...draft };
     if (auth.authenticated && !auth.user.permissions["membership.pastoral-notes"]?.["write"]) delete changes.pastoralNotes;
-    const result = await updateMemberFn({ data: { id: member.id, role, changes, churchId } });
+    const result = isDemoChurch(churchId)
+      ? demoUpdateMember(member.id, changes)
+      : await updateMemberFn({ data: { id: member.id, role, changes, churchId } });
     setBusy(false);
     if (!result.ok) {
       setError(result.error);
@@ -171,7 +213,9 @@ export function MembershipWorkspace({ role }: { role: string }) {
 
   const archive = async (member: MemberRecord) => {
     setBusy(true);
-    const result = await archiveMemberFn({ data: { id: member.id, role, churchId } });
+    const result = isDemoChurch(churchId)
+      ? demoArchiveMember(member.id)
+      : await archiveMemberFn({ data: { id: member.id, role, churchId } });
     setBusy(false);
     if (!result.ok) {
       setError(result.error);
@@ -281,6 +325,16 @@ export function MembershipWorkspace({ role }: { role: string }) {
           >
             {density === "table" ? <LayoutGrid className="h-3.5 w-3.5" /> : <Table2 className="h-3.5 w-3.5" />}
             {density === "table" ? "Cards" : "Table"}
+          </Button>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setPane({ kind: "families" })}
+            className="h-8 text-[11px]"
+          >
+            <Home className="h-3.5 w-3.5" /> Families
           </Button>
 
           <Button
@@ -437,6 +491,7 @@ export function MembershipWorkspace({ role }: { role: string }) {
         <div className="flex items-center justify-between border-t border-border px-3 py-2 text-[10px] text-muted-foreground">
           <span>{rows.length} of {members.length} members</span>
           <Pill tone="blue">{churchName}</Pill>
+          {demo && <Pill tone="green">{demoBadge}</Pill>}
         </div>
       </section>
 
@@ -469,6 +524,13 @@ export function MembershipWorkspace({ role }: { role: string }) {
         </DialogContent>
       </Dialog>
 
+      {/* Family units */}
+      <Dialog open={pane.kind === "families"} onOpenChange={(open) => !open && setPane({ kind: "none" })}>
+        <DialogContent className="w-[calc(100%-1rem)] max-w-3xl overflow-hidden rounded-t-xl p-0 sm:rounded-lg">
+          {pane.kind === "families" && <HouseholdsPanel canWrite={canEdit} canDelete={canArchive} />}
+        </DialogContent>
+      </Dialog>
+
       {/* View workspace — a two-column card on desktop, a bottom sheet on mobile */}
       <Dialog open={pane.kind === "view"} onOpenChange={(open) => !open && setPane({ kind: "none" })}>
         <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-5xl overflow-y-auto rounded-t-xl p-0 sm:rounded-lg">
@@ -492,6 +554,7 @@ export function MembershipWorkspace({ role }: { role: string }) {
                 member={pane.member}
                 churchName={churchName}
                 canViewNotes={canNotes}
+                household={linkedHousehold}
                 onEdit={() => setPane({ kind: "edit", member: pane.member })}
                 onArchive={() => setPane({ kind: "archive", member: pane.member })}
               />

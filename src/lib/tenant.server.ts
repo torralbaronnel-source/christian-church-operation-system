@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db.server";
 import { churches } from "@/lib/schema";
 import { requestIdentity } from "./auth-session.server";
 import { tenantMatches } from "./auth-directory";
+import { demoChurch } from "./demo-church";
 
 // Server-only tenancy for the church portal.
 //
@@ -44,6 +45,9 @@ export async function resolveTenant(
   churchId?: string | null,
 ): Promise<{ church?: TenantChurch; notFound?: string; ambiguous?: boolean }> {
   const db = await getDb();
+  // The bundled demo church has no row here. A request naming it must fail loudly
+  // rather than fall through to whichever real church happens to be first.
+  if (churchId?.trim() === demoChurch.id) return { notFound: churchId };
   const identity = await requestIdentity();
   if (!identity.session && !identity.developer) throw new Error("Sign in required.");
   if (identity.session && !tenantMatches(identity.session.church.id, churchId)) throw new Error("Cross-church access denied.");

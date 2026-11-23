@@ -14,6 +14,7 @@ import {
   type MemberStatus,
 } from "./membership-directory";
 import { MembershipPass } from "./MembershipPass";
+import { householdRoleLabels, sortHouseholdMembers, type HouseholdRecord } from "@/features/households/households-directory";
 
 // The four metric tiles above the directory. Compact, one line of context each.
 export function MetricTile({
@@ -118,12 +119,15 @@ export function MemberWorkspace({
   member,
   churchName,
   canViewNotes,
+  household,
   onEdit,
   onArchive,
 }: {
   member: MemberRecord;
   churchName: string;
   canViewNotes: boolean;
+  /** The family unit this member is linked to, when their church keeps one. */
+  household?: HouseholdRecord | null | undefined;
   onEdit: () => void;
   onArchive: () => void;
 }) {
@@ -197,10 +201,34 @@ export function MemberWorkspace({
 
         {tab === "family" && (
           <div className="space-y-3">
-            <dl>
-              <InfoRow label="Household" value={member.householdName} />
-              <InfoRow label="Role" value={member.familyRole} />
-            </dl>
+            {household ? (
+              <section className="space-y-1.5 rounded-md border border-border p-2.5">
+                <h4 className="text-[11px] font-semibold">{household.familyName} family</h4>
+                {household.address && (
+                  <p className="text-[10px] text-muted-foreground">{household.address}</p>
+                )}
+                <ul className="space-y-1 pt-1">
+                  {sortHouseholdMembers(household.members).map((entry) => (
+                    <li
+                      key={entry.memberId}
+                      className={`flex items-center gap-2 text-[11px] ${
+                        entry.memberId === member.id ? "font-semibold" : ""
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{entry.fullName}</span>
+                      <span className="shrink-0 rounded border border-border bg-muted/40 px-1 py-0.5 text-[10px] text-muted-foreground">
+                        {householdRoleLabels[entry.householdRole]}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : (
+              <dl>
+                <InfoRow label="Household" value={member.householdName} />
+                <InfoRow label="Role" value={member.familyRole} />
+              </dl>
+            )}
             <Section title="Family notes">
               {member.familyNotes ? (
                 <p className="whitespace-pre-wrap break-words text-[11px]">{member.familyNotes}</p>

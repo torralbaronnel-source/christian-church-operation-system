@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { listChurchesFn } from "@/features/membership/membership.functions";
 import { useAuth } from "./auth-query";
 import { getCookieConsent } from "./cookie-consent";
+import { demoChurch, isDemoMode } from "./demo-church";
 
 export type TenantOption = { id: string; name: string; slug: string };
 
@@ -36,13 +37,24 @@ export function useActiveChurch() {
       setChurches([{ id: auth.user.churchId, name: auth.user.church.name, slug: auth.user.church.slug }]);
       setChurchId(auth.user.churchId); setLoading(false); return;
     }
+    // A demo visitor is confined to the bundled demo church. Real churches are
+    // never listed here, so a demo can never open GNCCC or an unpublished one.
+    if (isDemoMode()) {
+      setChurches([{ id: demoChurch.id, name: demoChurch.name, slug: demoChurch.slug }]);
+      setChurchId(demoChurch.id);
+      setLoading(false);
+      return;
+    }
     let live = true;
     listChurchesFn()
       .then((rows) => {
         if (!live) return;
-        setChurches(rows);
+        // The demo church leads the list and is the only church a visitor with
+        // no account may edit; real churches follow and stay read-only.
+        const options = [{ id: demoChurch.id, name: demoChurch.name, slug: demoChurch.slug }, ...rows];
+        setChurches(options);
         const stored = readStored();
-        const chosen = (stored && rows.some((row) => row.id === stored) ? stored : rows[0]?.id) ?? undefined;
+        const chosen = (stored && options.some((row) => row.id === stored) ? stored : options[0]?.id) ?? undefined;
         setChurchId(chosen);
         setLoading(false);
       })

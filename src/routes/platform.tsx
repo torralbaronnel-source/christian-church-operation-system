@@ -1,4 +1,20 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { enterDemoMode } from "@/lib/demo-church";
+
+/**
+ * "View live demo" enters demo mode first, so the visitor lands on the bundled
+ * demo church and never on a real church's records.
+ */
+function DemoLink({ label = "View live demo" }: { label?: string }) {
+  return (
+    <Link
+      to="/"
+      onClick={() => enterDemoMode()}
+    >
+      {label}
+    </Link>
+  );
+}
 import { CalendarCheck, QrCode, Globe, ShieldCheck, Check, X, ArrowRight, Lock, Zap, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CookiePreferences, CookiePreferencesLink, useCookiePreferencesDialog } from "@/components/legal/CookiePreferences";
@@ -58,7 +74,7 @@ function Landing() {
         <p className="mx-auto mt-5 max-w-2xl text-base text-muted-foreground">Replace scattered spreadsheets and group chats. Manage members, Sunday ministry lineups, QR attendance and finances in one fast, secure platform.</p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Button asChild size="lg" className="bg-brand text-brand-foreground hover:bg-brand/90"><a href="#pricing">Get started free <ArrowRight className="h-4 w-4" /></a></Button>
-          <Button asChild size="lg" variant="outline"><Link to="/">View live demo</Link></Button>
+          <Button asChild size="lg" variant="outline"><DemoLink /></Button>
         </div>
         <div className="mx-auto mt-14 max-w-4xl rounded-lg border border-border bg-card p-4 text-left shadow-sm">
           <div className="mb-4 flex items-center justify-between"><p className="text-sm font-semibold">Sunday, Nov 22 · Readiness</p><span className="rounded bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground">3 of 4 ministries ready</span></div>
@@ -125,7 +141,7 @@ function Landing() {
       <section className="bg-primary text-primary-foreground">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-6 px-6 py-14">
           <h2 className="max-w-xl text-2xl font-semibold">Transform how your church ministers this coming Sunday.</h2>
-          <Button asChild size="lg" variant="secondary"><Link to="/">Try the live demo</Link></Button>
+          <Button asChild size="lg" variant="secondary"><DemoLink label="Try the live demo" /></Button>
         </div>
       </section>
       <footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-8 text-sm text-muted-foreground">

@@ -570,9 +570,10 @@ export async function findMemberByNo(
  * Type-ahead search for the check-in desk, inside ONE church.
  *
  * The desk used to search a hardcoded demo roll, so every church saw the same
- * names. The search now reads this church's own saved records: a church that
- * has members saved never falls back to anything shared, and a church with none
- * saved yet still gets the sample roll so a demo install keeps working.
+ * names. The search now reads this church's own saved records and nothing else:
+ * a real church with no members saved yet is genuinely empty, never another
+ * church's roll or the sample names. Only the bundled demo church borrows the
+ * bundled sample data, and that never leaves the browser.
  */
 export async function searchMembers(
   query: string,
@@ -589,8 +590,8 @@ export async function searchMembers(
     .select()
     .from(churchMembers)
     .where(eq(churchMembers.churchId, church.id));
-  // "empty" means this church has nothing saved yet. The desk may then show the
-  // sample roll, but a church with records of its own never sees anyone else's.
+  // "empty" means this church has nothing saved yet. That answer is final:
+  // no caller may fill it in with anyone else's names.
   if (!rows.length) return { source: "empty", members: [] };
 
   const members = rows
