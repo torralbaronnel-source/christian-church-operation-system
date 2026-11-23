@@ -1,12 +1,20 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import { z } from "zod";
 import { PageHeader } from "@/components/AppShell";
 import { RolePicker } from "@/features/events/events-ui";
 import { actingRoles } from "@/features/membership/membership-directory";
 import { MembershipWorkspace } from "@/features/membership/MembershipWorkspace";
 import { useAuth } from "@/lib/auth-query";
 
+// The household filter lives in the URL so the view can be shared and the back
+// button brings the same list back. `none` shows the people still unassigned.
+const searchSchema = z.object({
+  household: z.string().optional().catch(undefined),
+});
+
 export const Route = createFileRoute("/members")({
+  validateSearch: searchSchema,
   head: () => ({
     meta: [
       { title: "Church Membership — Church OS" },

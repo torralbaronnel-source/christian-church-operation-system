@@ -148,6 +148,86 @@ export function householdDependents(household: HouseholdRecord): HouseholdMember
   return sortHouseholdMembers(household.members.filter((member) => isDependent(member.householdRole)));
 }
 
+/* ── Linking a member list to its families ──────────────────────────────── */
+
+/** Which member belongs to which family, keyed by member id. */
+export type MemberHouseholdLinks = Record<string, HouseholdRecord>;
+
+/**
+ * The families a member list can be filtered by, as they come from the server.
+ * A list of ids is what the URL carries.
+ */
+export function householdOptions(households: HouseholdRecord[]): { id: string; label: string }[] {
+  return [...households]
+    .sort((a, b) => a.familyName.localeCompare(b.familyName))
+    .map((household) => ({ id: household.id, label: householdSummary(household) }));
+}
+
+/**
+ * Build the member → family map from the families that came back from the
+ * server. Each family lists its own members, so no second query is needed — and
+ * a member linked in two families would resolve to the last one seen.
+ */
+export function memberHouseholdLinks(households: HouseholdRecord[]): MemberHouseholdLinks {
+  const links: MemberHouseholdLinks = {};
+  for (const household of households) {
+    for (const member of household.members) links[member.memberId] = household;
+  }
+  return links;
+}
+
+/**
+ * The household filter. `all` keeps every row; `none` keeps the people who are
+ * not in any family yet — the ones an admin still has to sort out.
+ */
+export function matchesHouseholdSelection(
+  memberId: string,
+  links: MemberHouseholdLinks,
+  selection: string,
+): boolean {
+  const clean = selection.trim();
+  if (!clean || clean === "all") return true;
+  if (clean === "none") return links[memberId] === undefined;
+  return links[memberId]?.id === clean;
+}
+
+/** The dependents of a member's own family, so a guardian's check-in can pick
+ * them up. Empty when the member has no family or nobody dependent in it. */
+export function dependentsOfMember(
+  memberId: string,
+  links: MemberHouseholdLinks,
+): { memberId: string; fullName: string; role: HouseholdRole }[] {
+  const household = links[memberId];
+  if (!household) return [];
+  return householdDependents(household).map((member) => ({
+    memberId: member.memberId,
+    fullName: member.fullName,
+    role: member.householdRole,
+  }));
+}
+
+/**
+ * The dependents of the family a member number belongs to. The check-in desk
+ * knows people by their permanent number, not their row id, so it asks here:
+ * scan the guardian's pass and the children of the same family come back.
+ */
+export function dependentsByPermanentNo(
+  permanentMemberNo: string,
+  households: HouseholdRecord[],
+): { memberNo: string; fullName: string; role: HouseholdRole }[] {
+  const family = households.find((household) =>
+    household.members.some((member) => member.permanentMemberNo === permanentMemberNo),
+  );
+  if (!family) return [];
+  return householdDependents(family)
+    .filter((member) => member.permanentMemberNo !== permanentMemberNo)
+    .map((member) => ({
+      memberNo: member.permanentMemberNo,
+      fullName: member.fullName,
+      role: member.householdRole,
+    }));
+}
+
 export function matchesHouseholdQuery(household: HouseholdRecord, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;

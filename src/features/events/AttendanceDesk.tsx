@@ -24,6 +24,12 @@ import {
 import { loadAttendanceFn, loadEventsFn, markPresentFn } from "./events.functions";
 import { QrCamera } from "./QrCamera";
 import { lookupMemberFn, searchMembersFn } from "@/features/membership/membership.functions";
+import { listHouseholdsFn } from "@/features/households/households.functions";
+import {
+  dependentsByPermanentNo,
+  householdRoleLabels,
+  type HouseholdRecord,
+} from "@/features/households/households-directory";
 import { useActiveChurch } from "@/lib/active-church";
 import { useAuth } from "@/lib/auth-query";
 import { Empty, Field, Modal, Notice, Panel, Pill } from "./events-ui";
@@ -35,6 +41,11 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [event, setEvent] = useState<EventRecord | undefined>(undefined);
   const [checkins, setCheckins] = useState<CheckinRecord[]>([]);
+  // The families of this church. They are what turns a guardian's scan into the
+  // children waiting in Kids Church, so they load with the event.
+  const [households, setHouseholds] = useState<HouseholdRecord[]>([]);
+  const [companions, setCompanions] = useState<{ memberNo: string; fullName: string; role: string }[]>([]);
+  const [companionPicks, setCompanionPicks] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -189,6 +200,35 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     setCheckins(snapshot.checkins);
     const list = await loadEventsFn({ data: { churchId } });
     setEvents(list.events);
+    // The demo church keeps its roll on this device and has no families saved,
+    // so it never asks the server for them.
+    if (isDemoChurch(churchId)) {
+      setHouseholds([]);
+      return;
+    }
+    const families = await listHouseholdsFn({ data: { churchId } }).catch(() => [] as HouseholdRecord[]);
+    setHouseholds(families);
+  }
+
+  /**
+   * Open the confirmation popup. If the person belongs to a family, the children
+   * and relatives of that family ride along: the usher confirms once and the
+   * whole household is marked present.
+   */
+  function openPending(member: MemberRecord | string, method: "qr-scan" | "manual") {
+    const memberNo = typeof member === "string" ? member : member.memberNo;
+    const family = dependentsByPermanentNo(memberNo, households).filter(
+      (child) => !presentNos.has(child.memberNo),
+    );
+    setCompanions(family);
+    setCompanionPicks(family.map((child) => child.memberNo));
+    setPending({ member, method });
+  }
+
+  function closePending() {
+    setPending(undefined);
+    setCompanions([]);
+    setCompanionPicks([]);
   }
 
   async function checkIn(member: MemberRecord | string, method: "qr-scan" | "manual") {
@@ -254,6 +294,37 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     setNotice(landing.note);
     setFlash(true);
     chime();
+
+    // The chosen children of the same family are marked present too: Kids Church
+    // needs each child's own record, not just the guardian's.
+    const children = companions.filter((child) => companionPicks.includes(child.memberNo));
+    const childrenFailed: string[] = [];
+    for (const child of children) {
+      try {
+        const result = await markPresentFn({
+          data: {
+            eventId: eventIdToRefresh,
+            memberRef: child.memberNo,
+            memberName: child.fullName,
+            method,
+            actorRole: role,
+            churchId,
+          },
+        });
+        if (!result.ok) childrenFailed.push(child.fullName);
+      } catch {
+        childrenFailed.push(child.fullName);
+      }
+    }
+    closePending();
+    if (children.length > 0) {
+      setNotice(
+        childrenFailed.length === 0
+          ? `${landing.note} ${children.length === 1 ? "Their child was" : `Their ${children.length} children were`} marked present too.`
+          : `${landing.note} Could not mark: ${childrenFailed.join(", ")}.`,
+      );
+    }
+
     try {
       await refresh(eventIdToRefresh);
     } catch {
@@ -304,7 +375,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
         setError(`${memberNo} is already marked present for this event.`);
         return;
       }
-      setPending({ member: ref ?? memberNo, method: "qr-scan" });
+      openPending(ref ?? memberNo, "qr-scan");
     } catch {
       setError("Could not look that member up. Check the connection and scan again.");
     } finally {
@@ -428,7 +499,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
       {pending && (
         <Modal
           open
-          onClose={() => setPending(undefined)}
+          onClose={closePending}
           title="Mark member present?"
           description="Confirm only if this is the right member and the right event."
           footer={
@@ -444,6 +515,38 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
           }
         >
           <MemberSummary member={pending.member} method={pending.method} event={event} />
+          {companions.length > 0 && (
+            <div className="mt-3 rounded-md border border-border bg-muted/30 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Same family — mark present too
+              </p>
+              <ul className="mt-1.5 space-y-1">
+                {companions.map((child) => (
+                  <li key={child.memberNo}>
+                    <label className="flex items-center gap-2 text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={companionPicks.includes(child.memberNo)}
+                        onChange={(change) =>
+                          setCompanionPicks((picks) =>
+                            change.target.checked
+                              ? [...picks, child.memberNo]
+                              : picks.filter((pick) => pick !== child.memberNo),
+                          )
+                        }
+                      />
+                      <span className="truncate">
+                        {child.fullName}{" "}
+                        <span className="text-[10px] text-muted-foreground">
+                          ({householdRoleLabels[child.role as keyof typeof householdRoleLabels] ?? child.role} · {child.memberNo})
+                        </span>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </Modal>
       )}
 
@@ -474,7 +577,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
                         <button
                           type="button"
                           className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-[11px] hover:bg-accent"
-                          onClick={() => setPending({ member, method: "manual" })}
+                          onClick={() => openPending(member, "manual")}
                         >
                           <span className="min-w-0">
                             <span className="block truncate font-medium">

@@ -35,12 +35,18 @@ import {
   type MemberDraft,
   type MemberRecord,
 } from "./membership-directory";
-import { householdForMemberFn } from "@/features/households/households.functions";
+import { householdForMemberFn, listHouseholdsFn } from "@/features/households/households.functions";
 import { MemberForm } from "./MemberForm";
 import { MemberWorkspace, MemberCard, MetricTile, Avatar, MemberNoBadge, MilestoneBadge, StatusBadge } from "./membership-ui";
 import { MembershipPass } from "./MembershipPass";
 import { MemberMilestones } from "@/features/certificates/MemberMilestones";
-import { householdRoleLabels, type HouseholdRecord } from "@/features/households/households-directory";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import {
+  householdRoleLabels,
+  matchesHouseholdSelection,
+  memberHouseholdLinks,
+  type HouseholdRecord,
+} from "@/features/households/households-directory";
 import { HouseholdsPanel } from "@/features/households/HouseholdsPanel";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 
@@ -94,6 +100,18 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<LifecycleTab>("all");
   const [ministry, setMinistry] = useState<string>("all");
+  // The household filter lives in the URL, so a shared link and the back button
+  // both bring the same list back. "all" means no family filter.
+  const search = useSearch({ from: "/members" });
+  const navigate = useNavigate({ from: "/members" });
+  const householdFilter = search.household ?? "all";
+  const setHouseholdFilter = (value: string) => {
+    void navigate({
+      search: (previous) => ({ ...previous, household: value === "all" ? undefined : value }),
+      replace: true,
+    });
+  };
+  const [households, setHouseholds] = useState<HouseholdRecord[]>([]);
   const [density, setDensity] = useState<"table" | "cards">("table");
   const [pane, setPane] = useState<Pane>({ kind: "none" });
   const [linkedHousehold, setLinkedHousehold] = useState<HouseholdRecord | null>(null);
@@ -150,9 +168,29 @@ export function MembershipWorkspace({ role }: { role: string }) {
     void load(role, churchId);
   }, [load, role, churchId]);
 
+  // Families of the acting church, used by the family filter and by the check-in
+  // desk's guardian-to-children pairing.
+  useEffect(() => {
+    let active = true;
+    if (isDemoChurch(churchId)) {
+      setHouseholds([]);
+      return;
+    }
+    void listHouseholdsFn({ data: { churchId } })
+      .then((families) => active && setHouseholds(families))
+      .catch(() => active && setHouseholds([]));
+    return () => {
+      active = false;
+    };
+  }, [churchId]);
+  const householdLinks = useMemo(() => memberHouseholdLinks(households), [households]);
+
   const rows = useMemo(
-    () => filterMembers(members, { query, tab, ministry: ministry === "all" ? null : ministry }),
-    [members, query, tab, ministry],
+    () =>
+      filterMembers(members, { query, tab, ministry: ministry === "all" ? null : ministry }).filter(
+        (member) => matchesHouseholdSelection(member.id, householdLinks, householdFilter),
+      ),
+    [members, query, tab, ministry, householdLinks, householdFilter],
   );
   const counts = useMemo(() => lifecycleCounts(members), [members]);
   const metrics = useMemo(() => memberMetrics(members), [members]);
@@ -303,6 +341,21 @@ export function MembershipWorkspace({ role }: { role: string }) {
               className="h-8 w-full rounded-md border border-input bg-background pl-7 pr-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
             />
           </div>
+
+          <select
+            value={householdFilter}
+            onChange={(event) => setHouseholdFilter(event.target.value)}
+            aria-label="Filter by family"
+            className="h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <option value="all">All families</option>
+            <option value="none">Not in a family yet</option>
+            {households.map((family) => (
+              <option key={family.id} value={family.id}>
+                {family.familyName} family
+              </option>
+            ))}
+          </select>
 
           <select
             value={ministry}

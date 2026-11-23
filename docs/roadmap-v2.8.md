@@ -51,6 +51,12 @@ Migration file for every table this update added: `db/changes/20261125-v28-phase
 - Deleting a family keeps every person: the members are unlinked, never removed
   (`households.server.ts`, `deleteHousehold`).
 - A linked member's profile shows their whole family on the Family tab, head first.
+- The Members list has a family filter — pick a family, or *Not in a family yet* — and the choice
+  lives in the URL (`/members?household=hhd_gnccc_001`), so a shared link and the back button
+  both bring the same list back.
+- The check-in desk pairs a guardian's pass with their family: scanning a parent offers the
+  children of the same family as extra check-ins, each with its own record, and only the ones
+  not already present are offered.
 
 **Where it lives**
 
@@ -61,11 +67,12 @@ Migration file for every table this update added: `db/changes/20261125-v28-phase
 | Tenant-scoped database work | `src/features/households/households.server.ts` |
 | Client-callable functions | `src/features/households/households.functions.ts` |
 | The Families panel | `src/features/households/HouseholdsPanel.tsx` |
+| Family filter on the member list | `matchesHouseholdSelection` in `households-directory.ts`, wired in `MembershipWorkspace.tsx` |
+| Guardian → children at check-in | `dependentsByPermanentNo` in `households-directory.ts`, used by `AttendanceDesk.tsx` |
 
 **Still open in this phase**
 
-- The Members list has no household filter yet.
-- The check-in desk does not pair a guardian's pass with the children in their family.
+- Nothing. Both open items above are now built.
 
 ---
 
@@ -184,14 +191,20 @@ needs `membership` delete, because it takes a person off the sending roll.
 
 ## 7. How to Walk Through It
 
-1. **Cash chain** — Finance → Tithes → open a batch → *Sunday cash chain*. Enter the bag number
+1. **Families** — Members → *Families* → *New family*. Name it, then link people from each
+   member's Family tab. Back on the list, the *Filter by family* box narrows the roll to one
+   household, or to the people not in one yet (`/members?household=none`).
+2. **Guardian check-in** — Attendance → open a service → search or scan a parent. If that person
+   belongs to a family, the confirmation lists their children, each already ticked; press
+   *Yes, mark present* and the children are marked with their own records.
+3. **Cash chain** — Finance → Tithes → open a batch → *Sunday cash chain*. Enter the bag number
    and head usher, then the two counters' names, then the deposit reference. The batch locks and
    posts only when the deposit is recorded.
-2. **Milestones** — Members → open a member → *Spiritual journey* → *Record a milestone*. Add a
+4. **Milestones** — Members → open a member → *Spiritual journey* → *Record a milestone*. Add a
    decision first, then a baptism, then press *Issue certificate*.
-3. **Certificates** — Certificates page → pick the kind → the issued number is listed with the
+5. **Certificates** — Certificates page → pick the kind → the issued number is listed with the
    member and the date.
-4. **Transfers** — Members → *Transfers* → *Start a transfer*. The sending side presses *Clear*;
+6. **Transfers** — Members → *Transfers* → *Start a transfer*. The sending side presses *Clear*;
    the receiving church then sees *Accept* and *Decline*.
 
 ---
@@ -201,8 +214,8 @@ needs `membership` delete, because it takes a person off the sending roll.
 - [x] Phase 1: a household can be created, members linked and unlinked, and deleting it keeps
       every person.
 - [x] Phase 1: two members in one household show each other on their profiles.
-- [ ] Phase 1: the Members list filters by household, remembered in the URL.
-- [ ] Phase 1: checking in a guardian shows the linked children with their own check-in state.
+- [x] Phase 1: the Members list filters by household, remembered in the URL.
+- [x] Phase 1: checking in a guardian shows the linked children with their own check-in state.
 - [x] Phase 2: the four chain steps are recorded in order, and a step cannot be skipped.
 - [x] Phase 2: a deposit posts only what reached the bank, and the batch locks at that moment.
 - [x] Phase 3: a milestone records officiant, place and witness, and follows the journey rules.
@@ -223,4 +236,3 @@ Deferred on purpose, so the scope stays honest:
 - A generated PDF certificate file — the register prints through the browser.
 - Mobile app packaging (APK).
 - Removing the Lovable primary-domain redirect — that is a dashboard setting, not code.
-- The two Phase 1 items still open above.
