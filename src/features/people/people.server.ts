@@ -64,7 +64,7 @@ function friendlyError(error: unknown): string {
 
 /** Everyone in one church (the tenant the console is working on), oldest first. */
 export async function listPeople(churchId?: string | null): Promise<PersonRecord[]> {
-  await requireDevAccess();
+  await requireDevAccess("read");
   const { church } = await resolveTenant(churchId);
   if (!church) return [];
   const db = await getDb();
@@ -194,7 +194,7 @@ export async function deletePerson(
   id: string,
   churchId?: string | null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  await requireDevAccess();
+  await requireDevAccess("delete");
   try {
     const db = await getDb();
     const [before] = await db.select().from(people).where(eq(people.id, id)).limit(1);

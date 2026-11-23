@@ -602,6 +602,14 @@ export const platformUsers = sqliteTable(
   ],
 );
 
+export const platformAuthSessions = sqliteTable("platform_auth_sessions", {
+  id: text("id").primaryKey(),
+  staffId: text("staff_id").notNull().references(() => platformUsers.id, { onDelete: "cascade" }),
+  workosUserId: text("workos_user_id").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  createdAt: text("created_at").notNull().default(sql`(current_timestamp)`),
+}, t => [index("platform_auth_sessions_staff_idx").on(t.staffId)]);
+
 export const churchAuthSessions = sqliteTable("church_auth_sessions", {
   id: text("id").primaryKey(),
   churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),

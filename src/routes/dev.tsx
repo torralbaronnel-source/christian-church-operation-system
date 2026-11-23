@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Lock, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ShieldCheck, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PlatformStaffPanel } from "@/components/dev/PlatformStaffPanel";
 import { DevShell } from "@/components/dev/DevShell";
 import {
   AdminsSection,
@@ -15,13 +16,14 @@ import {
 import { InviteAdminDialog, ProvisionWizard } from "@/components/dev/ProvisionWizard";
 import {
   devSearchSchema,
-  sectionTitles,
   type DevSearch,
   type DevSection,
 } from "@/lib/dev-search";
 import type { ChurchPatch, ChurchRecord } from "@/lib/church-directory";
 import type { WizardDraft } from "@/components/dev/ProvisionWizard";
-import { getDevAccess, unlockDevPortal } from "@/lib/dev-portal.functions";
+import { getDevAccess, type DevAccessState } from "@/lib/dev-portal.functions";
+import { useQueryClient } from "@tanstack/react-query";
+import { canPlatform } from "@/lib/platform-access";
 import { createChurchFn, inviteChurchAdminFn, listChurchesFn, updateChurchFn } from "@/lib/churches.functions";
 import { PeopleDesk } from "@/features/people/PeopleDesk";
 import { AuditLogSection } from "@/features/audit-log/AuditLogSection";
@@ -57,7 +59,8 @@ export const Route = createFileRoute("/dev")({
 function DevConsole() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const [access, setAccess] = useState<{ enforced: boolean } | null>(null);
+  const queryClient = useQueryClient();
+  const [access, setAccess] = useState<DevAccessState | null>(null);
   const [unlocked, setUnlocked] = useState(false);
   const [churches, setChurches] = useState<ChurchRecord[] | null>(null);
   const [people, setPeople] = useState<PersonRecord[] | null>(null);
@@ -70,7 +73,7 @@ function DevConsole() {
     let live = true;
     getDevAccess()
       .then((state) => { if (live) { setAccess(state); setUnlocked(state.authenticated); } })
-      .catch(() => live && setAccess({ enforced: true }));
+      .catch(() => live && setAccess({ enforced: true, authenticated: false, staff: null }));
     return () => {
       live = false;
     };
@@ -201,8 +204,17 @@ function DevConsole() {
     );
   }
 
-  if (access.enforced && !unlocked) {
-    return <KeyGate onUnlock={() => setUnlocked(true)} />;
+  if (!unlocked || !access.staff) {
+    return <StaffGate onUnlock={async () => { const state = await getDevAccess(); setAccess(state); setUnlocked(state.authenticated); }} />;
+  }
+  const staff = access.staff;
+  const canWrite = canPlatform(staff.platformRole, "write");
+  async function signOut() {
+    await queryClient.cancelQueries();
+    await staffRequest("logout");
+    queryClient.clear(); setChurches(null); setPeople(null); setAuditEntries(null); setUnlocked(false);
+    setAccess({ enforced: true, authenticated: false, staff: null });
+    void navigate({ search: devSearchSchema.parse({}), replace: true });
   }
 
   if (!churches) {
@@ -222,14 +234,9 @@ function DevConsole() {
       search={search}
       onSearch={(q) => patchSearch({ q })}
       onNavigate={goTo}
+      staff={staff}
+      onSignOut={() => { void signOut().catch(() => setNotice("Could not sign out. Please try again.")); }}
     >
-      {!access.enforced && (
-        <p className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-          <Lock className="h-3.5 w-3.5" />
-          No key set, so the console is open. Add <code className="font-mono">DEV_PORTAL_KEY</code> to
-          lock it.
-        </p>
-      )}
       {notice && (
         <p className="mb-4 flex items-start gap-2 rounded-md border border-border bg-card px-3 py-2 text-[11px]">
           <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
@@ -245,6 +252,7 @@ function DevConsole() {
         </p>
       )}
 
+      <fieldset disabled={!canWrite} className="min-w-0 border-0 p-0 disabled:opacity-80">
       {section === "overview" && (
         <OverviewSection
           churches={churches}
@@ -327,64 +335,40 @@ function DevConsole() {
         onClose={() => setInviteFor(null)}
         onInvite={inviteAdmin}
       />
+      </fieldset>
+      {section === "overview" && staff.platformRole === "owner" && <PlatformStaffPanel />}
     </DevShell>
   );
 }
 
-/** Shared-key gate. With no key configured the console stays open and says so. */
-function KeyGate({ onUnlock }: { onUnlock: () => void }) {
-  const [key, setKey] = useState("");
+async function staffRequest(path: "login" | "logout", data?: { email: string; password: string }) {
+  const response = await fetch(`/api/platform-auth/${path}`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, ...(data ? { body: JSON.stringify(data) } : {}) });
+  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Staff sign-in is temporarily unavailable. Please try again.");
+  const result = await response.json() as { ok?: boolean; error?: string };
+  if (!response.ok || !result.ok) throw new Error(result.error ?? "Could not complete staff sign-in.");
+}
+function StaffGate({ onUnlock }: { onUnlock: () => Promise<void> }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
   async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await unlockDevPortal({ data: { key } });
-      if (result.ok) onUnlock();
-      else setError("That key does not match.");
-    } catch {
-      setError("Could not check the key. Try again.");
-    } finally {
-      setBusy(false);
-    }
+    event.preventDefault(); setBusy(true); setError(null);
+    try { await staffRequest("login", { email, password }); setPassword(""); await onUnlock(); }
+    catch (error) { setError(error instanceof Error ? error.message : "Could not sign in. Try again."); }
+    finally { setBusy(false); }
   }
-
   return (
     <div className="grid min-h-screen place-items-center bg-background px-4">
-      <div className="w-full max-w-sm rounded-lg border border-border bg-card p-6">
-        <div className="flex items-center gap-2">
-          <span className="grid h-8 w-8 place-items-center rounded-md bg-primary text-primary-foreground">
-            <ShieldCheck className="h-4 w-4" />
-          </span>
-          <div>
-            <h1 className="text-sm font-semibold">{sectionTitles.overview} console</h1>
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              Platform level · CCOS
-            </p>
-          </div>
-        </div>
-        <p className="mt-4 text-[11px] text-muted-foreground">
-          This area sets up churches for the whole platform. Enter the developer key to continue.
-        </p>
-        <form onSubmit={submit} className="mt-4 space-y-2">
-          <label htmlFor="dev-key" className="text-[11px] font-medium">
-            Developer key
-          </label>
-          <Input
-            id="dev-key"
-            type="password"
-            autoComplete="off"
-            value={key}
-            onChange={(event) => setKey(event.target.value)}
-            className="h-8 text-xs"
-          />
-          {error && <p className="text-[11px] text-destructive">{error}</p>}
-          <Button type="submit" size="sm" disabled={busy || !key} className="w-full text-xs">
-            {busy ? "Checking…" : "Unlock console"}
-          </Button>
+      <div className="w-full max-w-sm">
+        <ShieldCheck className="mb-4 h-9 w-9 text-primary" />
+        <p className="text-xs font-semibold text-muted-foreground">CCOS · Platform staff</p>
+        <h1 className="mt-2 text-2xl font-semibold">Developer console</h1>
+        <form onSubmit={submit} className="mt-7 space-y-4">
+          <div className="space-y-2"><label htmlFor="staff-email" className="text-sm font-medium">Email</label><Input id="staff-email" type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} required /></div>
+          <div className="space-y-2"><label htmlFor="staff-password" className="text-sm font-medium">Password</label><Input id="staff-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required /></div>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <Button type="submit" disabled={busy || !email || !password} className="w-full">{busy ? "Signing in…" : "Sign in"}</Button>
         </form>
       </div>
     </div>

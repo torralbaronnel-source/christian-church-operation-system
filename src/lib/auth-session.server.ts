@@ -4,7 +4,7 @@ import { getCookie, getRequest } from "@tanstack/react-start/server";
 import { getDb } from "./db.server";
 import { churchAuthSessions, churches, people, platformUsers } from "./schema";
 import { SESSION_SECONDS, sessionClaimsSchema, sameOrigin, tenantMatches, type PlatformTier, type SessionPerson } from "./auth-directory";
-import { devCookieName, hasDevSession } from "./dev-access.server";
+import { devCookieName, getDevStaff } from "./dev-access.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
 import type { PermissionAction } from "@/features/permissions/permissions-directory";
 export const sessionCookieName = "ccos_session";
@@ -104,7 +104,8 @@ export function sessionTokenFrom(request?: Request | null) {
 export async function requestIdentity() {
   const session = await verifyChurchSession(sessionTokenFrom(candidateRequest()));
   if (session) return { session, developer: false };
-  return { session: null, developer: await hasDevSession(getCookie(devCookieName)) };
+  const platformStaff = await getDevStaff(getCookie(devCookieName));
+  return { session: null, developer: Boolean(platformStaff), platformStaff };
 }
 export async function requirePortalAccess(churchId: string | null | undefined, resource: string, action: PermissionAction) {
   const identity = await requestIdentity();
@@ -121,6 +122,7 @@ export async function requirePortalAccess(churchId: string | null | undefined, r
     if (!(await effectivePersonAccess(identity.session.person.churchId, identity.session.person.id, resource, action)).allowed) throw new Error("Permission denied.");
     return { churchId: identity.session.person.churchId, person: identity.session.person, developer: false };
   }
+  if (identity.platformStaff?.platformRole !== "owner" && action !== "read") throw new Error("Permission denied.");
   if (!churchId) throw new Error("Church ID required.");
   return { churchId, person: null, developer: true };
 }

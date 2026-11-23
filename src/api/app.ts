@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { checkHealth } from "@/lib/health.server";
 import { accessApi } from "./access.server";
+import { platformAuthApi } from "./platform-auth.server";
 import { authApi } from "./auth.server";
 import { guardApi } from "./guards.server";
 
@@ -10,6 +11,7 @@ import { guardApi } from "./guards.server";
 export const apiApp = new Hono().basePath("/api");
 apiApp.route("/churches", accessApi);
 apiApp.route("/auth", authApi);
+apiApp.route("/platform-auth", platformAuthApi);
 apiApp.route("/guards", guardApi);
 
 // GET /api/health — reports the API and database status.

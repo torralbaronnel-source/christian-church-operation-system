@@ -1,5 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
+import { getCookie } from "@tanstack/react-start/server";
+import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { auditLogs } from "@/lib/schema";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import {
@@ -98,10 +100,12 @@ export type AuditWrite = {
  * record, so the caller treats logging as best-effort.
  */
 export async function writeAudit(write: AuditWrite): Promise<void> {
+  let staff = null;
+  try { staff = await getDevStaff(getCookie(devCookieName)); } catch { /* Outside request context. */ }
   const db = await getDb();
   await db.insert(auditLogs).values({
     id: formatAuditId(),
-    actor: write.actor ?? "dev-console",
+    actor: write.actor ?? (staff ? `${staff.fullName} (${staff.id})` : "system"),
     action: write.action,
     entity: write.entity,
     entityId: write.entityId,

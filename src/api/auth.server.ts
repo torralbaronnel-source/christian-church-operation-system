@@ -10,7 +10,7 @@ import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles,
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 import { platformOwnerMatrix } from "@/features/permissions/permissions-directory";
 import { writeAudit } from "@/features/audit-log/audit.server";
-import { devCookieName, hasDevSession } from "@/lib/dev-access.server";
+import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { extractHost } from "@/lib/host-resolution";
 
 // The sign-in endpoints. Identity itself stays in WorkOS: this module only
@@ -172,16 +172,8 @@ authApi.get("/me", async c => {
     const { permissions, roleName } = await personPermissionSnapshot(session.church.id, session.person.id);
     return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: roleName, roleSlug: person.roleSlug, platformRole: null, church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor, enabledModules: parseEnabledModules(church.enabledModules) }, permissions } } satisfies AuthState);
   }
-  if (await hasDevSession(getCookie(c, devCookieName))) {
-    // The developer console acts as the seeded platform owner.
-    return c.json({
-      authenticated: true,
-      tier: "platform",
-      platformRole: "owner",
-      roleSlug: "platform-owner",
-      profile: { ...platformProfile({ id: "plt_01", email: "torralba.ronnel@gmail.com", fullName: "Ronnel Torralba", platformRole: "owner" }), synthetic: true },
-    });
-  }
+  const staff = await getDevStaff(getCookie(c, devCookieName));
+  if (staff) return c.json({ authenticated: true, tier: "platform", platformRole: staff.platformRole, roleSlug: `platform-${staff.platformRole}`, profile: platformProfile(staff) });
   const claim = await claimsOf(c);
   if (!claim) return c.json({ authenticated: false, developer: false } satisfies AuthState);
   const identity = await resolveIdentity({ workosUserId: claim.workosUserId, email: claim.email, churchId: churchId ?? null });
