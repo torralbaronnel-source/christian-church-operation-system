@@ -103,10 +103,16 @@ export function sessionTokenFrom(request?: Request | null) {
 }
 
 export async function requestIdentity() {
+  // Both sessions are read on every request. Reading only the console cookie
+  // first let a leftover /dev sign-in hide a signed-in church user, which turned
+  // every portal write into "Sign in required." for an admin who had ever opened
+  // the console in the same browser.
   const platformStaff = await getDevStaff(getCookie(devCookieName));
-  if (platformStaff) return { session: null, developer: true, platformStaff };
   const session = await verifyChurchSession(sessionTokenFrom(candidateRequest()));
-  return { session, developer: false, platformStaff: null };
+  // `developer` still means "the console is the only identity here": with a real
+  // church session present, that session decides permissions, so a leftover
+  // console sign-in can never widen them.
+  return { session, developer: !session && Boolean(platformStaff), platformStaff };
 }
 export async function requirePortalAccess(churchId: string | null | undefined, resource: string, action: PermissionAction) {
   // The bundled demo church has no row in the database, so any request naming it

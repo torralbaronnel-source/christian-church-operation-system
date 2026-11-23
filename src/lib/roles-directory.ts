@@ -6,6 +6,7 @@ export type ModuleDefinition = { id: string; name: string };
 export const moduleCatalog: ModuleDefinition[] = [
   { id: "dashboard", name: "Dashboard" },
   { id: "membership", name: "Church Membership" },
+  { id: "support", name: "Support Tickets" },
   { id: "events", name: "Schedule an Event" },
   { id: "certificates", name: "Certificates" },
   { id: "ministries", name: "Ministries" },
@@ -58,6 +59,7 @@ export const sampleRoles: RoleRecord[] = [
       events: { read: true, write: true, delete: true },
       certificates: { read: true, write: true, delete: false },
       ministries: { read: true, write: true, delete: false },
+      support: { read: true, write: true, delete: false },
       attendance: { read: true, write: true, delete: false },
     },
   },

@@ -49,7 +49,7 @@ const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[]
 /** The module a sidebar link is gated by, where the path alone does not say it. */
 const linkModules: Partial<Record<FixedRoute, string>> = {
   "/members": "membership",
-  "/support": "settings",
+  "/support": "support",
 };
 
 function Navigation({

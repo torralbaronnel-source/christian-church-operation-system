@@ -120,6 +120,30 @@ export async function listChurchTickets(churchId?: string | null): Promise<Ticke
   return rows.map((row) => toRecord(row, byTicket.get(row.id) ?? []));
 }
 
+/**
+ * Who is filing the ticket.
+ *
+ * A church person is linked to the ticket by their `people` row. A platform
+ * operator holds no tenant row by design, so their ticket keeps the name and
+ * email snapshot and stores no person id — writing their platform id into
+ * `created_by_person_id` would break the foreign key to `people`.
+ */
+async function reporterOf() {
+  const identity = await requestIdentity();
+  const session = identity.session;
+  if (session) {
+    if (session.isPlatform) {
+      return { personId: null, fullName: session.person.fullName, email: session.person.email };
+    }
+    return { personId: session.person.id, fullName: session.person.fullName, email: session.person.email };
+  }
+  // A console sign-in is a person too. Without this, a staff member working
+  // inside a church portal would be told to sign in while already signed in.
+  const staff = identity.platformStaff;
+  if (staff) return { personId: null, fullName: staff.fullName, email: staff.email };
+  throw new Error("Sign in required.");
+}
+
 /** Raise a new ticket for this church, with the reporter snapshotted. */
 export async function createChurchTicket(
   draft: TicketDraft,
@@ -127,9 +151,7 @@ export async function createChurchTicket(
 ): Promise<SupportResult<TicketRecord>> {
   try {
     const church = await churchOf(churchId);
-    const identity = await requestIdentity();
-    const reporter = identity.session?.person;
-    if (!reporter) throw new Error("Sign in required.");
+    const reporter = await reporterOf();
     const db = await getDb();
     const id = crypto.randomUUID();
     const ticketNumber = await nextTicketNumber();
@@ -137,7 +159,7 @@ export async function createChurchTicket(
       id,
       churchId: church.id,
       ticketNumber,
-      createdByPersonId: reporter.id,
+      createdByPersonId: reporter.personId,
       createdByName: reporter.fullName,
       createdByEmail: reporter.email,
       title: draft.title,
@@ -164,9 +186,7 @@ export async function replyToOwnTicket(
 ): Promise<SupportResult<TicketRecord>> {
   try {
     const church = await churchOf(churchId);
-    const identity = await requestIdentity();
-    const sender = identity.session?.person;
-    if (!sender) throw new Error("Sign in required.");
+    const sender = await reporterOf();
     const db = await getDb();
     const [ticket] = await db
       .select()
@@ -179,7 +199,7 @@ export async function replyToOwnTicket(
       ticketId: ticket.id,
       churchId: church.id,
       senderType: "church_user",
-      senderId: sender.id,
+      senderId: sender.personId ?? "platform-staff",
       senderName: sender.fullName,
       message,
       isInternal: false,

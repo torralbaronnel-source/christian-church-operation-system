@@ -29,7 +29,7 @@ const churchInput = z.object({ churchId: z.string().optional() });
 export const listChurchTicketsFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => churchInput.parse(data ?? {}))
   .handler(async ({ data }): Promise<TicketRecord[]> => {
-    const access = await requirePortalAccess(data.churchId, "settings", "read");
+    const access = await requirePortalAccess(data.churchId, "support", "read");
     return listChurchTickets(access.churchId);
   });
 
@@ -38,7 +38,7 @@ export const createChurchTicketFn = createServerFn({ method: "POST" })
     churchInput.extend({ draft: ticketDraftSchema }).parse(data),
   )
   .handler(async ({ data }): Promise<SupportResult<TicketRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "settings", "read");
+    const access = await requirePortalAccess(data.churchId, "support", "create");
     return createChurchTicket(data.draft, access.churchId);
   });
 
@@ -49,7 +49,7 @@ export const replyToOwnTicketFn = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }): Promise<SupportResult<TicketRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "settings", "write");
+    const access = await requirePortalAccess(data.churchId, "support", "write");
     return replyToOwnTicket(data.ticketId, data.message, access.churchId);
   });
 
