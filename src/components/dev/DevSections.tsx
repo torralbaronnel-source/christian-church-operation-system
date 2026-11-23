@@ -88,11 +88,13 @@ export function OverviewSection({
   onSection,
   onSelect,
   onCreate,
+  readOnly = false,
 }: {
   churches: ChurchRecord[];
   onSection: (section: string) => void;
   onSelect: (churchId: string) => void;
   onCreate: () => void;
+  readOnly?: boolean;
 }) {
   const totals = statusTotals(churches);
   const pending = churches.filter((c) => c.status === "pending");
@@ -106,7 +108,7 @@ export function OverviewSection({
         title="Platform overview"
         description="Every church tenant, their admins and what they have provisioned — the platform side of CCOS."
         actions={
-          <Button size="sm" className="text-xs" onClick={onCreate}>
+          <Button size="sm" className="text-xs" onClick={onCreate} disabled={readOnly}>
             <Plus className="mr-1 h-3.5 w-3.5" />
             Create New Church
           </Button>
@@ -267,6 +269,7 @@ export function ChurchesSection({
   onStatus,
   onOpen,
   onCreate,
+  readOnly = false,
 }: {
   churches: ChurchRecord[];
   search: DevSearch;
@@ -274,6 +277,7 @@ export function ChurchesSection({
   onStatus: (status: DevStatusFilter) => void;
   onOpen: (churchId: string) => void;
   onCreate: () => void;
+  readOnly?: boolean;
 }) {
   const counts = statusCounts(churches);
   const rows = filterChurches(churches, search.q, search.status);
@@ -282,7 +286,7 @@ export function ChurchesSection({
     return (
       <div className="space-y-4">
         <PageHeader title="Churches" description="Tenants provisioned on this platform." />
-        <NoChurches onCreate={onCreate} />
+        <fieldset disabled={readOnly}><NoChurches onCreate={onCreate} /></fieldset>
       </div>
     );
   }
@@ -293,7 +297,7 @@ export function ChurchesSection({
         title="Churches"
         description="Every tenant on CCOS with its ID, portal URL, admins and status."
         actions={
-          <Button size="sm" className="text-xs" onClick={onCreate}>
+          <Button size="sm" className="text-xs" onClick={onCreate} disabled={readOnly}>
             <Plus className="mr-1 h-3.5 w-3.5" />
             Create New Church
           </Button>
@@ -437,11 +441,13 @@ export function ChurchDetail({
   onClose,
   onUpdate,
   onInvite,
+  readOnly = false,
 }: {
   church: ChurchRecord | null;
   onClose: () => void;
   onUpdate: UpdateChurch;
   onInvite: InviteAdmin;
+  readOnly?: boolean;
 }) {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [name, setName] = useState(church?.name ?? "");
@@ -492,6 +498,7 @@ export function ChurchDetail({
               <Field label="Church name" id="detail-name">
                 <Input
                   id="detail-name"
+                  disabled={readOnly}
                   className="h-8 text-xs"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -527,7 +534,7 @@ export function ChurchDetail({
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                   Admins
                 </p>
-                <RowAction onClick={() => setInviteOpen(true)}>
+                <RowAction disabled={readOnly} onClick={() => setInviteOpen(true)}>
                   <Plus className="mr-0.5 h-3 w-3" /> Invite
                 </RowAction>
               </div>
@@ -570,6 +577,7 @@ export function ChurchDetail({
               <Field label="Custom domain" id="detail-domain" hint="Leave blank to stay on the free subdomain.">
                 <Input
                   id="detail-domain"
+                  disabled={readOnly}
                   className="h-8 font-mono text-xs"
                   value={domain}
                   placeholder="portal.gracechurch.ph"
@@ -601,6 +609,7 @@ export function ChurchDetail({
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <RowAction
+                  disabled={readOnly}
                   onClick={() =>
                     onUpdate(church.id, { enabledModules: moduleCatalog.map((m) => m.id) })
                   }
@@ -608,6 +617,7 @@ export function ChurchDetail({
                   Enable all modules
                 </RowAction>
                 <RowAction
+                  disabled={readOnly}
                   onClick={() =>
                     onUpdate(church.id, {
                       enabledModules: ["dashboard", "membership", "events", "attendance", "ministries"],
@@ -625,6 +635,7 @@ export function ChurchDetail({
                   >
                     <span className="truncate">{module.name}</span>
                     <Switch
+                      disabled={readOnly}
                       checked={church.enabledModules.includes(module.id)}
                       onCheckedChange={() =>
                         onUpdate(church.id, {
@@ -669,6 +680,7 @@ export function ChurchDetail({
               variant="outline"
               size="sm"
               className="text-xs"
+              disabled={readOnly}
               onClick={() =>
                 onUpdate(church.id, {
                   status: church.status === "active" ? "suspended" : "active",
@@ -696,11 +708,13 @@ export function AdminsSection({
   search,
   onOpen,
   onInvite,
+  readOnly = false,
 }: {
   churches: ChurchRecord[];
   search: DevSearch;
   onOpen: (churchId: string) => void;
   onInvite: (church: ChurchRecord) => void;
+  readOnly?: boolean;
 }) {
   const rows = useMemo(() => {
     const needle = search.q.trim().toLowerCase();
@@ -773,7 +787,7 @@ export function AdminsSection({
                       <Mono>{admin.workosUserId ? "user linked" : admin.workosInvitationId ? "invited" : "—"}</Mono>
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      <RowAction onClick={() => onInvite(church)}>
+                      <RowAction disabled={readOnly} onClick={() => onInvite(church)}>
                         <Mail className="mr-0.5 h-3 w-3" /> Invite
                       </RowAction>
                     </td>
@@ -795,11 +809,13 @@ export function DomainsSection({
   selectedId,
   onSelect,
   onUpdate,
+  readOnly = false,
 }: {
   churches: ChurchRecord[];
   selectedId: string;
   onSelect: (churchId: string) => void;
   onUpdate: UpdateChurch;
+  readOnly?: boolean;
 }) {
   const church = churches.find((c) => c.id === selectedId) ?? churches[0];
   const [domain, setDomain] = useState(church?.customDomain ?? "");
@@ -929,6 +945,7 @@ export function DomainsSection({
           >
             <Input
               id="domains-custom"
+                  disabled={readOnly}
               className="h-8 font-mono text-xs"
               value={domain}
               placeholder="portal.gracechurch.ph"
@@ -984,7 +1001,7 @@ export function DomainsSection({
             size="sm"
             variant="outline"
             className="ml-auto h-7 text-[11px]"
-            disabled={!church.customDomain || checking}
+            disabled={readOnly || !church.customDomain || checking}
             onClick={recheck}
           >
             {checking ? "Checking…" : "Re-check DNS & SSL"}
@@ -1216,11 +1233,13 @@ export function ThemesSection({
   selectedId,
   onSelect,
   onUpdate,
+  readOnly = false,
 }: {
   churches: ChurchRecord[];
   selectedId: string;
   onSelect: (churchId: string) => void;
   onUpdate: UpdateChurch;
+  readOnly?: boolean;
 }) {
   const church = churches.find((c) => c.id === selectedId) ?? churches[0];
   const [logo, setLogo] = useState(church?.logoUrl ?? "");
@@ -1273,6 +1292,7 @@ export function ThemesSection({
               <Field label="Logo URL" id="theme-logo" hint="A square PNG or SVG works best.">
                 <Input
                   id="theme-logo"
+                  disabled={readOnly}
                   className="h-8 text-xs"
                   value={logo}
                   placeholder="https://…/grace-logo.png"
@@ -1283,6 +1303,7 @@ export function ThemesSection({
               <Field label="Favicon URL" id="theme-favicon" hint="Shown in the browser tab and app icon.">
                 <Input
                   id="theme-favicon"
+                  disabled={readOnly}
                   className="h-8 text-xs"
                   value={favicon}
                   placeholder="https://…/grace-icon.png"
@@ -1313,7 +1334,7 @@ export function ThemesSection({
 
         <TabsContent value="colors" className="mt-3">
           <Panel title="Brand colours" description="Primary fills the header, accent highlights the active item.">
-            <div className="grid gap-4 sm:grid-cols-2">
+            <fieldset disabled={readOnly} className="grid gap-4 sm:grid-cols-2">
               <ColorField
                 id="theme-primary"
                 label="Primary brand colour"
@@ -1328,7 +1349,7 @@ export function ThemesSection({
                 fallback={DEFAULT_ACCENT_COLOR}
                 onChange={(value) => onUpdate(church.id, { accentColor: value })}
               />
-            </div>
+            </fieldset>
             <div className="mt-4 flex flex-wrap gap-2">
               {(
                 [
@@ -1341,6 +1362,7 @@ export function ThemesSection({
               ).map(([primary, accent]) => (
                 <button
                   key={`${primary}-${accent}`}
+                  disabled={readOnly}
                   type="button"
                   onClick={() =>
                     onUpdate(church.id, { primaryColor: primary, accentColor: accent })

@@ -1,26 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { platformStaffQuery } from '@/lib/platform-staff-query';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { platformRoles, platformRoleLabels, type PlatformStaff, type PlatformRole } from '@/lib/platform-access';
+import { platformRoles, platformRoleLabels, type PlatformRole } from '@/lib/platform-access';
 export function PlatformStaffPanel() {
-  const [staff, setStaff] = useState<PlatformStaff[]>([]);
+  const queryClient = useQueryClient();
+  const { data: staff = [], error: loadError } = useQuery(platformStaffQuery());
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<PlatformRole>('moderator');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  async function load() {
-    const response = await fetch('/api/platform-auth/staff', { credentials: 'include' });
-    if (!response.ok) throw new Error('Could not load platform staff.');
-    setStaff(await response.json() as PlatformStaff[]);
-  }
-  useEffect(() => { void load().catch(error => setNotice(error.message)); }, []);
   async function save(email: string, platformRole: PlatformRole) {
     setBusy(true); setNotice('');
     try {
       const response = await fetch('/api/platform-auth/staff', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, platformRole }) });
+      if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Staff access is temporarily unavailable.');
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? 'Could not save staff access.');
-      await load(); setEmail(''); setNotice('Staff access saved.');
+      await queryClient.invalidateQueries({ queryKey: platformStaffQuery().queryKey }); setEmail(''); setNotice('Staff access saved.');
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not save staff access.'); }
     finally { setBusy(false); }
   }
@@ -32,6 +30,7 @@ export function PlatformStaffPanel() {
       <select aria-label="New staff role" value={role} onChange={event => setRole(event.target.value as PlatformRole)} className="h-10 rounded-md border border-input bg-background px-2 text-xs">{platformRoles.map(role => <option key={role} value={role}>{platformRoleLabels[role]}</option>)}</select>
       <Button type="submit" disabled={busy || !email}>{busy ? 'Saving…' : 'Grant access'}</Button>
     </form>
+    {loadError && <p role="alert" className="mt-3 text-xs text-destructive">{loadError.message}</p>}
     {notice && <p role="status" className="mt-3 text-xs text-muted-foreground">{notice}</p>}
   </section>;
 }

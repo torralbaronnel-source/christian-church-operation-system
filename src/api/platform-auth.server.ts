@@ -40,7 +40,7 @@ platformAuthApi.post('/login', async c => {
   if (previous) await db.delete(platformAuthSessions).where(eq(platformAuthSessions.id, previous.id));
   setCookie(c, devCookieName, await issueDevSession(staff), { ...options(c.req.raw), maxAge: DEV_SESSION_SECONDS });
   for (const id of ids) await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, id));
-  await writeAudit({ actor: `${staff.fullName} (${staff.id})`, action: 'create', entity: 'platform_session', entityId: staff.id, summary: `${staff.fullName} signed in to the platform console` });
+  await writeAudit({ actor: `${staff.fullName} (${staff.id})`, action: 'create', entity: 'platform_session', entityId: staff.id, summary: `${staff.fullName} signed in to the platform console` }).catch(() => undefined);
   return c.json({ ok: true });
 });
 platformAuthApi.post('/logout', async c => {
@@ -76,7 +76,7 @@ platformAuthApi.post('/staff', async c => {
   const id = existing?.id ?? `plt_${crypto.randomUUID()}`;
   if (existing) await db.update(platformUsers).set({ platformRole: parsed.data.platformRole, status: 'active' }).where(eq(platformUsers.id, id));
   else await db.insert(platformUsers).values({ id, email: parsed.data.email, workosUserId: user.id, fullName: [user.first_name, user.last_name].filter(Boolean).join(' ') || user.email, platformRole: parsed.data.platformRole });
-  await writeAudit({ actor: `${session.staff.fullName} (${session.staff.id})`, action: existing ? 'update' : 'create', entity: 'platform_staff', entityId: id, summary: `Assigned ${parsed.data.platformRole} access to ${parsed.data.email}` });
+  await writeAudit({ actor: `${session.staff.fullName} (${session.staff.id})`, action: existing ? 'update' : 'create', entity: 'platform_staff', entityId: id, summary: `Assigned ${parsed.data.platformRole} access to ${parsed.data.email}` }).catch(() => undefined);
   return c.json({ ok: true });
 });
 platformAuthApi.onError((_error, c) => c.json({ error: 'Staff sign-in is temporarily unavailable. Please try again.' }, 503));
