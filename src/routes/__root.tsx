@@ -127,7 +127,11 @@ function RootComponent() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isMarketing = pathname === "/platform";
   // Platform-level pages bring their own full-screen frame, not the church app shell.
-  const isPlatformLevel = pathname === "/platform" || pathname === "/login" || pathname === "/dev" || pathname.startsWith("/dev/");
+  const isPlatformLevel =
+    pathname === "/platform" ||
+    pathname === "/login" ||
+    pathname === "/dev" ||
+    pathname.startsWith("/dev/");
 
   return (
     <QueryClientProvider client={queryClient}>
