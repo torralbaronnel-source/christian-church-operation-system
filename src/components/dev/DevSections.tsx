@@ -879,6 +879,13 @@ export function DomainsSection({
   const typed = looksLikeHostname(domain) ? domain : church.customDomain;
   const guidance = computeDnsGuidance(typed, provider, platformDomain());
   const portalUrl = `https://${subdomainFor(church)}`;
+  // Deep link straight into the church's own sign-in page, and use the verified
+  // custom domain when the church has one so the browser never bounces between hosts.
+  const portalHost =
+    church.customDomain?.trim() && church.dnsStatus === "verified"
+      ? church.customDomain.trim()
+      : subdomainFor(church);
+  const loginUrl = `https://${portalHost}/login`;
   const domainInvalid = domain.trim() !== "" && !looksLikeHostname(domain);
 
   const subject = church;
@@ -919,7 +926,7 @@ export function DomainsSection({
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <a
-              href={portalUrl}
+              href={loginUrl}
               target="_blank"
               rel="noreferrer"
               className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] font-medium transition-colors hover:bg-muted"
@@ -927,7 +934,7 @@ export function DomainsSection({
               <ExternalLink className="h-3 w-3" /> Open church login
             </a>
             <span className="text-[10px] text-muted-foreground">
-              Opens this church's portal in a new tab.
+              Opens {portalHost} and should stay on that address.
             </span>
           </div>
           <ul className="mt-3 space-y-1 text-[11px] text-muted-foreground">
