@@ -10,7 +10,6 @@ import {
   LayoutDashboard,
   Palette,
   Search,
-  ShieldCheck,
   UsersRound,
   X,
   type LucideIcon,
@@ -186,8 +185,8 @@ export function DevShell({
 function BrandBlock() {
   return (
     <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground">
-        <ShieldCheck className="h-4 w-4" />
+      <span className="grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-md bg-white ring-1 ring-border">
+        <img src="/brand/ccos-mark.png" alt="" className="h-6 w-6 object-contain" />
       </span>
       <span className="min-w-0">
         <span className="block truncate text-[12px] font-semibold leading-tight">CCOS Console</span>

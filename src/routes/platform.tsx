@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { CalendarCheck, QrCode, Globe, ShieldCheck, Check, X, ArrowRight, Lock, Zap, Server, Church } from "lucide-react";
+import { CalendarCheck, QrCode, Globe, ShieldCheck, Check, X, ArrowRight, Lock, Zap, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 const title = "CCOS — Christian Church Operation System";
@@ -37,7 +37,7 @@ function Landing() {
     <div className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-20 border-b border-border bg-card/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3">
-          <span className="flex items-center gap-2 font-bold"><span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground"><Church className="h-4 w-4" /></span>CCOS</span>
+          <span className="flex items-center gap-2 font-bold"><img src="/brand/ccos-mark.png" alt="" className="h-7 w-7 rounded-md object-cover" />CCOS</span>
           <nav className="hidden gap-6 text-sm text-muted-foreground md:flex">
             <a href="#features" className="hover:text-foreground">Features</a>
             <a href="#compare" className="hover:text-foreground">Why CCOS</a>

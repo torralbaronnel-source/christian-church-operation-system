@@ -33,7 +33,7 @@ function Login() {
     finally { setBusy(false); }
   }
   return <main className="flex min-h-dvh flex-col bg-background">
-    <header className="flex h-16 items-center justify-between border-b border-border px-6"><span className="flex items-center gap-2 text-sm font-semibold"><Church className="h-5 w-5 text-primary" />CCOS</span><span className="text-xs text-muted-foreground">Church portal</span></header>
+    <header className="flex h-16 items-center justify-between border-b border-border px-6"><span className="flex items-center gap-2 text-sm font-semibold"><img src="/brand/ccos-mark.png" alt="" className="h-6 w-auto object-contain" />CCOS</span><span className="text-xs text-muted-foreground">Church portal</span></header>
     <div className="flex flex-1 items-center justify-center px-6 py-12"><div className="w-full max-w-sm">
       {activeChurch?.logoUrl ? <img src={activeChurch.logoUrl} alt={activeChurch.name} className="mb-6 h-14 w-14 object-contain" /> : <div className="mb-6 grid h-12 w-12 place-items-center rounded-lg border border-border bg-card text-primary"><Church className="h-6 w-6" /></div>}
       <p className="mb-2 text-xs font-medium text-muted-foreground">{activeChurch ? "Welcome back" : "Your church community"}</p><h1 className="text-2xl font-semibold text-foreground">{activeChurch?.name ?? "Sign in to your church"}</h1>
