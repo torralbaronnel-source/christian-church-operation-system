@@ -802,6 +802,78 @@ export const moduleHeads = sqliteTable("module_heads", {
   canDelegate: integer("can_delegate", { mode: "boolean" }).notNull().default(false),
 }, t => [uniqueIndex("module_head_scope_idx").on(t.churchId, t.personId, t.resource)]);
 
+/**
+ * One IT / support ticket raised from a church portal.
+ *
+ * The row always carries `churchId`, so a church reads only its own tickets.
+ * The reporter's name and email are snapshotted: the ticket stays readable even
+ * if that person later leaves the roll.
+ */
+export const supportTickets = sqliteTable(
+  "support_tickets",
+  {
+    id: text("id").primaryKey(),
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    // Platform-wide number (TCK-1001 style), quoted on the phone.
+    ticketNumber: integer("ticket_number").notNull(),
+    createdByPersonId: text("created_by_person_id").references(() => people.id, {
+      onDelete: "set null",
+    }),
+    createdByName: text("created_by_name").notNull(),
+    createdByEmail: text("created_by_email").notNull(),
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    // bug | feature_request | question | access_issue
+    type: text("type").notNull().default("bug"),
+    // membership | attendance | events | finance | ministries | domains | general
+    module: text("module").notNull().default("general"),
+    // low | normal | high | urgent
+    priority: text("priority").notNull().default("normal"),
+    // open | in_review | in_progress | resolved
+    status: text("status").notNull().default("open"),
+    assignedStaffId: text("assigned_staff_id").references(() => platformUsers.id, {
+      onDelete: "set null",
+    }),
+    // JSON snapshot: the screen, browser and role the reporter was on.
+    systemContext: text("system_context"),
+    resolvedAt: text("resolved_at"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("support_tickets_number_idx").on(table.ticketNumber),
+    index("support_tickets_church_idx").on(table.churchId, table.status),
+    index("support_tickets_status_idx").on(table.status, table.createdAt),
+  ],
+);
+
+/**
+ * One message under one ticket: a public reply the church can read, or an
+ * internal staff note (`is_internal = 1`) that never leaves the console.
+ */
+export const supportTicketMessages = sqliteTable(
+  "support_ticket_messages",
+  {
+    id: text("id").primaryKey(),
+    ticketId: text("ticket_id")
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    // Repeated here so the thread is tenant-filterable without a join.
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    // church_user | platform_staff
+    senderType: text("sender_type").notNull(),
+    senderId: text("sender_id").notNull(),
+    senderName: text("sender_name").notNull(),
+    message: text("message").notNull(),
+    isInternal: integer("is_internal", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull().default(sql`(current_timestamp)`),
+  },
+  (table) => [index("support_ticket_messages_ticket_idx").on(table.ticketId, table.createdAt)],
+);
+
 export type Organization = typeof organizations.$inferSelect;
 export type ChurchRow = typeof churches.$inferSelect;
 export type ChurchAdminRow = typeof churchAdmins.$inferSelect;
@@ -818,6 +890,8 @@ export type FinanceAssignmentRow = typeof financeAssignments.$inferSelect;
 export type MinistryRow = typeof ministries.$inferSelect;
 export type ChurchMemberRow = typeof churchMembers.$inferSelect;
 export type MemberMilestoneRow = typeof memberMilestones.$inferSelect;
+export type SupportTicketRow = typeof supportTickets.$inferSelect;
+export type SupportTicketMessageRow = typeof supportTicketMessages.$inferSelect;
 export type MemberTransferRow = typeof memberTransfers.$inferSelect;
 export type HouseholdRow = typeof households.$inferSelect;
 export type MemberNumberCounterRow = typeof memberNumberCounters.$inferSelect;

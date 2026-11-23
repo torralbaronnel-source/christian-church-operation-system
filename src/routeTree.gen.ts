@@ -22,6 +22,7 @@ import { Route as PastoralCareRouteImport } from './routes/pastoral-care'
 import { Route as PlatformRouteImport } from './routes/platform'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as SupportRouteImport } from './routes/support'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as UsersRolesRouteImport } from './routes/users-roles'
 import { Route as ApiSplatRouteImport } from './routes/api/$'
@@ -94,6 +95,11 @@ const SettingsRoute = SettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SupportRoute = SupportRouteImport.update({
+  id: '/support',
+  path: '/support',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TermsRoute = TermsRouteImport.update({
   id: '/terms',
   path: '/terms',
@@ -139,6 +145,7 @@ export interface FileRoutesByFullPath {
   '/platform': typeof PlatformRoute
   '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
+  '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
   '/api/$': typeof ApiSplatRoute
@@ -160,6 +167,7 @@ export interface FileRoutesByTo {
   '/platform': typeof PlatformRoute
   '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
+  '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
   '/api/$': typeof ApiSplatRoute
@@ -182,6 +190,7 @@ export interface FileRoutesById {
   '/platform': typeof PlatformRoute
   '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
+  '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
   '/api/$': typeof ApiSplatRoute
@@ -205,6 +214,7 @@ export interface FileRouteTypes {
     | '/platform'
     | '/privacy'
     | '/settings'
+    | '/support'
     | '/terms'
     | '/users-roles'
     | '/api/$'
@@ -226,6 +236,7 @@ export interface FileRouteTypes {
     | '/platform'
     | '/privacy'
     | '/settings'
+    | '/support'
     | '/terms'
     | '/users-roles'
     | '/api/$'
@@ -247,6 +258,7 @@ export interface FileRouteTypes {
     | '/platform'
     | '/privacy'
     | '/settings'
+    | '/support'
     | '/terms'
     | '/users-roles'
     | '/api/$'
@@ -269,6 +281,7 @@ export interface RootRouteChildren {
   PlatformRoute: typeof PlatformRoute
   PrivacyRoute: typeof PrivacyRoute
   SettingsRoute: typeof SettingsRoute
+  SupportRoute: typeof SupportRoute
   TermsRoute: typeof TermsRoute
   UsersRolesRoute: typeof UsersRolesRoute
   ApiSplatRoute: typeof ApiSplatRoute
@@ -370,6 +383,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/support': {
+      id: '/support'
+      path: '/support'
+      fullPath: '/support'
+      preLoaderRoute: typeof SupportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/terms': {
       id: '/terms'
       path: '/terms'
@@ -429,6 +449,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlatformRoute: PlatformRoute,
   PrivacyRoute: PrivacyRoute,
   SettingsRoute: SettingsRoute,
+  SupportRoute: SupportRoute,
   TermsRoute: TermsRoute,
   UsersRolesRoute: UsersRolesRoute,
   ApiSplatRoute: ApiSplatRoute,

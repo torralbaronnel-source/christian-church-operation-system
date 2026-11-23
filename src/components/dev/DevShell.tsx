@@ -8,6 +8,7 @@ import {
   Globe,
   History,
   LayoutDashboard,
+  LifeBuoy,
   Palette,
   Search,
   UsersRound,
@@ -28,6 +29,7 @@ const icons: Record<DevSection, LucideIcon> = {
   churches: Building2,
   admins: UsersRound,
   people: UsersRound,
+  tickets: LifeBuoy,
   domains: Globe,
   themes: Palette,
   audit: History,
@@ -35,7 +37,7 @@ const icons: Record<DevSection, LucideIcon> = {
 
 const navGroups: { label: string; items: DevSection[] }[] = [
   { label: "Platform", items: ["overview", "churches", "admins"] },
-  { label: "Team", items: ["people", "audit"] },
+  { label: "Team", items: ["people", "tickets", "audit"] },
   { label: "White-label", items: ["domains", "themes"] },
 ];
 

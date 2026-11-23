@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Church,
   LayoutDashboard,
+  LifeBuoy,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -30,7 +31,7 @@ import { useActiveChurch } from "@/lib/active-church";
 import { authRequest, clearSessionToken, useAuth } from "@/lib/auth-query";
 import { useQueryClient } from "@tanstack/react-query";
 
-type FixedRoute = "/" | "/events" | "/attendance" | "/members" | "/certificates" | "/users-roles" | "/settings";
+type FixedRoute = "/" | "/events" | "/attendance" | "/members" | "/certificates" | "/support" | "/users-roles" | "/settings";
 
 const systemLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
   { to: "/users-roles", label: "Users & Roles", icon: ShieldCheck },
@@ -42,7 +43,14 @@ const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[]
   { to: "/attendance", label: "Attendance", icon: UserCheck },
   { to: "/members", label: "Church Membership", icon: Users },
   { to: "/certificates", label: "Certificates", icon: Award },
+  { to: "/support", label: "Support", icon: LifeBuoy },
 ];
+
+/** The module a sidebar link is gated by, where the path alone does not say it. */
+const linkModules: Partial<Record<FixedRoute, string>> = {
+  "/members": "membership",
+  "/support": "settings",
+};
 
 function Navigation({
   collapsed,
@@ -104,7 +112,10 @@ function Navigation({
           </p>
         )}
         <div className="space-y-0.5">
-          {administrationLinks.filter(item => canSee(item.to === "/members" ? "membership" : item.to.slice(1), item.to === "/members" ? "membership" : item.to.slice(1))).map(({ to, label, icon: Icon }) => (
+          {administrationLinks.filter(item => {
+            const module = linkModules[item.to] ?? item.to.slice(1);
+            return canSee(module, module);
+          }).map(({ to, label, icon: Icon }) => (
             <Fragment key={to}>
               {
                 /*

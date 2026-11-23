@@ -26,6 +26,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { canPlatform } from "@/lib/platform-access";
 import { createChurchFn, inviteChurchAdminFn, listChurchesFn, updateChurchFn } from "@/lib/churches.functions";
 import { PeopleDesk } from "@/features/people/PeopleDesk";
+import { DevTicketsPanel } from "@/features/support/DevTicketsPanel";
 import { AuditLogSection } from "@/features/audit-log/AuditLogSection";
 import type { PersonChange, PersonInput, PersonRecord } from "@/features/people/people-directory";
 import type { AuditEntry } from "@/features/audit-log/audit-directory";
@@ -298,6 +299,8 @@ function DevConsole() {
           onDelete={deletePerson}
         />
       )}
+
+      {section === "tickets" && <DevTicketsPanel readOnly={!canWrite} />}
 
       {section === "audit" && auditEntries && (
         <AuditLogSection entries={auditEntries} search={search} onSearch={patchSearch} />
