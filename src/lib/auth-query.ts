@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 import type { AuthState, ChurchBrand } from "./auth-directory";
+import { parsePortalAuthState } from "./auth-directory";
 
 // The session token the server hands back on sign-in. It is kept in
 // sessionStorage as well as in the HttpOnly cookie: an embedded preview on
@@ -75,7 +76,7 @@ function safeParse<T>(body: string): T | null {
 export const authQuery = queryOptions({
   queryKey: ["auth-session"],
   queryFn: async (): Promise<AuthState> => {
-    const state = await authRequest<AuthState>("me");
+    const state = parsePortalAuthState(await authRequest<unknown>("me"));
     // A token that no longer verifies would bounce the page on every reload.
     if (!state.authenticated && !state.developer) clearSessionToken();
     return state;
