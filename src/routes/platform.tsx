@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CalendarCheck, QrCode, Globe, ShieldCheck, Check, X, ArrowRight, Lock, Zap, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CookiePreferences, CookiePreferencesLink, useCookiePreferencesDialog } from "@/components/legal/CookiePreferences";
 
 const title = "CCOS — Christian Church Operation System";
 const desc = "A shared, white-label system for church membership, ministry schedules, permanent QR attendance, and church operations.";
@@ -33,6 +34,7 @@ const tiers = [
 ];
 
 function Landing() {
+  const cookies = useCookiePreferencesDialog();
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-20 border-b border-border bg-card/90 backdrop-blur">
@@ -126,7 +128,17 @@ function Landing() {
           <Button asChild size="lg" variant="secondary"><Link to="/">Try the live demo</Link></Button>
         </div>
       </section>
-      <footer className="mx-auto max-w-6xl px-6 py-8 text-sm text-muted-foreground">© 2026 CCOS — Christian Church Operation System</footer>
+      <footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-8 text-sm text-muted-foreground">
+        <span>© 2026 CCOS — Christian Church Operation System</span>
+        <nav className="flex flex-wrap items-center gap-3">
+          <Link to="/terms" className="hover:text-foreground">Terms</Link>
+          <span aria-hidden>·</span>
+          <Link to="/privacy" className="hover:text-foreground">Privacy</Link>
+          <span aria-hidden>·</span>
+          <CookiePreferencesLink onOpen={cookies.openDialog} />
+        </nav>
+      </footer>
+      <CookiePreferences {...cookies.props} />
     </div>
   );
 }

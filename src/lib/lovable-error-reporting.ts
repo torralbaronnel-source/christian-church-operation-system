@@ -1,3 +1,5 @@
+import { getCookieConsent } from "./cookie-consent";
+
 type LovableErrorOptions = {
   mechanism?: "manual" | "onerror" | "unhandledrejection" | "react_error_boundary";
   handled?: boolean;
@@ -26,6 +28,9 @@ declare global {
 
 export function reportLovableError(error: unknown, context: Record<string, unknown> = {}) {
   if (typeof window === "undefined") return;
+  // Anonymous performance diagnostics are optional: a visitor who switched them
+  // off in Cookie Preferences gets no error reports sent on their behalf.
+  if (!getCookieConsent().analytics) return;
   window.__lovableEvents?.captureException?.(
     error,
     {

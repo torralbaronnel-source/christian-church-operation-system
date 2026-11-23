@@ -7,12 +7,16 @@
 import { useEffect, useState } from "react";
 import { listChurchesFn } from "@/features/membership/membership.functions";
 import { useAuth } from "./auth-query";
+import { getCookieConsent } from "./cookie-consent";
 
 export type TenantOption = { id: string; name: string; slug: string };
 
 const STORAGE_KEY = "ccos.activeChurch";
 
 function readStored(): string | null {
+  // Remembering the last church is a preference, so it only happens when the
+  // visitor left Functional Preferences on in Cookie Preferences.
+  if (!getCookieConsent().functional) return null;
   try {
     return localStorage.getItem(STORAGE_KEY);
   } catch {
@@ -51,6 +55,7 @@ export function useActiveChurch() {
   function selectChurch(next: string) {
     if (auth.authenticated && auth.user.churchId !== next) return;
     setChurchId(next);
+    if (!getCookieConsent().functional) return;
     try {
       localStorage.setItem(STORAGE_KEY, next);
     } catch {

@@ -20,7 +20,9 @@ import { Route as MembersRouteImport } from './routes/members'
 import { Route as MinistriesRouteImport } from './routes/ministries'
 import { Route as PastoralCareRouteImport } from './routes/pastoral-care'
 import { Route as PlatformRouteImport } from './routes/platform'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as UsersRolesRouteImport } from './routes/users-roles'
 import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
@@ -82,9 +84,19 @@ const PlatformRoute = PlatformRouteImport.update({
   path: '/platform',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const UsersRolesRoute = UsersRolesRouteImport.update({
@@ -125,7 +137,9 @@ export interface FileRoutesByFullPath {
   '/ministries': typeof MinistriesRoute
   '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
+  '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
+  '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
   '/api/$': typeof ApiSplatRoute
   '/api/health': typeof ApiHealthRoute
@@ -144,7 +158,9 @@ export interface FileRoutesByTo {
   '/ministries': typeof MinistriesRoute
   '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
+  '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
+  '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
   '/api/$': typeof ApiSplatRoute
   '/api/health': typeof ApiHealthRoute
@@ -164,7 +180,9 @@ export interface FileRoutesById {
   '/ministries': typeof MinistriesRoute
   '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
+  '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
+  '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
   '/api/$': typeof ApiSplatRoute
   '/api/health': typeof ApiHealthRoute
@@ -185,7 +203,9 @@ export interface FileRouteTypes {
     | '/ministries'
     | '/pastoral-care'
     | '/platform'
+    | '/privacy'
     | '/settings'
+    | '/terms'
     | '/users-roles'
     | '/api/$'
     | '/api/health'
@@ -204,7 +224,9 @@ export interface FileRouteTypes {
     | '/ministries'
     | '/pastoral-care'
     | '/platform'
+    | '/privacy'
     | '/settings'
+    | '/terms'
     | '/users-roles'
     | '/api/$'
     | '/api/health'
@@ -223,7 +245,9 @@ export interface FileRouteTypes {
     | '/ministries'
     | '/pastoral-care'
     | '/platform'
+    | '/privacy'
     | '/settings'
+    | '/terms'
     | '/users-roles'
     | '/api/$'
     | '/api/health'
@@ -243,7 +267,9 @@ export interface RootRouteChildren {
   MinistriesRoute: typeof MinistriesRoute
   PastoralCareRoute: typeof PastoralCareRoute
   PlatformRoute: typeof PlatformRoute
+  PrivacyRoute: typeof PrivacyRoute
   SettingsRoute: typeof SettingsRoute
+  TermsRoute: typeof TermsRoute
   UsersRolesRoute: typeof UsersRolesRoute
   ApiSplatRoute: typeof ApiSplatRoute
   ApiHealthRoute: typeof ApiHealthRoute
@@ -330,11 +356,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/users-roles': {
@@ -387,7 +427,9 @@ const rootRouteChildren: RootRouteChildren = {
   MinistriesRoute: MinistriesRoute,
   PastoralCareRoute: PastoralCareRoute,
   PlatformRoute: PlatformRoute,
+  PrivacyRoute: PrivacyRoute,
   SettingsRoute: SettingsRoute,
+  TermsRoute: TermsRoute,
   UsersRolesRoute: UsersRolesRoute,
   ApiSplatRoute: ApiSplatRoute,
   ApiHealthRoute: ApiHealthRoute,

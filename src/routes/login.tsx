@@ -1,10 +1,11 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { Church, ArrowRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CookiePreferences, CookiePreferencesLink, useCookiePreferencesDialog } from "@/components/legal/CookiePreferences";
 import { authRequest, churchBrandQuery, clearSessionToken, setSessionToken } from "@/lib/auth-query";
 import { applyChurchTheme } from "@/lib/church-theme";
 import type { ChurchBrand } from "@/lib/auth-directory";
@@ -15,6 +16,7 @@ export const Route = createFileRoute("/login")({
   component: Login,
 });
 function Login() {
+  const cookies = useCookiePreferencesDialog();
   const { church: slug } = Route.useSearch(); const navigate = useNavigate(); const cache = useQueryClient();
   const [churchInput, setChurchInput] = useState(""); const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [visible, setVisible] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
   const { data: church, isPending, error: brandError } = useQuery({ ...churchBrandQuery(slug ?? ""), enabled: Boolean(slug) });
@@ -46,6 +48,15 @@ function Login() {
         <Button type="submit" disabled={busy || Boolean(slug && isPending)} className="h-11 w-full">{busy ? <LoaderCircle className="animate-spin" /> : null}{activeChurch ? "Sign in" : "Continue"}<ArrowRight className="ml-auto h-4 w-4" /></Button>
       </form>
       {activeChurch && !locked && <Button variant="link" onClick={() => { setChurchInput(""); setError(""); void navigate({ to: "/login", search: {} }); }} className="mt-4 px-0 text-xs text-muted-foreground">Not your church?</Button>}
-    </div></div><footer className="px-6 py-5 text-center text-[11px] text-muted-foreground">Powered by CCOS · Christian Church Operation System</footer>
+    </div></div><footer className="flex flex-wrap items-center justify-center gap-2 px-6 py-5 text-center text-[11px] text-muted-foreground">
+      <span>Powered by CCOS · Christian Church Operation System</span>
+      <span aria-hidden>·</span>
+      <Link to="/terms" className="hover:text-foreground">Terms</Link>
+      <span aria-hidden>·</span>
+      <Link to="/privacy" className="hover:text-foreground">Privacy</Link>
+      <span aria-hidden>·</span>
+      <CookiePreferencesLink onOpen={cookies.openDialog} />
+    </footer>
+    <CookiePreferences {...cookies.props} />
   </main>;
 }
