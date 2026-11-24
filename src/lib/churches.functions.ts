@@ -16,6 +16,7 @@ import {
   domainReportFor,
   type DomainReport,
 } from "./church-domains.server";
+import { publicObjectUrl, putObject, storageKey } from "./storage.server";
 
 // Public (client-callable) server functions for the `/dev` portal.
 // They only validate input; the database work stays in churches.server.ts.
@@ -86,6 +87,32 @@ export const inviteChurchAdminFn = createServerFn({ method: "POST" })
 export const checkChurchDomainFn = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) => z.object({ id: z.string().min(1) }).parse(data))
   .handler(async ({ data }): Promise<ChurchResult> => { await requireDevAccess(); return auditChurch(await checkChurchDomain(data.id), "update", "Checked church domain"); });
+
+const imageTypes = ["image/png", "image/jpeg", "image/webp", "image/svg+xml", "image/gif", "image/x-icon", "image/vnd.microsoft.icon"];
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+
+/** Upload a church logo or favicon to R2 and return its public URL. */
+export const uploadBrandImageFn = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown) =>
+    z
+      .object({
+        fileName: z.string().trim().min(1).max(160),
+        contentType: z.string().trim().min(1),
+        dataBase64: z.string().min(1),
+        kind: z.enum(["logo", "favicon"]),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }): Promise<{ url: string; key: string }> => {
+    await requireDevAccess();
+    if (!imageTypes.includes(data.contentType)) throw new Error(`Unsupported file type: ${data.contentType}. Use a PNG, JPG, SVG, WebP or ICO image.`);
+    const bytes = Uint8Array.from(atob(data.dataBase64), (char) => char.charCodeAt(0));
+    if (!bytes.length) throw new Error("The selected file is empty.");
+    if (bytes.length > MAX_UPLOAD_BYTES) throw new Error("That image is larger than 2 MB. Resize it and try again.");
+    const key = storageKey(`branding/${data.kind}`, data.fileName);
+    await putObject(key, bytes, data.contentType);
+    return { url: publicObjectUrl(key), key };
+  });
 
 /** Provider mode, edge target and what DNS currently says — for the Domain tab. */
 export const domainReportFn = createServerFn({ method: "GET" })

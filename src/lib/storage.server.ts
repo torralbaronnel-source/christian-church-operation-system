@@ -1,0 +1,139 @@
+// Cloudflare R2 file storage (S3-compatible API).
+// Keys come from env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
+// R2_BUCKET, R2_ENDPOINT (optional) and R2_PUBLIC_URL (optional).
+
+export type StorageConfig = {
+  accountId: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucket: string;
+  endpoint: string;
+  publicUrl: string;
+};
+
+/** Read the R2 settings, or throw a message naming the missing variable. */
+export function storageConfig(): StorageConfig {
+  const accountId = process.env["R2_ACCOUNT_ID"]?.trim() ?? "";
+  const accessKeyId = process.env["R2_ACCESS_KEY_ID"]?.trim() ?? "";
+  const secretAccessKey = process.env["R2_SECRET_ACCESS_KEY"]?.trim() ?? "";
+  const bucket = process.env["R2_BUCKET"]?.trim() ?? "";
+  if (!accountId || !accessKeyId || !secretAccessKey || !bucket) {
+    throw new Error("File storage is not configured. Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET.");
+  }
+  const endpoint = (process.env["R2_ENDPOINT"]?.trim() || `https://${accountId}.r2.cloudflarestorage.com`).replace(/\/+$/, "");
+  const publicUrl = (process.env["R2_PUBLIC_URL"]?.trim() ?? "").replace(/\/+$/, "");
+  return { accountId, accessKeyId, secretAccessKey, bucket, endpoint, publicUrl };
+}
+
+/** True when the upload settings are present, so the UI can explain itself. */
+export function storageConfigured(): boolean {
+  try {
+    storageConfig();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const encoder = new TextEncoder();
+
+async function sha256Hex(value: string | Uint8Array): Promise<string> {
+  const bytes = typeof value === "string" ? encoder.encode(value) : value;
+  const digest = await crypto.subtle.digest("SHA-256", bytes as unknown as BufferSource);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function hmac(key: Uint8Array, value: string): Promise<Uint8Array> {
+  const imported = await crypto.subtle.importKey("raw", key as unknown as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signed = await crypto.subtle.sign("HMAC", imported, encoder.encode(value));
+  return new Uint8Array(signed);
+}
+
+async function signingKey(secret: string, date: string, region: string, service: string): Promise<Uint8Array> {
+  const day = await hmac(encoder.encode(`AWS4${secret}`), date);
+  const scope = await hmac(day, region);
+  const svc = await hmac(scope, service);
+  return hmac(svc, "aws4_request");
+}
+
+/** Encode one path segment the way S3 expects it (RFC 3986). */
+function encodeSegment(segment: string): string {
+  return encodeURIComponent(segment).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+function canonicalPath(bucket: string, key: string): string {
+  return `/${[bucket, ...key.split("/")].map(encodeSegment).join("/")}`;
+}
+
+/** A storage key that is unique, lower-case and safe for a URL. */
+export function storageKey(prefix: string, fileName: string): string {
+  const base = fileName
+    .toLowerCase()
+    .replace(/[^a-z0-9.]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(-60) || "file";
+  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const random = crypto.randomUUID().slice(0, 8);
+  return `${prefix.replace(/^\/+|\/+$/g, "")}/${stamp}-${random}-${base}`;
+}
+
+/** SigV4 PUT of one object, signed for the `auto` R2 region. */
+export async function putObject(key: string, body: Uint8Array, contentType: string): Promise<void> {
+  const config = storageConfig();
+  const host = new URL(config.endpoint).host;
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const payloadHash = await sha256Hex(body);
+
+  const headers: Record<string, string> = {
+    host,
+    "content-type": contentType,
+    "x-amz-content-sha256": payloadHash,
+    "x-amz-date": amzDate,
+  };
+  const signedHeaders = Object.keys(headers).sort();
+  const canonicalHeaders = signedHeaders.map((name) => `${name}:${headers[name]}\n`).join("");
+  const canonicalRequest = [
+    "PUT",
+    canonicalPath(config.bucket, key),
+    "",
+    canonicalHeaders,
+    signedHeaders.join(";"),
+    payloadHash,
+  ].join("\n");
+
+  const scope = `${dateStamp}/auto/s3/aws4_request`;
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    scope,
+    await sha256Hex(canonicalRequest),
+  ].join("\n");
+
+  const signature = [...(await hmac(await signingKey(config.secretAccessKey, dateStamp, "auto", "s3"), stringToSign))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  const response = await fetch(`${config.endpoint}${canonicalPath(config.bucket, key)}`, {
+    method: "PUT",
+    headers: {
+      ...headers,
+      authorization: `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope}, SignedHeaders=${signedHeaders.join(";")}, Signature=${signature}`,
+    },
+    body: body as unknown as BodyInit,
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Storage upload failed (${response.status}). ${detail.slice(0, 160)}`.trim());
+  }
+}
+
+/** The URL a browser can use for the stored object. */
+export function publicObjectUrl(key: string): string {
+  const config = storageConfig();
+  if (!config.publicUrl) {
+    throw new Error("R2_PUBLIC_URL is not set, so uploaded files have no public address. Add the bucket's public URL.");
+  }
+  return `${config.publicUrl}/${key.split("/").map(encodeSegment).join("/")}`;
+}

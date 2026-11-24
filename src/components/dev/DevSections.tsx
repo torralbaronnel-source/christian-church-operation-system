@@ -74,7 +74,52 @@ import {
   type DomainMode,
   type HttpsProbe,
 } from "@/lib/domain-status";
-import { checkChurchDomainFn, domainReportFn } from "@/lib/churches.functions";
+import { checkChurchDomainFn, domainReportFn, uploadBrandImageFn } from "@/lib/churches.functions";
+
+function ImageUpload({ kind, label, disabled, onUploaded }: { kind: "logo" | "favicon"; label: string; disabled?: boolean; onUploaded: (url: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputId = `upload-${kind}`;
+  return (
+    <div className="space-y-1">
+      <input
+        id={inputId}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif,image/x-icon"
+        className="hidden"
+        disabled={disabled || busy}
+        onChange={async (event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          setBusy(true);
+          setError(null);
+          try {
+            const dataBase64 = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+              reader.onerror = () => reject(new Error("Could not read that file."));
+              reader.readAsDataURL(file);
+            });
+            const result = await uploadBrandImageFn({ data: { fileName: file.name, contentType: file.type || "image/png", dataBase64, kind } });
+            onUploaded(result.url);
+          } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "Upload failed.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+      <label
+        htmlFor={inputId}
+        className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] font-medium transition-colors hover:bg-muted ${disabled || busy ? "pointer-events-none opacity-50" : ""}`}
+      >
+        {busy ? "Uploading…" : `Upload ${label}`}
+      </label>
+      {error ? <p className="text-[10px] text-destructive">{error}</p> : null}
+    </div>
+  );
+}
 
 type UpdateChurch = (id: string, changes: ChurchPatch) => void;
 type InviteAdmin = (
@@ -1471,6 +1516,15 @@ export function ThemesSection({
                   onChange={(e) => setLogo(e.target.value)}
                   onBlur={() => save("logoUrl", logo)}
                 />
+                <ImageUpload
+                  kind="logo"
+                  label="logo"
+                  disabled={readOnly}
+                  onUploaded={(url) => {
+                    setLogo(url);
+                    onUpdate(church.id, { logoUrl: url });
+                  }}
+                />
               </Field>
               <Field label="Favicon URL" id="theme-favicon" hint="Shown in the browser tab and app icon.">
                 <Input
@@ -1481,6 +1535,15 @@ export function ThemesSection({
                   placeholder="https://…/grace-icon.png"
                   onChange={(e) => setFavicon(e.target.value)}
                   onBlur={() => save("faviconUrl", favicon)}
+                />
+                <ImageUpload
+                  kind="favicon"
+                  label="favicon"
+                  disabled={readOnly}
+                  onUploaded={(url) => {
+                    setFavicon(url);
+                    onUpdate(church.id, { faviconUrl: url });
+                  }}
                 />
               </Field>
             </div>
