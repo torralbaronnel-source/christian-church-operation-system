@@ -25,6 +25,22 @@ export type ChurchAdminRecord = {
   workosInvitationId?: string | undefined;
 };
 
+/** One public service time, e.g. { label: "Sunday Celebration", time: "10:00 AM" }. */
+export type ServiceTime = { label: string; time: string };
+
+/**
+ * The part of a church that is public: shown on its own welcome page to anyone
+ * who opens the church's address while signed out. Personal, financial and
+ * pastoral data never lives here.
+ */
+export type ChurchPublicProfile = {
+  welcomeMessage?: string | undefined;
+  serviceTimes?: ServiceTime[] | undefined;
+  campusAddress?: string | undefined;
+  contactPhone?: string | undefined;
+  givingUrl?: string | undefined;
+};
+
 export type ChurchRecord = {
   id: string; // cch_<slug>_<nn>
   name: string;
@@ -51,7 +67,33 @@ export type ChurchRecord = {
   adminTitle?: string | undefined;
   /** Every admin provisioned for this church through WorkOS. */
   adminInvites?: ChurchAdminRecord[] | undefined;
-};
+} & ChurchPublicProfile;
+
+/**
+ * Service times arrive as JSON in the database and as parsed values over the
+ * wire, so one helper reads both and always returns a clean list: a bad row
+ * drops out instead of breaking the welcome page.
+ */
+export function parseServiceTimes(value: unknown): ServiceTime[] {
+  const raw = typeof value === "string" ? safeJson(value) : value;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry) => {
+      const item = entry as { label?: unknown; time?: unknown } | null;
+      const label = typeof item?.label === "string" ? item.label.trim() : "";
+      const time = typeof item?.time === "string" ? item.time.trim() : "";
+      return label && time ? { label, time } : null;
+    })
+    .filter((entry): entry is ServiceTime => entry !== null);
+}
+
+function safeJson(value: string): unknown {
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Fields the `/dev` console can patch. Optional text fields also accept `null`,
@@ -59,11 +101,16 @@ export type ChurchRecord = {
  */
 export type ChurchPatch = Omit<
   Partial<ChurchRecord>,
-  "customDomain" | "logoUrl" | "faviconUrl"
+  "customDomain" | "logoUrl" | "faviconUrl" | "welcomeMessage" | "campusAddress" | "contactPhone" | "givingUrl"
 > & {
   customDomain?: string | null;
   logoUrl?: string | null;
   faviconUrl?: string | null;
+  // The public welcome page fields clear with null, like the logo and domain.
+  welcomeMessage?: string | null;
+  campusAddress?: string | null;
+  contactPhone?: string | null;
+  givingUrl?: string | null;
 };
 
 /** Subdomain suffix every church gets for free: <slug>.nextlevelpanel.site */

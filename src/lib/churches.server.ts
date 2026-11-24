@@ -8,9 +8,11 @@ import {
   formatAdminId,
   formatChurchId,
   normalizeSlug,
+  parseServiceTimes,
   type ChurchAdminRecord,
   type ChurchRecord,
   type ChurchStatus,
+  type ServiceTime,
 } from "./church-directory";
 import { createWorkosOrganization, inviteAdmin } from "./workos.server";
 import { saveChurchDomain } from "./church-domains.server";
@@ -47,6 +49,11 @@ export type ChurchChange = {
   primaryColor?: string | undefined;
   accentColor?: string | undefined;
   enabledModules?: string[] | undefined;
+  welcomeMessage?: string | null | undefined;
+  serviceTimes?: ServiceTime[] | undefined;
+  campusAddress?: string | null | undefined;
+  contactPhone?: string | null | undefined;
+  givingUrl?: string | null | undefined;
   status?: ChurchStatus | undefined;
 };
 
@@ -91,6 +98,11 @@ function toRecord(row: ChurchRow, admins: ChurchAdminRecord[]): ChurchRecord {
     dnsStatus: row.dnsStatus,
     sslStatus: row.sslStatus,
     domainVerifiedAt: row.domainVerifiedAt ?? undefined,
+    welcomeMessage: row.welcomeMessage ?? undefined,
+    serviceTimes: parseServiceTimes(row.serviceTimes),
+    campusAddress: row.campusAddress ?? undefined,
+    contactPhone: row.contactPhone ?? undefined,
+    givingUrl: row.givingUrl ?? undefined,
     faviconUrl: row.faviconUrl ?? undefined,
     logoUrl: row.logoUrl ?? undefined,
     primaryColor: row.primaryColor,
@@ -291,6 +303,16 @@ export async function updateChurch(id: string, changes: ChurchChange): Promise<C
     if (changes.primaryColor !== undefined) set.primaryColor = changes.primaryColor;
     if (changes.accentColor !== undefined) set.accentColor = changes.accentColor;
     if (changes.enabledModules !== undefined) set.enabledModules = JSON.stringify(changes.enabledModules);
+    // Public welcome page. Text fields accept null, which clears them and lets
+    // the page fall back to its neutral defaults.
+    if (changes.welcomeMessage !== undefined) set.welcomeMessage = emptyToNull(changes.welcomeMessage);
+    if (changes.serviceTimes !== undefined) {
+      const times = parseServiceTimes(changes.serviceTimes);
+      set.serviceTimes = times.length > 0 ? JSON.stringify(times) : null;
+    }
+    if (changes.campusAddress !== undefined) set.campusAddress = emptyToNull(changes.campusAddress);
+    if (changes.contactPhone !== undefined) set.contactPhone = emptyToNull(changes.contactPhone);
+    if (changes.givingUrl !== undefined) set.givingUrl = cleanUrl(changes.givingUrl);
     if (changes.status !== undefined && (churchStatuses as string[]).includes(changes.status)) {
       set.status = changes.status;
     }
@@ -324,6 +346,14 @@ export async function updateChurch(id: string, changes: ChurchChange): Promise<C
 function emptyToNull(value: string | null): string | null {
   const trimmed = typeof value === "string" ? value.trim() : "";
   return trimmed ? trimmed : null;
+}
+
+/** A giving link is stored bare-host style: no javascript: or protocol tricks. */
+function cleanUrl(value: string | null): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return null;
+  if (!/^https?:\/\//i.test(trimmed) || /^javascript/i.test(trimmed)) return null;
+  return trimmed;
 }
 
 /** Domains are stored bare: no protocol, no trailing slash, lowercase. */

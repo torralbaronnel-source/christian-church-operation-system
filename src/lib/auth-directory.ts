@@ -24,7 +24,7 @@ export function sameOrigin(request: Request) {
     return false;
   }
 }
-export type ChurchBrand = { id: string; slug: string; name: string; logoUrl: string | null; faviconUrl: string | null; primaryColor: string; accentColor: string; enabledModules?: string[] };
+export type ChurchBrand = { id: string; slug: string; name: string; logoUrl: string | null; faviconUrl: string | null; primaryColor: string; accentColor: string; enabledModules?: string[]; welcomeMessage?: string | null; serviceTimes?: unknown; campusAddress?: string | null; contactPhone?: string | null; givingUrl?: string | null };
 /** The modules a church has switched on, read from its stored JSON setting. */
 export function parseEnabledModules(raw: string | null | undefined): string[] {
   try {

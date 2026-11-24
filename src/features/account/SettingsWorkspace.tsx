@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { Check, Loader2, Settings as SettingsIcon } from "lucide-react";
+import { Check, Loader2, Lock, Settings as SettingsIcon, ShieldCheck } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { PageHeader } from "@/components/AppShell";
+import { useAuth } from "@/lib/auth-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,6 +22,7 @@ const fieldClass =
   "h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 export function SettingsWorkspace() {
+  const auth = useAuth();
   const [profile, setProfile] = useState<AccountProfile | undefined>(undefined);
   const [draft, setDraft] = useState<AccountDraft | undefined>(undefined);
   const [status, setStatus] = useState<"loading" | "ready" | "saving">("loading");
@@ -73,6 +76,11 @@ export function SettingsWorkspace() {
     );
   }
 
+  const user = auth.authenticated ? auth.user : undefined;
+  const roleLabel = user?.role?.trim() || "Member";
+  const titleLabel = draft.jobTitle?.trim() || "No title assigned by admin";
+  const canManageRoles = Boolean(user?.permissions["users-roles"]?.["write"]);
+
   return (
     <div className="space-y-4">
       <PageHeader title="Settings" subtitle="Your profile details and how the console behaves for you." />
@@ -106,14 +114,11 @@ export function SettingsWorkspace() {
                 className={fieldClass}
               />
             </Field>
-            <Field label="Title / role" id="account-title">
-              <Input
-                id="account-title"
-                value={draft.jobTitle ?? ""}
-                onChange={(event) => patch({ jobTitle: event.target.value })}
-                placeholder="Senior Pastor"
-                className={fieldClass}
-              />
+            <Field label="Assigned church role" id="account-role">
+              <LockedField icon={<ShieldCheck className="h-3 w-3 text-primary" />} value={roleLabel} />
+            </Field>
+            <Field label="Official title" id="account-title">
+              <LockedField icon={<Lock className="h-3 w-3" />} value={titleLabel} />
             </Field>
             <Field label="Email" id="account-email">
               <Input
@@ -144,6 +149,14 @@ export function SettingsWorkspace() {
               />
             </Field>
           </div>
+          <p className="flex flex-wrap items-center gap-1 border-t border-border px-4 py-2 text-[10px] text-muted-foreground">
+            Roles and official titles are assigned by church administrators.
+            {canManageRoles && (
+              <Link to="/users-roles" className="font-medium text-primary hover:underline">
+                Manage permissions →
+              </Link>
+            )}
+          </p>
         </section>
 
         <section className="rounded-lg border border-border bg-card">
@@ -276,6 +289,20 @@ function Field({
       </Label>
       {children}
       {hint && <p className="text-[10px] text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+function LockedField({ icon, value }: { icon: React.ReactNode; value: string }) {
+  return (
+    <div
+      role="textbox"
+      aria-readonly="true"
+      tabIndex={0}
+      className="flex h-8 cursor-default items-center gap-1.5 rounded-md border border-dashed border-input bg-muted/30 px-2 text-xs text-muted-foreground"
+    >
+      {icon}
+      <span className="truncate select-all">{value}</span>
     </div>
   );
 }

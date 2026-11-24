@@ -1,7 +1,8 @@
 import { useEffect, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { AuthContext, authQuery } from "@/lib/auth-query";
+import { AuthContext, authQuery, domainChurchQuery } from "@/lib/auth-query";
+import { ChurchLanding } from "@/features/church-landing/ChurchLanding";
 import { ShieldCheck, PowerOff } from "lucide-react";
 import { applyChurchTheme } from "@/lib/church-theme";
 import { isModuleActive, PlatformSessionError } from "@/lib/auth-directory";
@@ -14,12 +15,27 @@ export function PortalSession({ children }: { children: ReactNode }) {
   // Demo mode lets a visitor with no account in, and only as far as the bundled demo
   // church: every portal write refuses the demo id, so nothing can reach the database.
   const demo = !data?.authenticated && isDemoMode();
+  // A visitor with no account on a church's own address sees that church's public
+  // welcome page. Only the entry path qualifies: any other route still asks them
+  // to sign in, so no portal page is reachable without an account.
+  const { data: hostChurch, isPending: hostPending } = useQuery({ ...domainChurchQuery, enabled: !isPending && !data?.authenticated && !demo && pathname === "/" });
   useEffect(() => applyChurchTheme(user?.church), [user]);
   useEffect(() => { if (error instanceof PlatformSessionError) void navigate({ to: "/dev" }); }, [error, navigate]);
-  useEffect(() => { if (data && !data.authenticated && !data.developer && !demo) void navigate({ to: "/login", search: {} }); }, [data, demo, navigate]);
+  // Signed out: the entry path shows a church's welcome page when the request
+  // arrived on that church's own address. Every other case — and the platform's
+  // own host — still goes to the sign-in screen, so no portal page opens without
+  // an account.
+  useEffect(() => {
+    if (!data || data.authenticated || data.developer || demo) return;
+    if (pathname !== "/" || (!hostPending && !hostChurch)) void navigate({ to: "/login", search: {} });
+  }, [data, demo, hostChurch, hostPending, navigate, pathname]);
   if (isPending) return <div className="grid min-h-screen place-items-center bg-background text-sm text-muted-foreground">Loading your church…</div>;
   if (error) return <div role="alert" className="grid min-h-screen place-items-center bg-background text-sm text-destructive">Could not verify your session. Please refresh.</div>;
-  if (!data || (!data.authenticated && !data.developer && !demo)) return null;
+  // Signed out on a church address: the public welcome page comes before the portal.
+  if (data && !data.authenticated && !data.developer && !demo && pathname === "/" && hostChurch) {
+    return <ChurchLanding provided={hostChurch} />;
+  }
+  if (!data || (!data.authenticated && !data.developer && !demo && pathname !== "/")) return null;
   // Older cached or incomplete responses must not reach the church shell.
   if (data.authenticated && (!user?.church || !user.permissions)) return <div role="alert" className="grid min-h-screen place-items-center bg-background text-sm text-destructive">Your church session is incomplete. Please sign in again.</div>;
   const resource = pathname.startsWith("/members") ? "membership" : pathname.startsWith("/ministries") ? "ministries" : pathname === "/" ? "dashboard" : pathname.slice(1).split("/")[0] ?? "dashboard";

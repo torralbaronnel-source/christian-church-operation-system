@@ -13,6 +13,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Users,
   UsersRound,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import {
   CopyButton,
   EmptyState,
@@ -44,6 +46,7 @@ import {
   subdomainFor,
   type ChurchPatch,
   type ChurchRecord,
+  type ServiceTime,
 } from "@/lib/church-directory";
 import { edgeTargetDefault, platformDomain } from "@/lib/platform-domain";
 import {
@@ -530,6 +533,10 @@ export function ChurchDetail({
             </section>
 
             <section className="space-y-2 border-t border-border pt-4">
+              <PublicProfileFields church={church} readOnly={readOnly} onUpdate={onUpdate} />
+            </section>
+
+            <section className="space-y-2 border-t border-border pt-4">
               <div className="flex items-center justify-between">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                   Admins
@@ -697,6 +704,164 @@ export function ChurchDetail({
       </div>
 
       <InviteAdminDialog church={inviteOpen ? church : null} onClose={() => setInviteOpen(false)} onInvite={invite} />
+    </>
+  );
+}
+
+/**
+ * The public part of a church: what a visitor with no account sees on the
+ * church's own address before signing in. Every field here is published on
+ * purpose, so nothing private is ever offered in this section.
+ */
+function PublicProfileFields({
+  church,
+  readOnly,
+  onUpdate,
+}: {
+  church: ChurchRecord;
+  readOnly: boolean;
+  onUpdate: UpdateChurch;
+}) {
+  const [welcome, setWelcome] = useState(church.welcomeMessage ?? "");
+  const [address, setAddress] = useState(church.campusAddress ?? "");
+  const [phone, setPhone] = useState(church.contactPhone ?? "");
+  const [giving, setGiving] = useState(church.givingUrl ?? "");
+  const [times, setTimes] = useState<ServiceTime[]>(church.serviceTimes ?? []);
+
+  useEffect(() => {
+    setWelcome(church.welcomeMessage ?? "");
+    setAddress(church.campusAddress ?? "");
+    setPhone(church.contactPhone ?? "");
+    setGiving(church.givingUrl ?? "");
+    setTimes(church.serviceTimes ?? []);
+  }, [church.id, church.welcomeMessage, church.campusAddress, church.contactPhone, church.givingUrl, church.serviceTimes]);
+
+  // A row is only written once both halves hold something, so a half-typed
+  // service time never reaches the public page.
+  const cleaned = (rows: ServiceTime[]) =>
+    rows.map((row) => ({ label: row.label.trim(), time: row.time.trim() })).filter((row) => row.label && row.time);
+
+  return (
+    <>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+        Public welcome page
+      </p>
+      <p className="text-[10px] text-muted-foreground">
+        Shown to anyone who opens {subdomainFor(church)} while signed out.
+      </p>
+
+      <div>
+        <p className="text-[11px] font-medium">Welcome message</p>
+        <Textarea
+          className="mt-1 min-h-16 text-xs"
+          rows={3}
+          disabled={readOnly}
+          placeholder="A short welcome for first-time visitors."
+          value={welcome}
+          onChange={(e) => setWelcome(e.target.value)}
+          onBlur={() => {
+            if (welcome.trim() !== (church.welcomeMessage ?? "")) {
+              void onUpdate(church.id, { welcomeMessage: welcome.trim() || null });
+            }
+          }}
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <p className="text-[11px] font-medium">Service times</p>
+          <RowAction disabled={readOnly} onClick={() => setTimes((prev) => [...prev, { label: "", time: "" }])}>
+            <Plus className="mr-0.5 h-3 w-3" /> Add
+          </RowAction>
+        </div>
+        {times.length === 0 && (
+          <p className="text-[10px] text-muted-foreground">No service times published yet.</p>
+        )}
+        {times.map((entry, index) => (
+          <div key={index} className="flex items-center gap-1.5">
+            <Input
+              className="h-7 flex-1 text-xs"
+              disabled={readOnly}
+              placeholder="Sunday Celebration"
+              value={entry.label}
+              onChange={(e) => setTimes((prev) => prev.map((item, i) => (i === index ? { ...item, label: e.target.value } : item)))}
+              onBlur={() => void onUpdate(church.id, { serviceTimes: cleaned(times) })}
+            />
+            <Input
+              className="h-7 w-24 text-xs"
+              disabled={readOnly}
+              placeholder="10:00 AM"
+              value={entry.time}
+              onChange={(e) => setTimes((prev) => prev.map((item, i) => (i === index ? { ...item, time: e.target.value } : item)))}
+              onBlur={() => void onUpdate(church.id, { serviceTimes: cleaned(times) })}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0"
+              disabled={readOnly}
+              aria-label="Remove this service time"
+              onClick={() => {
+                const next = times.filter((_, i) => i !== index);
+                setTimes(next);
+                void onUpdate(church.id, { serviceTimes: cleaned(next) });
+              }}
+            >
+              <Trash2 className="h-3 w-3" />
+            </Button>
+          </div>
+        ))}
+      </div>
+
+      <div>
+        <p className="text-[11px] font-medium">Campus address</p>
+        <Textarea
+          className="mt-1 min-h-16 text-xs"
+          rows={3}
+          disabled={readOnly}
+          placeholder="Where the church meets."
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          onBlur={() => {
+            if (address.trim() !== (church.campusAddress ?? "")) {
+              void onUpdate(church.id, { campusAddress: address.trim() || null });
+            }
+          }}
+        />
+      </div>
+
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Field label="Contact phone" id="detail-phone">
+          <Input
+            id="detail-phone"
+            className="h-8 text-xs"
+            disabled={readOnly}
+            placeholder="+63 917 123 4567"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            onBlur={() => {
+              if (phone.trim() !== (church.contactPhone ?? "")) {
+                void onUpdate(church.id, { contactPhone: phone.trim() || null });
+              }
+            }}
+          />
+        </Field>
+        <Field label="Giving link" id="detail-giving">
+          <Input
+            id="detail-giving"
+            className="h-8 text-xs"
+            disabled={readOnly}
+            placeholder="https://..."
+            value={giving}
+            onChange={(e) => setGiving(e.target.value)}
+            onBlur={() => {
+              if (giving.trim() !== (church.givingUrl ?? "")) {
+                void onUpdate(church.id, { givingUrl: giving.trim() || null });
+              }
+            }}
+          />
+        </Field>
+      </div>
     </>
   );
 }

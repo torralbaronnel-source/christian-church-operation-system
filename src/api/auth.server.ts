@@ -77,7 +77,7 @@ authApi.get("/domain", async c => {
     return c.json(null);
   }
   const db = await getDb();
-  const brand = { id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, faviconUrl: churches.faviconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor, enabledModules: churches.enabledModules };
+  const brand = { id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, faviconUrl: churches.faviconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor, enabledModules: churches.enabledModules, welcomeMessage: churches.welcomeMessage, serviceTimes: churches.serviceTimes, campusAddress: churches.campusAddress, contactPhone: churches.contactPhone, givingUrl: churches.givingUrl };
 
   if (host.customDomain) {
     // A church's own domain resolves only once its DNS and certificate are live.
@@ -92,7 +92,7 @@ authApi.get("/domain", async c => {
 
 authApi.get("/churches/:slug", async c => {
   const db = await getDb(); const slug = c.req.param("slug").toLowerCase();
-  const [church] = await db.select({ id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, faviconUrl: churches.faviconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor }).from(churches).where(and(eq(churches.slug, slug), eq(churches.status, "active")));
+  const [church] = await db.select({ id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, faviconUrl: churches.faviconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor, welcomeMessage: churches.welcomeMessage, serviceTimes: churches.serviceTimes, campusAddress: churches.campusAddress, contactPhone: churches.contactPhone, givingUrl: churches.givingUrl }).from(churches).where(and(eq(churches.slug, slug), eq(churches.status, "active")));
   return church ? c.json(church) : c.json({ error: "Church not found." }, 404);
 });
 

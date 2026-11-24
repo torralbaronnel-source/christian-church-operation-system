@@ -86,3 +86,6 @@ export const authQuery = queryOptions({
 });
 
 export const churchBrandQuery = (slug: string) => queryOptions({ queryKey: ["church-brand", slug], queryFn: () => authRequest<ChurchBrand>(`churches/${encodeURIComponent(slug)}`), retry: false });
+
+/** The church whose own address this is, or null on the platform's own host. */
+export const domainChurchQuery = queryOptions({ queryKey: ["domain-church"], queryFn: () => authRequest<ChurchBrand | null>("domain"), retry: false });

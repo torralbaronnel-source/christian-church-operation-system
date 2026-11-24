@@ -58,6 +58,13 @@ export const churches = sqliteTable(
     dnsStatus: text("dns_status").notNull().default("unconfigured"),
     sslStatus: text("ssl_status").notNull().default("none"),
     domainVerifiedAt: text("domain_verified_at"),
+    // Public welcome page. These five columns are shown to anyone who opens the
+    // church's own address while signed out, so nothing private belongs in them.
+    welcomeMessage: text("welcome_message"),
+    serviceTimes: text("service_times"), // JSON: [{ label, time }]
+    campusAddress: text("campus_address"),
+    contactPhone: text("contact_phone"),
+    givingUrl: text("giving_url"),
     ...timestamps,
   },
   (table) => [

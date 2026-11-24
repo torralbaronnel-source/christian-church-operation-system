@@ -53,6 +53,12 @@ const updateInput = z.object({
     primaryColor: z.string().optional(),
     accentColor: z.string().optional(),
     enabledModules: z.array(z.string()).optional(),
+    // Public welcome page, shown to anyone who opens the church's own address.
+    welcomeMessage: z.string().nullable().optional(),
+    serviceTimes: z.array(z.object({ label: z.string().trim().min(1), time: z.string().trim().min(1) })).optional(),
+    campusAddress: z.string().nullable().optional(),
+    contactPhone: z.string().nullable().optional(),
+    givingUrl: z.string().nullable().optional(),
     status: z.enum(["active", "pending", "suspended"]).optional(),
   }),
 });
