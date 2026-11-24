@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { Check, Loader2, Lock, Settings as SettingsIcon, ShieldCheck } from "lucide-react";
+import {
+  Check,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Lock,
+  Settings as SettingsIcon,
+  ShieldCheck,
+} from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { PageHeader } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth-query";
@@ -17,6 +26,8 @@ import {
   type AccountProfile,
 } from "./account-directory";
 import { getAccountProfileFn, saveAccountProfileFn } from "./account.functions";
+import { changeOwnPasswordFn } from "@/features/access-provisioning/provisioning.functions";
+import { validatePassword } from "@/features/access-provisioning/credential-directory";
 
 const fieldClass =
   "h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -83,7 +94,10 @@ export function SettingsWorkspace() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Settings" subtitle="Your profile details and how the console behaves for you." />
+      <PageHeader
+        title="Settings"
+        subtitle="Your profile details and how the console behaves for you."
+      />
 
       {error && (
         <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[11px] text-destructive">
@@ -115,7 +129,10 @@ export function SettingsWorkspace() {
               />
             </Field>
             <Field label="Assigned church role" id="account-role">
-              <LockedField icon={<ShieldCheck className="h-3 w-3 text-primary" />} value={roleLabel} />
+              <LockedField
+                icon={<ShieldCheck className="h-3 w-3 text-primary" />}
+                value={roleLabel}
+              />
             </Field>
             <Field label="Official title" id="account-title">
               <LockedField icon={<Lock className="h-3 w-3" />} value={titleLabel} />
@@ -139,7 +156,11 @@ export function SettingsWorkspace() {
                 className={fieldClass}
               />
             </Field>
-            <Field label="Church name" id="account-church" hint="Shown on printed passes and reports.">
+            <Field
+              label="Church name"
+              id="account-church"
+              hint="Shown on printed passes and reports."
+            >
               <Input
                 id="account-church"
                 value={draft.churchName ?? ""}
@@ -162,7 +183,9 @@ export function SettingsWorkspace() {
         <section className="rounded-lg border border-border bg-card">
           <div className="border-b border-border px-4 py-2.5">
             <p className="text-xs font-semibold">Preferences</p>
-            <p className="text-[10px] text-muted-foreground">How the console opens and reads for you.</p>
+            <p className="text-[10px] text-muted-foreground">
+              How the console opens and reads for you.
+            </p>
           </div>
           <div className="space-y-3 px-4 py-3">
             <Field label="Table density" id="account-density">
@@ -214,14 +237,18 @@ export function SettingsWorkspace() {
       <section className="rounded-lg border border-border bg-card">
         <div className="border-b border-border px-4 py-2.5">
           <p className="text-xs font-semibold">Account card preview</p>
-          <p className="text-[10px] text-muted-foreground">This is what the bottom-left of the sidebar shows.</p>
+          <p className="text-[10px] text-muted-foreground">
+            This is what the bottom-left of the sidebar shows.
+          </p>
         </div>
         <div className="flex items-center gap-2.5 px-4 py-3">
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
             {profileInitials({ fullName: draft.fullName })}
           </span>
           <div className="min-w-0">
-            <p className="truncate text-xs font-medium">{draft.fullName.trim() || "Your account"}</p>
+            <p className="truncate text-xs font-medium">
+              {draft.fullName.trim() || "Your account"}
+            </p>
             <p className="truncate text-[10px] text-muted-foreground">
               {displayTitle({ jobTitle: draft.jobTitle ?? null, email: draft.email ?? null })}
             </p>
@@ -230,8 +257,15 @@ export function SettingsWorkspace() {
         </div>
       </section>
 
+      <PasswordCard />
+
       <div className="flex items-center gap-2">
-        <Button size="sm" className="text-xs" disabled={status === "saving"} onClick={() => void save()}>
+        <Button
+          size="sm"
+          className="text-xs"
+          disabled={status === "saving"}
+          onClick={() => void save()}
+        >
           {status === "saving" ? "Saving…" : "Save changes"}
         </Button>
         {profile && (
@@ -254,6 +288,108 @@ export function SettingsWorkspace() {
         </span>
       </div>
     </div>
+  );
+}
+
+function PasswordCard() {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [reveal, setReveal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+
+  const problem = next.length === 0 ? null : validatePassword(next);
+  const mismatch =
+    confirm.length > 0 && next !== confirm ? "The two new passwords do not match." : null;
+  const ready = Boolean(current) && Boolean(next) && next === confirm && !problem && !busy;
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setSaved("");
+    try {
+      const result = await changeOwnPasswordFn({ currentPassword: current, newPassword: next });
+      setSaved(result.message);
+      setCurrent("");
+      setNext("");
+      setConfirm("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update your password.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function input(value: string, onChange: (value: string) => void, label: string, id: string) {
+    return (
+      <Field label={label} id={id}>
+        <Input
+          id={id}
+          type={reveal ? "text" : "password"}
+          autoComplete="new-password"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className={fieldClass}
+        />
+      </Field>
+    );
+  }
+
+  return (
+    <section className="rounded-lg border border-border bg-card">
+      <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+        <div>
+          <p className="text-xs font-semibold">Security &amp; password</p>
+          <p className="text-[10px] text-muted-foreground">
+            Update your password. Your current one is checked on the server before anything changes.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setReveal((value) => !value)}
+        >
+          {reveal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+          {reveal ? "Hide" : "Show"}
+        </Button>
+      </div>
+      <form
+        className="grid gap-3 px-4 py-3 sm:grid-cols-3"
+        onSubmit={(event) => void submit(event)}
+      >
+        {input(current, setCurrent, "Current password", "account-current-password")}
+        {input(next, setNext, "New password", "account-new-password")}
+        {input(confirm, setConfirm, "Confirm new password", "account-confirm-password")}
+        <div className="sm:col-span-3 space-y-2">
+          <p className="text-[10px] text-muted-foreground">
+            At least 8 characters, with a number or a symbol.
+          </p>
+          {(problem || mismatch) && (
+            <p role="alert" className="text-[11px] text-destructive">
+              {problem ?? mismatch}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="text-[11px] text-destructive">
+              {error}
+            </p>
+          )}
+          {saved && (
+            <p className="flex items-center gap-1.5 text-[11px] text-emerald-700">
+              <Check className="h-3.5 w-3.5" /> {saved}
+            </p>
+          )}
+          <Button type="submit" size="sm" className="text-xs" disabled={!ready}>
+            <KeyRound className="h-3.5 w-3.5" />
+            {busy ? "Updating…" : "Update password"}
+          </Button>
+        </div>
+      </form>
+    </section>
   );
 }
 
@@ -321,7 +457,10 @@ function Toggle({
   onChange: (next: boolean) => void;
 }) {
   return (
-    <label htmlFor={id} className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-2">
+    <label
+      htmlFor={id}
+      className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-2"
+    >
       <input
         id={id}
         type="checkbox"

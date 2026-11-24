@@ -34,7 +34,7 @@ export type WorkosResult<T> = { ok: true; data: T } | { ok: false; error: string
 
 async function call<T>(
   path: string,
-  init: { method: "GET" | "POST"; body?: unknown },
+  init: { method: "GET" | "POST" | "PUT"; body?: unknown },
 ): Promise<WorkosResult<T>> {
   const key = apiKey();
   if (!key) return { ok: false, error: "WorkOS is not configured (WORKOS_API_KEY is missing)." };
@@ -50,7 +50,11 @@ async function call<T>(
     };
     if (init.body !== undefined) request.body = JSON.stringify(init.body);
 
-    const response = await fetch(`${WORKOS_API}${path}`, { ...request, signal: AbortSignal.timeout(15_000), redirect: "manual" });
+    const response = await fetch(`${WORKOS_API}${path}`, {
+      ...request,
+      signal: AbortSignal.timeout(15_000),
+      redirect: "manual",
+    });
 
     const text = await response.text();
     const parsed: unknown = text ? JSON.parse(text) : {};
@@ -87,10 +91,10 @@ export async function inviteAdmin(
 ): Promise<WorkosResult<{ id: string; user_id?: string; token?: string }>> {
   const body: Record<string, string> = { email };
   if (organizationId) body["organization_id"] = organizationId;
-  return call<{ id: string; user_id?: string; token?: string }>(
-    "/user_management/invitations",
-    { method: "POST", body },
-  );
+  return call<{ id: string; user_id?: string; token?: string }>("/user_management/invitations", {
+    method: "POST",
+    body,
+  });
 }
 
 /** Accept link the portal can show when the invitation email is not enough. */
@@ -99,7 +103,9 @@ export function invitationUrl(token: string | undefined): string | null {
 }
 
 /** Drops a pending invitation (used when a test invite has to be cleaned up). */
-export async function revokeInvitation(invitationId: string): Promise<WorkosResult<{ id: string }>> {
+export async function revokeInvitation(
+  invitationId: string,
+): Promise<WorkosResult<{ id: string }>> {
   return call<{ id: string }>(`/user_management/invitations/${invitationId}/revoke`, {
     method: "POST",
   });
@@ -109,12 +115,74 @@ export async function revokeInvitation(invitationId: string): Promise<WorkosResu
 export async function authenticatePassword(email: string, password: string) {
   const clientId = env("WORKOS_CLIENT_ID");
   if (!clientId) return { ok: false as const, error: "Sign-in is not configured." };
-  return call<{ user: { id: string; email: string; email_verified: boolean } }>("/user_management/authenticate", {
-    method: "POST", body: { client_id: clientId, client_secret: apiKey(), grant_type: "password", email, password },
+  return call<{ user: { id: string; email: string; email_verified: boolean } }>(
+    "/user_management/authenticate",
+    {
+      method: "POST",
+      body: {
+        client_id: clientId,
+        client_secret: apiKey(),
+        grant_type: "password",
+        email,
+        password,
+      },
+    },
+  );
+}
+
+/**
+ * Headless account creation, with the password set immediately.
+ *
+ * `email_verified: true` is deliberate: WorkOS then sends no verification or
+ * invitation email, so the church admin hands the credential slip over by SMS
+ * or Messenger instead of the member receiving a foreign `api.workos.com` link
+ * that breaks the church's white-label.
+ */
+export async function createHeadlessWorkosUser(params: {
+  email: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+}): Promise<WorkosResult<{ id: string; email: string }>> {
+  return call<{ id: string; email: string }>("/user_management/users", {
+    method: "POST",
+    body: {
+      email: params.email.trim().toLowerCase(),
+      password: params.password,
+      first_name: params.firstName.trim(),
+      last_name: params.lastName.trim(),
+      email_verified: true,
+    },
   });
+}
+
+/**
+ * Sets a new password on an existing identity.
+ *
+ * A property omitted from this request is left unchanged, so only `password`
+ * travels: an admin reset never blanks the person's name or email. WorkOS sends
+ * no reset email from here, which is the whole point — the admin hands the new
+ * password over in person or by message.
+ */
+export async function updateHeadlessWorkosPassword(
+  workosUserId: string,
+  newPassword: string,
+): Promise<WorkosResult<{ id: string }>> {
+  return call<{ id: string }>(`/user_management/users/${encodeURIComponent(workosUserId)}`, {
+    method: "PUT",
+    body: { password: newPassword },
+  }) as Promise<WorkosResult<{ id: string }>>;
 }
 
 /** Locate an existing verified identity; never create a second WorkOS account. */
 export async function findWorkosStaff(email: string) {
-  return call<{ data: { id: string; email: string; email_verified: boolean; first_name?: string; last_name?: string }[] }>(`/user_management/users?email=${encodeURIComponent(email)}`, { method: 'GET' });
+  return call<{
+    data: {
+      id: string;
+      email: string;
+      email_verified: boolean;
+      first_name?: string;
+      last_name?: string;
+    }[];
+  }>(`/user_management/users?email=${encodeURIComponent(email)}`, { method: "GET" });
 }

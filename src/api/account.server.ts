@@ -45,6 +45,18 @@ accountApi.post("/save", async (c) => {
   return c.json(await saveAccountProfile(data));
 });
 
+/** A signed-in person changes their own password. Verification is server-side. */
+accountApi.post("/change-password", async (c) => {
+  const data = z
+    .object({
+      currentPassword: z.string().min(1, "Enter your current password."),
+      newPassword: z.string().min(1, "Enter a new password."),
+    })
+    .parse(await readBody(c));
+  const { changeOwnPassword } = await import("@/features/access-provisioning/provisioning.server");
+  return c.json(await changeOwnPassword(data.currentPassword, data.newPassword));
+});
+
 /** The audit trail: console staff see every church, a user only their own. */
 accountApi.post("/audit", async (c) => {
   const data = churchIdInput.parse((await readBody(c)) ?? {});
