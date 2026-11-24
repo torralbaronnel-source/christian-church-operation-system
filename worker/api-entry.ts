@@ -1,12 +1,102 @@
 import apiApp from "../src/api/app";
 import { runWithRequest } from "@tanstack/react-start/server";
 
-// Cloudflare Worker entry for the CCOS API (`ccos-api`).
-// It serves the same Hono app the app used to serve in-process, so there is one
-// set of endpoints and one set of business logic. The framework import below is
-// aliased at bundle time to worker/runtime-shim.ts, which holds the request.
+// Cloudflare Worker entry for `ccos-api`.
+//
+// It answers two things on one host, which matters for a church portal:
+//   /api/*  -> the Hono app, the same one the app used to serve in-process;
+//   anything else -> the church portal's pages, fetched from the published app.
+//
+// Serving both from the same address is what lets `<church>.coss.life` work
+// without adding every church as its own hosting domain: the wildcard DNS
+// record sends every church host to this worker, the worker hands back the app,
+// and the app reads the address to know which church it is on.
+const DEFAULT_APP_ORIGIN = "https://coss.life";
+
+/** Headers worth passing to the app host; the rest belong to the church's visitor. */
+const FORWARDED_HEADERS = ["accept", "accept-language", "user-agent", "if-none-match"];
+
+/** Headers worth handing back; a decoded body must not keep a stale encoding. */
+const RETURNED_HEADERS = [
+  "content-type",
+  "content-language",
+  "cache-control",
+  "etag",
+  "last-modified",
+];
+
+/**
+ * Fetch a page from the app host, trying once more when the edge-to-origin
+ * handshake fails. A single 525 is a momentary connection problem, not a broken
+ * portal, and a visitor should not be shown an error page for one.
+ */
+async function fetchApp(
+  appOrigin: string,
+  url: URL,
+  method: string,
+  headers: Headers,
+): Promise<Response> {
+  const target = `${appOrigin}${url.pathname}${url.search}`;
+  const init: RequestInit = { method, headers, redirect: "follow" };
+  const first = await fetch(target, init);
+  if (first.status < 520 || first.status > 527) return first;
+  return fetch(target, init);
+}
+
 export default {
-  fetch(request: Request, env: Record<string, unknown>, ctx: ExecutionContext) {
-    return runWithRequest(request, () => apiApp.fetch(request, env, ctx));
+  async fetch(request: Request, env: Record<string, unknown>, ctx: ExecutionContext) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+      return runWithRequest(request, () => apiApp.fetch(request, env, ctx));
+    }
+
+    const appOrigin = String(env.APP_ORIGIN ?? DEFAULT_APP_ORIGIN).replace(/\/+$/, "");
+
+    // Fetching our own app address from here would loop: the app host answers it.
+    if (url.origin === appOrigin) {
+      return new Response("This worker serves the API and the church portal, not pages on its own address.", {
+        status: 404,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new Response("Method not allowed.", {
+        status: 405,
+        headers: { allow: "GET, HEAD", "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+
+    const forwarded = new Headers();
+    for (const name of FORWARDED_HEADERS) {
+      const value = request.headers.get(name);
+      if (value) forwarded.set(name, value);
+    }
+    // The app's own host does not recognise a church address, so the church the
+    // visitor is on travels in the header the app already reads first. Without
+    // it the server renders the plain "enter your church" sign-in form.
+    forwarded.set("x-forwarded-host", url.host);
+    forwarded.set("x-forwarded-proto", url.protocol.replace(":", ""));
+
+    let upstream: Response;
+    try {
+      upstream = await fetchApp(appOrigin, url, request.method, forwarded);
+    } catch {
+      return new Response("The church portal is temporarily unavailable. Try again shortly.", {
+        status: 502,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+
+    const headers = new Headers();
+    for (const name of RETURNED_HEADERS) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    // A portal on a church's own address must never be cached as the app's own.
+    headers.set("vary", "host");
+
+    return new Response(upstream.body, { status: upstream.status, headers });
   },
 };
