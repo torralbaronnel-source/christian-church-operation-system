@@ -38,7 +38,10 @@ export function PortalSession({ children }: { children: ReactNode }) {
   if (!data || (!data.authenticated && !data.developer && !demo && pathname !== "/")) return null;
   // Older cached or incomplete responses must not reach the church shell.
   if (data.authenticated && (!user?.church || !user.permissions)) return <div role="alert" className="grid min-h-screen place-items-center bg-background text-sm text-destructive">Your church session is incomplete. Please sign in again.</div>;
-  const resource = pathname.startsWith("/members") ? "membership" : pathname.startsWith("/ministries") ? "ministries" : pathname === "/" ? "dashboard" : pathname.slice(1).split("/")[0] ?? "dashboard";
+  // Branding is part of a church's settings: the server guard checks the
+  // "settings" permission, so the page must not look for a "branding" module
+  // or grant that no role holds — that mismatch is what showed "Access restricted".
+  const resource = pathname.startsWith("/members") ? "membership" : pathname.startsWith("/ministries") ? "ministries" : pathname.startsWith("/branding") ? "settings" : pathname === "/" ? "dashboard" : pathname.slice(1).split("/")[0] ?? "dashboard";
   const denied = data.authenticated && !user?.permissions?.[resource === "finance" ? `finance.${section}` : resource]?.["read"];
   // A module the developer console left off is closed to every role, the
   // Platform Owner included, even when the address is typed directly.

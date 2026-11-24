@@ -55,6 +55,9 @@ const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[]
 const linkModules: Partial<Record<FixedRoute, string>> = {
   "/members": "membership",
   "/support": "support",
+  // Branding is part of a church's settings, which is the permission the server
+  // guard checks, so the link must not look for a "branding" grant that no role holds.
+  "/branding": "settings",
 };
 
 function Navigation({

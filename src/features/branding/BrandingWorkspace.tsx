@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Check, Loader2, Upload } from "lucide-react";
 import { PageHeader } from "@/components/AppShell";
@@ -42,6 +43,7 @@ const fieldClass =
  */
 export function BrandingWorkspace() {
   const auth = useAuth();
+  const queryClient = useQueryClient();
   const churchId = auth.authenticated ? auth.user.church.id : undefined;
   const [tab, setTab] = useState<Tab>("assets");
   const [draft, setDraft] = useState<BrandingDraft | undefined>(undefined);
@@ -85,6 +87,9 @@ export function BrandingWorkspace() {
     }
     setSaved(result.data);
     setDraft(toDraft(result.data));
+    // The portal repaints from the signed-in response, so it has to be re-read after a
+    // save; without this the new colours only appeared after a full page reload.
+    await queryClient.invalidateQueries({ queryKey: ["auth-session"] });
     setNotice("Saved. Your church portal and welcome page now use these brand settings.");
   }
 
