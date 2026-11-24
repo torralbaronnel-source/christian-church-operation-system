@@ -38,7 +38,7 @@ type FixedRoute = "/" | "/events" | "/attendance" | "/members" | "/certificates"
 
 const systemLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
   { to: "/branding", label: "Church branding", icon: Palette },
-  { to: "/users-roles", label: "Users & Roles", icon: ShieldCheck },
+  { to: "/users-roles", label: "User Management", icon: ShieldCheck },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 

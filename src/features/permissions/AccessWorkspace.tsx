@@ -580,10 +580,74 @@ function PersonEditor({
   );
 }
 
+/** Read-only grid: which role holds which permissions on each module. */
+function PermissionDirectory({
+  roles,
+  resources,
+}: {
+  roles: AccessRole[];
+  resources: AccessResource[];
+}) {
+  const modules = resourceOptions(resources);
+  if (!roles.length)
+    return (
+      <p className="rounded-md border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
+        No church roles configured yet.
+      </p>
+    );
+  return (
+    <div className="space-y-2">
+      <div className="overflow-x-auto rounded-md border bg-card">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-[10px] uppercase tracking-wide text-muted-foreground">
+              <th className="min-w-40 px-3 py-2 text-left font-medium">Module</th>
+              {roles.map((role) => (
+                <th key={role.id} className="border-l px-2 py-2 text-left font-medium">
+                  {role.name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {modules.map((module) => (
+              <tr key={module.id} className="border-t">
+                <td className="px-3 py-2">{module.name}</td>
+                {roles.map((role) => {
+                  const marks = permissionActions.filter((action) =>
+                    role.grants.some(
+                      (grant) =>
+                        accessKey(grant.resource, grant.action) === accessKey(module.id, action),
+                    ),
+                  );
+                  return (
+                    <td
+                      key={role.id}
+                      className="border-l px-2 py-2 font-mono text-muted-foreground"
+                      title={marks.length ? marks.join(", ") : "No access"}
+                    >
+                      {marks.length
+                        ? marks.map((action) => action.charAt(0).toUpperCase()).join(" ")
+                        : "—"}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        R = read · W = write · D = delete. A dash means the role has no access to that module.
+      </p>
+    </div>
+  );
+}
+
 export function AccessWorkspace({ churchId, personId }: { churchId: string; personId?: string }) {
   const query = useQuery(accessQuery(churchId));
   const cache = useQueryClient();
-  const [tab, setTab] = useState("roles");
+  const [tab, setTab] = useState("users");
   const [editingRole, setEditingRole] = useState<AccessRole | null>(null);
   const [editingPerson, setEditingPerson] = useState<AccessPerson | null>(null);
   const [adding, setAdding] = useState(false);
@@ -617,23 +681,26 @@ export function AccessWorkspace({ churchId, personId }: { churchId: string; pers
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList>
-              <TabsTrigger value="roles">
-                <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
-                Roles · {data.roles.length}
-              </TabsTrigger>
               <TabsTrigger value="users">
                 <UsersRound className="mr-1.5 h-3.5 w-3.5" />
                 Users · {data.people.length}
               </TabsTrigger>
+              <TabsTrigger value="roles">
+                <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
+                Roles · {data.roles.length}
+              </TabsTrigger>
+              <TabsTrigger value="permissions">Permissions</TabsTrigger>
             </TabsList>
           </Tabs>
-          <Button size="sm" onClick={() => setAdding(true)}>
-            <Plus className="h-4 w-4" />
-            Add role
-          </Button>
+          {tab === "roles" && (
+            <Button size="sm" onClick={() => setAdding(true)}>
+              <Plus className="h-4 w-4" />
+              Add role
+            </Button>
+          )}
         </div>
       )}
-      {!personId && (
+      {!personId && tab === "users" && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card px-4 py-3">
           <div className="min-w-0">
             <p className="text-xs font-semibold">Portal access for a church member</p>
@@ -689,7 +756,7 @@ export function AccessWorkspace({ churchId, personId }: { churchId: string; pers
             </p>
           )}
         </div>
-      ) : (
+      ) : tab === "users" ? (
         <div className="divide-y rounded-md border bg-card">
           {data.people.length ? (
             data.people.map((person) => (
@@ -717,6 +784,8 @@ export function AccessWorkspace({ churchId, personId }: { churchId: string; pers
             </p>
           )}
         </div>
+      ) : (
+        <PermissionDirectory roles={data.roles} resources={data.resources ?? []} />
       )}
       <ProvisionMemberDialog
         churchId={churchId}
