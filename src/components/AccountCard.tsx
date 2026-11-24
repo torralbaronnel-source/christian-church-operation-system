@@ -1,0 +1,224 @@
+import { useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { Camera, ChevronUp, ImageOff, Loader2, LogOut, Settings } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  accountCard,
+  displayTitle,
+  profileInitials,
+  validateAvatarFile,
+  type AccountProfile,
+} from "@/features/account/account-directory";
+import { removeAccountAvatarFn, uploadAccountAvatarFn } from "@/features/account/account.functions";
+
+// The account card pinned to the bottom of the sidebar.
+//
+// It shows who is signed in, opens a menu upward with the photo, settings and
+// sign-out actions, and never signs anybody out on a stray click: only the
+// sign-out row does that.
+//
+// The card also works in the collapsed icon rail, where the photo itself is the
+// trigger, and inside the mobile drawer, where the rows are touch sized.
+
+/** Read a picked file as base64 so it can travel inside the request body. */
+function readPhoto(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("That photo could not be read. Choose another file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function AccountCard({
+  profile,
+  collapsed = false,
+  signedIn = false,
+  onNavigate,
+  onSignOut,
+  onProfileSaved,
+}: {
+  profile: AccountProfile | undefined;
+  collapsed?: boolean;
+  signedIn?: boolean;
+  onNavigate?: (() => void) | undefined;
+  onSignOut: () => void;
+  onProfileSaved?: ((profile: AccountProfile) => void) | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const fileInput = useRef<HTMLInputElement | null>(null);
+
+  const card = profile
+    ? accountCard(profile)
+    : { name: "Your account", title: "Signed in", initials: profileInitials({ fullName: "" }), avatarUrl: null };
+  const photo = photoFailed ? null : card.avatarUrl;
+
+  async function upload(chosen: File) {
+    setProblem(null);
+    const firstProblem = validateAvatarFile({ type: chosen.type, size: chosen.size });
+    if (firstProblem) {
+      setProblem(firstProblem);
+      return;
+    }
+    setBusy(true);
+    try {
+      const raw = await readPhoto(chosen);
+      const dataBase64 = raw.includes(",") ? raw.slice(raw.indexOf(",") + 1) : raw;
+      const result = await uploadAccountAvatarFn({
+        data: { fileName: chosen.name, contentType: chosen.type, dataBase64 },
+      });
+      if (!result.ok) {
+        setProblem(result.error);
+        return;
+      }
+      setPhotoFailed(false);
+      onProfileSaved?.(result.data);
+      setOpen(false);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Could not save your photo. Try again in a moment.");
+    } finally {
+      setBusy(false);
+      if (fileInput.current) fileInput.current.value = "";
+    }
+  }
+
+  async function remove() {
+    setProblem(null);
+    setBusy(true);
+    try {
+      const result = await removeAccountAvatarFn();
+      if (!result.ok) {
+        setProblem(result.error);
+        return;
+      }
+      setPhotoFailed(false);
+      onProfileSaved?.(result.data);
+      setOpen(false);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Could not remove your photo. Try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      {problem && (
+        <p role="status" className="mb-1 rounded-md bg-destructive/10 px-2 py-1 text-[10px] leading-tight text-destructive">
+          {problem}
+        </p>
+      )}
+      <DropdownMenu open={open} onOpenChange={setOpen}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            title={collapsed ? `${card.name} — profile, settings and sign out` : undefined}
+            aria-label={`${card.name} — profile, settings and sign out`}
+            className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-sidebar-accent ${
+              collapsed ? "justify-center" : ""
+            }`}
+          >
+            <span className="relative grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary text-[10px] font-semibold text-secondary-foreground">
+              {photo ? (
+                <img
+                  src={photo}
+                  alt=""
+                  className="h-8 w-8 object-cover"
+                  onError={() => setPhotoFailed(true)}
+                />
+              ) : (
+                card.initials
+              )}
+              {busy && (
+                <span className="absolute inset-0 grid place-items-center rounded-full bg-background/70">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                </span>
+              )}
+            </span>
+            {!collapsed && (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-medium">{card.name}</span>
+                <span className="block truncate text-[10px] text-muted-foreground">
+                  {profile ? displayTitle(profile) : card.title}
+                </span>
+              </span>
+            )}
+            {!collapsed && <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align={collapsed ? "center" : "start"} sideOffset={8} className="w-60">
+          <div className="flex items-center gap-2 px-2 py-1.5">
+            <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary text-[10px] font-semibold text-secondary-foreground">
+              {photo ? <img src={photo} alt="" className="h-8 w-8 object-cover" onError={() => setPhotoFailed(true)} /> : card.initials}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-semibold">{card.name}</span>
+              <span className="block truncate text-[10px] text-muted-foreground">{card.title}</span>
+            </span>
+          </div>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            disabled={busy}
+            onSelect={(event) => {
+              // Keep the menu open so the upload's progress and any refusal are
+              // visible right where the action started.
+              event.preventDefault();
+              fileInput.current?.click();
+            }}
+          >
+            <Camera className="mr-2 h-3.5 w-3.5" />
+            Change profile picture
+          </DropdownMenuItem>
+          {card.avatarUrl && (
+            <DropdownMenuItem
+              disabled={busy}
+              onSelect={(event) => {
+                event.preventDefault();
+                void remove();
+              }}
+            >
+              <ImageOff className="mr-2 h-3.5 w-3.5" />
+              Remove picture
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem asChild>
+            <Link to="/settings" onClick={onNavigate} className="cursor-pointer">
+              <Settings className="mr-2 h-3.5 w-3.5" />
+              Account settings
+            </Link>
+          </DropdownMenuItem>
+          {signedIn && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onSignOut}>
+                <LogOut className="mr-2 h-3.5 w-3.5" />
+                Sign out
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        aria-label="Choose a profile picture"
+        className="hidden"
+        onChange={(event) => {
+          const chosen = event.target.files?.[0];
+          if (chosen) void upload(chosen);
+        }}
+      />
+    </div>
+  );
+}

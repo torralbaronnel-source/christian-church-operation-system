@@ -45,6 +45,28 @@ accountApi.post("/save", async (c) => {
   return c.json(await saveAccountProfile(data));
 });
 
+/**
+ * The signed-in person's own photo, sent as base64 because the picker reads it
+ * in the browser. The bytes are sniffed on the server, so a renamed executable
+ * is refused before it reaches the bucket.
+ */
+accountApi.post("/avatar/upload", async (c) => {
+  const data = z
+    .object({
+      fileName: z.string().max(200).optional(),
+      contentType: z.string().max(120).optional(),
+      dataBase64: z.string().min(1, "Choose a photo to upload."),
+    })
+    .parse((await readBody(c)) ?? {});
+  const { saveAccountAvatar } = await import("@/features/account/account.server");
+  return c.json(await saveAccountAvatar(data));
+});
+
+accountApi.post("/avatar/remove", async (c) => {
+  const { removeAccountAvatar } = await import("@/features/account/account.server");
+  return c.json(await removeAccountAvatar());
+});
+
 /** A signed-in person changes their own password. Verification is server-side. */
 accountApi.post("/change-password", async (c) => {
   const data = z

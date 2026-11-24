@@ -19,15 +19,15 @@ import {
   Users,
   Wallet,
   X,
-  LogOut,
   type LucideIcon,
 } from "lucide-react";
+import { AccountCard } from "@/components/AccountCard";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ministryDirectory } from "@/lib/ministry-directory";
 import { financeSections } from "@/lib/finance-sections";
 import { visibleMemberViewLinks } from "@/features/membership/membership-directory";
-import { accountCard, displayTitle, profileInitials, type AccountProfile } from "@/features/account/account-directory";
+import { profileInitials, type AccountProfile } from "@/features/account/account-directory";
 import { getAccountProfileFn } from "@/features/account/account.functions";
 import { useActiveChurch } from "@/lib/active-church";
 import { useChurchTerminology } from "@/lib/terminology";
@@ -376,8 +376,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const card = profile ? accountCard(profile) : { name: "Your account", title: "Signed in", initials: "?" };
-  const subTitle = profile ? displayTitle(profile) : "Signed in";
   const churchLabel = auth.authenticated ? auth.user.church.name : profile?.churchName?.trim() || "Your Church";
   const currentMinistry = ministryDirectory.find((ministry) => pathname === `/ministries/${ministry.id}`);
   const currentLabel = currentMinistry?.name ??
@@ -423,23 +421,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           onToggleUserManagement={() => setUserManagementOpen((open) => !open)}
         />
         <div className="border-t border-sidebar-border p-2">
-          <Link
-            to="/settings"
-            title={collapsed ? `${card.name} — settings` : `Open settings for ${card.name}`}
-            className={`flex items-center gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-sidebar-accent ${collapsed ? "justify-center" : ""}`}
-          >
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-secondary text-[10px] font-semibold text-secondary-foreground">
-              {profileInitials({ fullName: profile?.fullName ?? "" })}
-            </span>
-            {!collapsed && (
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-medium">{card.name}</span>
-                <span className="block truncate text-[10px] text-muted-foreground">{subTitle}</span>
-              </span>
-            )}
-            {!collapsed && <Settings className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-          </Link>
-          {auth.authenticated && <Button variant="ghost" size={collapsed ? "icon" : "sm"} onClick={() => void logout()} title="Sign out" aria-label="Sign out" className="mt-1 w-full justify-start text-xs"><LogOut className="h-3.5 w-3.5" />{!collapsed && "Sign out"}</Button>}
+          <AccountCard
+            profile={profile}
+            collapsed={collapsed}
+            signedIn={auth.authenticated}
+            onSignOut={() => void logout()}
+            onProfileSaved={setProfile}
+          />
         </div>
       </aside>
 
@@ -476,21 +464,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                   onNavigate={() => setMobileOpen(false)}
                 />
                 <div className="border-t border-border p-2">
-                  <Link
-                    to="/settings"
-                    onClick={() => setMobileOpen(false)}
-                    className="flex items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-accent"
-                  >
-                    <span className="grid h-7 w-7 place-items-center rounded-full bg-secondary text-[10px] font-semibold text-secondary-foreground">
-                      {profileInitials({ fullName: profile?.fullName ?? "" })}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-medium">{card.name}</span>
-                      <span className="block truncate text-[10px] text-muted-foreground">{subTitle}</span>
-                    </span>
-                    <Settings className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  </Link>
-                  {auth.authenticated && <Button variant="ghost" onClick={() => void logout()} className="mt-1 w-full justify-start"><LogOut />Sign out</Button>}
+                  <AccountCard
+                    profile={profile}
+                    signedIn={auth.authenticated}
+                    onNavigate={() => setMobileOpen(false)}
+                    onSignOut={() => {
+                      setMobileOpen(false);
+                      void logout();
+                    }}
+                    onProfileSaved={setProfile}
+                  />
                 </div>
               </SheetContent>
             </Sheet>
@@ -499,8 +482,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             <ChurchSwitcher />
           </div>
           <Link to="/settings" className="shrink-0" title="Account settings">
-            <span className="grid h-7 w-7 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
-              {profileInitials({ fullName: profile?.fullName ?? "" })}
+            <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
+              {profile?.avatarUrl ? (
+                <img src={profile.avatarUrl} alt="" className="h-7 w-7 object-cover" />
+              ) : (
+                profileInitials({ fullName: profile?.fullName ?? "" })
+              )}
             </span>
           </Link>
         </header>

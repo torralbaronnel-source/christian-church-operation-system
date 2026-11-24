@@ -146,6 +146,9 @@ export const people = sqliteTable(
     fullName: text("full_name").notNull(),
     email: text("email").notNull(),
     title: text("title"),
+    // Public address of the person's profile photo in R2. Null means the
+    // screens fall back to their initials.
+    avatarUrl: text("avatar_url"),
     roleSlug: text("role_slug").notNull().default("member"),
     status: text("status").notNull().default("active"), // active | invited | suspended
     phone: text("phone"),
@@ -606,6 +609,8 @@ export const churchMembers = sqliteTable(
 
     // Name and identity
     title: text("title"), // Ptr., Elder, Deacon, Bro., Sis.
+    // Mirrors the account card's photo so the directory and check-in show it.
+    avatarUrl: text("avatar_url"),
     firstName: text("first_name").notNull(),
     lastName: text("last_name").notNull(),
     email: text("email"),
@@ -830,6 +835,7 @@ export const accountProfiles = sqliteTable("account_profiles", {
   email: text("email"),
   phone: text("phone"),
   churchName: text("church_name"),
+  avatarUrl: text("avatar_url"),
   density: text("density").notNull().default("comfortable"),
   landingPath: text("landing_path").notNull().default("/"),
   sidebarCollapsed: integer("sidebar_collapsed", { mode: "boolean" }).notNull().default(false),

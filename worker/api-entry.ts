@@ -1,4 +1,5 @@
 import apiApp from "../src/api/app";
+import { bindBucket, getObject, type ObjectBucket } from "../src/lib/storage.server";
 import { runWithRequest } from "@tanstack/react-start/server";
 
 // Cloudflare Worker entry for `ccos-api`.
@@ -12,6 +13,45 @@ import { runWithRequest } from "@tanstack/react-start/server";
 // record sends every church host to this worker, the worker hands back the app,
 // and the app reads the address to know which church it is on.
 const DEFAULT_APP_ORIGIN = "https://coss.life";
+
+// Uploaded files keep their own host: the wildcard route that gives every church
+// its address also covers it, so without this branch a profile photo would be
+// answered with the app's pages instead of the picture.
+const FILES_HOST_PREFIX = "files.";
+
+/** Hand back one stored file, straight from the bucket. */
+async function serveStoredFile(request: Request, url: URL): Promise<Response> {
+  const notFound = () =>
+    new Response("That file is not in the church's storage.", {
+      status: 404,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+
+  const key = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+  if (!key || key.endsWith("/")) return notFound();
+
+  let object: Awaited<ReturnType<typeof getObject>>;
+  try {
+    object = await getObject(key);
+  } catch {
+    return new Response("The file could not be read just now. Try again shortly.", {
+      status: 502,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+  }
+  if (!object) return notFound();
+
+  const headers = new Headers({
+    "content-type": object.contentType,
+    // A stored file never changes under its own key, so it can be kept for good.
+    "cache-control": "public, max-age=31536000, immutable",
+    "x-content-type-options": "nosniff",
+  });
+  if (object.etag) headers.set("etag", object.etag);
+
+  // A HEAD reply carries the headers but no body.
+  return new Response(request.method === "HEAD" ? null : object.body, { status: 200, headers });
+}
 
 /** Headers worth passing to the app host; the rest belong to the church's visitor. */
 const FORWARDED_HEADERS = ["accept", "accept-language", "user-agent", "if-none-match"];
@@ -46,6 +86,21 @@ async function fetchApp(
 export default {
   async fetch(request: Request, env: Record<string, unknown>, ctx: ExecutionContext) {
     const url = new URL(request.url);
+
+    // The bucket is bound to this worker, so uploads and downloads need no key
+    // pair and cannot expire. Bindings are fixed for the isolate, so this is a
+    // cheap assignment on every request.
+    bindBucket((env as { FILES?: ObjectBucket }).FILES ?? null);
+
+    if (url.hostname.startsWith(FILES_HOST_PREFIX)) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return new Response("Method not allowed.", {
+          status: 405,
+          headers: { allow: "GET, HEAD", "content-type": "text/plain; charset=utf-8" },
+        });
+      }
+      return serveStoredFile(request, url);
+    }
 
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
       return runWithRequest(request, () => apiApp.fetch(request, env, ctx));

@@ -15,6 +15,8 @@ form.set(
         main_module: "api.js",
         compatibility_date: "2026-11-24",
         compatibility_flags: ["nodejs_compat"],
+        // The bucket is bound directly, so stored files need no key pair.
+        bindings: [{ type: "r2_bucket", name: "FILES", bucket_name: "ccos-storage" }],
       }),
     ],
     { type: "application/json" },

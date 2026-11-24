@@ -1,10 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { accountProfiles, churches, people } from "@/lib/schema";
+import { accountProfiles, churchMembers, churches, people } from "@/lib/schema";
 import { requestIdentity } from "@/lib/auth-session.server";
 import { sameOrigin } from "@/lib/auth-directory";
 import { getRequest } from "@tanstack/react-start/server";
 import { writeAudit } from "@/features/audit-log/audit.server";
+import { putObject, publicObjectUrl, storageKey } from "@/lib/storage.server";
+import { avatarFolder, sniffImageType, validateAvatarFile } from "./account-directory";
 import {
   emptyProfile,
   normalizeAccountDraft,
@@ -39,6 +41,7 @@ function toProfile(row: typeof accountProfiles.$inferSelect): AccountProfile {
     email: row.email,
     phone: row.phone,
     churchName: row.churchName,
+    avatarUrl: row.avatarUrl,
     density,
     landingPath: row.landingPath,
     sidebarCollapsed: row.sidebarCollapsed,
@@ -136,6 +139,128 @@ export async function saveAccountProfile(draft: AccountDraft): Promise<AccountRe
     return { ok: true, data: after };
   } catch (error) {
     return fail(error, "Could not save your account details. Try again.");
+  }
+}
+
+/** The church's slug, which names its folder inside the photo bucket. */
+async function churchSlugFor(churchId: string | undefined): Promise<string> {
+  if (!churchId) return "platform";
+  const db = await getDb();
+  const rows = await db.select({ slug: churches.slug }).from(churches).where(eq(churches.id, churchId)).limit(1);
+  return rows[0]?.slug ?? "unassigned";
+}
+
+/** Decode what the browser sent, trusting nothing about the result yet. */
+function decodePhoto(value: string): Uint8Array | null {
+  const data = value.replace(/^data:[^;]+;base64,/, "").trim();
+  if (!data) return null;
+  try {
+    const binary = atob(data);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+/** A storage problem is a setup problem, so it gets its own plain sentence. */
+function photoStorageProblem(error: unknown): { ok: false; error: string } {
+  return { ok: false, error: "Photo storage is not ready yet. Ask your platform administrator to finish the storage setup." };
+}
+
+export type AvatarUpload = {
+  fileName?: string | undefined;
+  contentType?: string | undefined;
+  dataBase64: string;
+};
+
+/**
+ * Save the signed-in person's own photo.
+ *
+ * The church slug comes from the session, never from the request, so one church
+ * can never write into another church's folder. The bytes decide the file type.
+ */
+export async function saveAccountAvatar(input: AvatarUpload): Promise<AccountResult<AccountProfile>> {
+  const identity = await requestIdentity();
+  if (!identity.session && !identity.developer) throw new Error("Sign in required.");
+  if (!sameOrigin(getRequest())) throw new Error("Same-origin request required.");
+
+  const bytes = decodePhoto(input.dataBase64 ?? "");
+  if (!bytes) return { ok: false, error: "Choose a photo to upload." };
+  const contentType = sniffImageType(bytes);
+  if (!contentType) return { ok: false, error: "Choose a PNG, JPG or WebP photo." };
+  const problem = validateAvatarFile({ type: contentType, size: bytes.byteLength });
+  if (problem) return { ok: false, error: problem };
+
+  try {
+    const slug = await churchSlugFor(identity.session?.person.churchId);
+    const key = storageKey(avatarFolder(slug), input.fileName ?? "profile-photo");
+    await putObject(key, bytes, contentType);
+    const avatarUrl = publicObjectUrl(key);
+
+    const db = await getDb();
+    const before = await getAccountProfile();
+    await db.update(accountProfiles).set({ avatarUrl }).where(eq(accountProfiles.id, before.id));
+    if (identity.session) {
+      const person = identity.session.person;
+      await db.update(people).set({ avatarUrl }).where(eq(people.id, person.id));
+      if (person.email) {
+        await db
+          .update(churchMembers)
+          .set({ avatarUrl })
+          .where(and(eq(churchMembers.churchId, person.churchId), eq(churchMembers.email, person.email)));
+      }
+    }
+    await writeAudit({
+      action: "update",
+      entity: "account_profile",
+      entityId: before.id,
+      churchId: identity.session?.church.id,
+      actor: identity.session?.person.id ?? "platform-admin",
+      summary: `Updated the profile picture for ${before.fullName || "a signed-in user"}`,
+      before: { avatarUrl: before.avatarUrl },
+      after: { avatarUrl },
+    }).catch(() => undefined);
+    return { ok: true, data: await getAccountProfile() };
+  } catch (error) {
+    if (/storage|R2_|public url/i.test(error instanceof Error ? error.message : String(error))) return photoStorageProblem(error);
+    return fail(error, "Could not save your photo. Try again in a moment.");
+  }
+}
+
+/** Take the photo away again, so the card falls back to initials. */
+export async function removeAccountAvatar(): Promise<AccountResult<AccountProfile>> {
+  const identity = await requestIdentity();
+  if (!identity.session && !identity.developer) throw new Error("Sign in required.");
+  if (!sameOrigin(getRequest())) throw new Error("Same-origin request required.");
+  try {
+    const db = await getDb();
+    const before = await getAccountProfile();
+    await db.update(accountProfiles).set({ avatarUrl: null }).where(eq(accountProfiles.id, before.id));
+    if (identity.session) {
+      const person = identity.session.person;
+      await db.update(people).set({ avatarUrl: null }).where(eq(people.id, person.id));
+      if (person.email) {
+        await db
+          .update(churchMembers)
+          .set({ avatarUrl: null })
+          .where(and(eq(churchMembers.churchId, person.churchId), eq(churchMembers.email, person.email)));
+      }
+    }
+    await writeAudit({
+      action: "update",
+      entity: "account_profile",
+      entityId: before.id,
+      churchId: identity.session?.church.id,
+      actor: identity.session?.person.id ?? "platform-admin",
+      summary: `Removed the profile picture for ${before.fullName || "a signed-in user"}`,
+      before: { avatarUrl: before.avatarUrl },
+      after: { avatarUrl: null },
+    }).catch(() => undefined);
+    return { ok: true, data: await getAccountProfile() };
+  } catch (error) {
+    return fail(error, "Could not remove your photo. Try again in a moment.");
   }
 }
 

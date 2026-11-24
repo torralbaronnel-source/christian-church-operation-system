@@ -30,6 +30,8 @@ export type AccountProfile = {
   email: string | null;
   phone: string | null;
   churchName: string | null;
+  /** Public address of the profile photo; null means "show initials". */
+  avatarUrl: string | null;
   density: AccountDensity;
   landingPath: string;
   sidebarCollapsed: boolean;
@@ -55,6 +57,7 @@ export const emptyProfile: AccountProfile = {
   email: null,
   phone: null,
   churchName: null,
+  avatarUrl: null,
   density: "comfortable",
   landingPath: "/",
   sidebarCollapsed: false,
@@ -123,10 +126,78 @@ export function accountCard(profile: AccountProfile): {
   name: string;
   title: string;
   initials: string;
+  avatarUrl: string | null;
 } {
   return {
     name: displayName(profile),
     title: displayTitle(profile),
     initials: profileInitials(profile),
+    avatarUrl: profile.avatarUrl,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Profile pictures.
+//
+// One folder per church keeps a church's photos together and makes the bucket
+// easy to read by hand:
+//   COSS profile picture/<church-slug>/<file>
+// The rules below are pure, so the picker can refuse a file before it travels.
+
+/** The bucket folder that holds every church's profile pictures. */
+export const avatarRootFolder = "COSS profile picture";
+
+/** Photos above this size are refused before they are sent. */
+export const avatarMaxBytes = 2 * 1024 * 1024;
+
+export const avatarContentTypes: readonly string[] = ["image/jpeg", "image/png", "image/webp"];
+
+/** The folder a church's photos live in, e.g. "COSS profile picture/gnccc". */
+export function avatarFolder(churchSlug: string): string {
+  const slug =
+    churchSlug
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "unassigned";
+  return `${avatarRootFolder}/${slug}`;
+}
+
+/** First problem with a chosen photo, or undefined when it may be uploaded. */
+export function validateAvatarFile(file: { type?: string | undefined; size: number }): string | undefined {
+  const type = (file.type ?? "").toLowerCase();
+  if (!avatarContentTypes.includes(type)) return "Choose a PNG, JPG or WebP photo.";
+  if (file.size <= 0) return "That file is empty. Choose a photo.";
+  if (file.size > avatarMaxBytes) return "Keep the photo under 2 MB.";
+  return undefined;
+}
+
+/** The image type the first bytes prove, or null when they prove nothing.
+ * The browser's word is never trusted: an executable renamed to .jpg is
+ * refused here, before it can be stored under a public address. */
+export function sniffImageType(bytes: Uint8Array): "image/jpeg" | "image/png" | "image/webp" | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a
+  )
+    return "image/png";
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  )
+    return "image/webp";
+  return null;
 }

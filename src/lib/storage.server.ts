@@ -32,12 +32,40 @@ export function storageConfig(): StorageConfig {
 
 /** True when the upload settings are present, so the UI can explain itself. */
 export function storageConfigured(): boolean {
+  if (boundBucket) return true;
   try {
     storageConfig();
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * The worker's own handle on the bucket, when one is bound to it.
+ *
+ * A binding needs no key pair and never expires, so it is preferred whenever it
+ * is present; the signed S3 calls stay as the fallback for every other place
+ * this module runs (the app server, scripts and tests).
+ */
+export type ObjectBucket = {
+  put: (
+    key: string,
+    value: Uint8Array,
+    options?: { httpMetadata?: { contentType?: string } },
+  ) => Promise<unknown>;
+  get: (key: string) => Promise<{
+    arrayBuffer: () => Promise<ArrayBuffer>;
+    httpMetadata?: { contentType?: string };
+    httpEtag?: string;
+  } | null>;
+};
+
+let boundBucket: ObjectBucket | null = null;
+
+/** Hand this module the worker's bucket binding. */
+export function bindBucket(bucket: ObjectBucket | null): void {
+  boundBucket = bucket;
 }
 
 const encoder = new TextEncoder();
@@ -84,6 +112,10 @@ export function storageKey(prefix: string, fileName: string): string {
 
 /** SigV4 PUT of one object, signed for the `auto` R2 region. */
 export async function putObject(key: string, body: Uint8Array, contentType: string): Promise<void> {
+  if (boundBucket) {
+    await boundBucket.put(key, body, { httpMetadata: { contentType } });
+    return;
+  }
   const config = storageConfig();
   const host = new URL(config.endpoint).host;
   const now = new Date();
@@ -134,11 +166,78 @@ export async function putObject(key: string, body: Uint8Array, contentType: stri
   }
 }
 
+/** SigV4 GET of one object. Returns null when the object does not exist. */
+export async function getObject(
+  key: string,
+): Promise<{ body: ArrayBuffer; contentType: string; etag: string | null } | null> {
+  if (boundBucket) {
+    const stored = await boundBucket.get(key);
+    if (!stored) return null;
+    return {
+      body: await stored.arrayBuffer(),
+      contentType: stored.httpMetadata?.contentType ?? "application/octet-stream",
+      etag: stored.httpEtag ?? null,
+    };
+  }
+  const config = storageConfig();
+  const host = new URL(config.endpoint).host;
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const payloadHash = await sha256Hex(new Uint8Array(0));
+
+  const headers: Record<string, string> = {
+    host,
+    "x-amz-content-sha256": payloadHash,
+    "x-amz-date": amzDate,
+  };
+  const signedHeaders = Object.keys(headers).sort();
+  const canonicalHeaders = signedHeaders.map((name) => `${name}:${headers[name]}\n`).join("");
+  const canonicalRequest = [
+    "GET",
+    canonicalPath(config.bucket, key),
+    "",
+    canonicalHeaders,
+    signedHeaders.join(";"),
+    payloadHash,
+  ].join("\n");
+
+  const scope = `${dateStamp}/auto/s3/aws4_request`;
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    scope,
+    await sha256Hex(canonicalRequest),
+  ].join("\n");
+
+  const signature = [...(await hmac(await signingKey(config.secretAccessKey, dateStamp, "auto", "s3"), stringToSign))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  const response = await fetch(`${config.endpoint}${canonicalPath(config.bucket, key)}`, {
+    method: "GET",
+    headers: {
+      ...headers,
+      authorization: `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope}, SignedHeaders=${signedHeaders.join(";")}, Signature=${signature}`,
+    },
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Storage read failed (${response.status}). ${detail.slice(0, 160)}`.trim());
+  }
+  return {
+    body: await response.arrayBuffer(),
+    contentType: response.headers.get("content-type") ?? "application/octet-stream",
+    etag: response.headers.get("etag"),
+  };
+}
+
 /** The URL a browser can use for the stored object. */
 export function publicObjectUrl(key: string): string {
-  const config = storageConfig();
-  if (!config.publicUrl) {
+  const publicUrl = (process.env["R2_PUBLIC_URL"]?.trim() ?? "").replace(/\/+$/, "");
+  if (!publicUrl) {
     throw new Error("R2_PUBLIC_URL is not set, so uploaded files have no public address. Add the bucket's public URL.");
   }
-  return `${config.publicUrl}/${key.split("/").map(encodeSegment).join("/")}`;
+  return `${publicUrl}/${key.split("/").map(encodeSegment).join("/")}`;
 }

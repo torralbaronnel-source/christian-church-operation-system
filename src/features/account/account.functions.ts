@@ -23,3 +23,19 @@ export const listAuditEntriesFn = (input?: { data?: ChurchRef }) =>
 export const listEntityAuditFn = (input: {
   data: { entityId: string; churchId?: string | null };
 }) => apiRequest<AuditEntry[]>("/api/account/audit-entity", { method: "POST", body: input.data });
+
+/** Send the chosen photo as base64; the server decides the type from its bytes. */
+export const uploadAccountAvatarFn = (input: {
+  data: { fileName: string; contentType: string; dataBase64: string };
+}) =>
+  apiRequest<AccountResult<AccountProfile>>("/api/account/avatar/upload", {
+    method: "POST",
+    body: input.data,
+  });
+
+/** Remove the photo and fall back to initials. */
+export const removeAccountAvatarFn = () =>
+  apiRequest<AccountResult<AccountProfile>>("/api/account/avatar/remove", {
+    method: "POST",
+    body: {},
+  });
