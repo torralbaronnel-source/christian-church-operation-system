@@ -56,7 +56,7 @@ export const sectionBlurbs: Record<DevSection, string> = {
   people: "Admins, pastors, staff and volunteers across every church — roles and status only.",
   tickets: "Every ticket raised by a church, with public replies and internal staff notes.",
   domains: "Free subdomains, custom domains and the DNS records each church must publish.",
-  themes: "White-label each church: logo, favicon, colours and portal identity.",
+  themes: "White-label each church, audit every brand, and manage the platform's own identity.",
   audit: "Every change made in this console, with before and after snapshots.",
 };
 

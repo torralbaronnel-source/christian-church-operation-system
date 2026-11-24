@@ -8,6 +8,7 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -58,6 +59,12 @@ export const churches = sqliteTable(
     tagline: text("tagline"),
     terminologyConfig: text("terminology_config"), // JSON: the church's own wording
     memberCardConfig: text("member_card_config"), // JSON: digital pass extras
+    // Platform governance. The console may lock a church's branding, so the
+    // church's own admins cannot repaint a template the platform set.
+    brandingLocked: integer("branding_locked").notNull().default(0),
+    appliedPresetId: text("applied_preset_id").default("custom"),
+    contrastAuditScore: real("contrast_audit_score").default(100),
+    lastBrandingAuditAt: text("last_branding_audit_at"),
     enabledModules: text("enabled_modules").notNull(),
     status: text("status").notNull().default("active"),
     // Automatic domain state. `hostnameId` is the provider's own id for the
@@ -85,8 +92,41 @@ export const churches = sqliteTable(
     index("churches_status_lookup_idx").on(table.status, table.customDomain),
     // Branding is read on every signed-in request to paint the shell.
     index("churches_branding_lookup_idx").on(table.id, table.status, table.primaryColor, table.sidebarStyle),
+    // The governance list filters by lock state and preset, so that trio is indexed.
+    index("churches_branding_governance_idx").on(table.brandingLocked, table.appliedPresetId, table.status),
   ],
 );
+
+/**
+ * The platform's own identity — one row, keyed `platform_master`.
+ *
+ * Unlike `churches`, this is not a tenant: it is the SaaS product itself. The
+ * console owns the name, the logos, the "Powered by" watermark policy and the
+ * console's own theme, and every church inherits that decision.
+ */
+export const platformSettings = sqliteTable("platform_settings", {
+  id: text("id").primaryKey().default("platform_master"),
+  platformName: text("platform_name").notNull().default("CCOS"),
+  tagline: text("tagline"),
+  companyName: text("company_name"),
+  supportEmail: text("support_email"),
+  publicUrl: text("public_url"),
+  logoLightUrl: text("logo_light_url"),
+  logoDarkUrl: text("logo_dark_url"),
+  logoIconUrl: text("logo_icon_url"),
+  faviconUrl: text("favicon_url"),
+  ogImageUrl: text("og_image_url"),
+  // 'forced_visible' | 'tenant_toggleable' | 'forced_hidden'
+  watermarkPolicy: text("watermark_policy").notNull().default("tenant_toggleable"),
+  watermarkCustomText: text("watermark_custom_text"),
+  watermarkLinkUrl: text("watermark_link_url"),
+  // 'slate' | 'cyber' | 'nord' | 'high_contrast'
+  adminConsoleTheme: text("admin_console_theme").notNull().default("slate"),
+  adminDensity: text("admin_density").notNull().default("standard"),
+  ...timestamps,
+});
+
+export type PlatformSettingsRow = typeof platformSettings.$inferSelect;
 
 /**
  * People records managed from the platform `/dev` People Desk.

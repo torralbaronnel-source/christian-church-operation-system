@@ -29,6 +29,15 @@ export async function saveBranding(churchId: string | null | undefined, draft: B
   const db = await getDb();
   const [before] = await db.select().from(churches).where(eq(churches.id, access.churchId));
   if (!before) return { ok: false, error: "That church no longer exists." };
+  // The platform may lock a tenant's brand so a template it set cannot be
+  // repainted locally. Refusing here is the enforcement — a greyed-out button
+  // in the browser is only advice.
+  if (before.brandingLocked === 1) {
+    return {
+      ok: false,
+      error: "Your church's branding is locked by the platform. Ask platform support to unlock it.",
+    };
+  }
   try {
     const terminology = normalizeTerminology(draft.terminology);
     const [saved] = await db
@@ -83,6 +92,11 @@ export async function uploadBrandImage(
   dataBase64: string,
 ): Promise<{ url: string; key: string }> {
   const access = await requirePortalAccess(churchId, "settings", "write");
+  const db = await getDb();
+  const [row] = await db.select({ locked: churches.brandingLocked }).from(churches).where(eq(churches.id, access.churchId));
+  // A locked brand cannot gain new files either: a fresh logo would repaint the
+  // portal just as much as a new colour would.
+  if ((row?.locked ?? 0) === 1) throw new Error("Your church's branding is locked by the platform. Ask platform support to unlock it.");
   if (!imageTypes.includes(contentType)) throw new Error(`Unsupported file type: ${contentType}. Use a PNG, JPG, SVG, WebP or ICO image.`);
   const bytes = Uint8Array.from(atob(dataBase64), (char) => char.charCodeAt(0));
   if (!bytes.length) throw new Error("The selected file is empty.");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { apiApp } from "@/api/app";
-import { runWithRequest } from "@tanstack/react-start/server";
+import { runWithRequest } from "../../worker/runtime-shim";
 
 // Guards for the worker contract described in docs/hono-migration-plan.md §8.
 // Two rules decide whether a browser can show the real reason a call failed,

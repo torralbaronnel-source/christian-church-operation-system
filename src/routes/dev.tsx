@@ -12,8 +12,8 @@ import {
   ChurchesSection,
   DomainsSection,
   OverviewSection,
-  ThemesSection,
 } from "@/components/dev/DevSections";
+import { DevBrandingStudio } from "@/features/platform-branding/DevBrandingStudio";
 import { InviteAdminDialog, ProvisionWizard } from "@/components/dev/ProvisionWizard";
 import {
   devSearchSchema,
@@ -318,13 +318,7 @@ function DevConsole() {
       )}
 
       {section === "themes" && (
-        <ThemesSection
-          readOnly={!canWrite}
-          churches={churches}
-          selectedId={search.church}
-          onSelect={(churchId) => patchSearch({ church: churchId })}
-          onUpdate={updateChurch}
-        />
+        <DevBrandingStudio readOnly={!canWrite} churches={churches} />
       )}
 
       <ChurchDetail
