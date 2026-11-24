@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
+import { apiUrl } from "./api-base";
 import type { AuthState, ChurchBrand } from "./auth-directory";
 import { parsePortalAuthState } from "./auth-directory";
 
@@ -37,7 +38,7 @@ export const useAuth = () => useContext(AuthContext);
 export async function authRequest<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api/auth/${path}`, { credentials: "same-origin", ...init, headers: sessionHeaders(init) });
+    response = await fetch(apiUrl(`/api/auth/${path}`), { credentials: "include", ...init, headers: sessionHeaders(init) });
   } catch {
     throw new Error("Could not reach the server. Check your connection and try again.");
   }
@@ -88,4 +89,13 @@ export const authQuery = queryOptions({
 export const churchBrandQuery = (slug: string) => queryOptions({ queryKey: ["church-brand", slug], queryFn: () => authRequest<ChurchBrand>(`churches/${encodeURIComponent(slug)}`), retry: false });
 
 /** The church whose own address this is, or null on the platform's own host. */
-export const domainChurchQuery = queryOptions({ queryKey: ["domain-church"], queryFn: () => authRequest<ChurchBrand | null>("domain"), retry: false });
+export const domainChurchQuery = queryOptions({
+  queryKey: ["domain-church"],
+  // The browser's own address is sent along: the API runs on another host, so
+  // the worker cannot see which church address the visitor is on.
+  queryFn: () =>
+    authRequest<ChurchBrand | null>(
+      `domain?host=${encodeURIComponent(typeof window === "undefined" ? "" : window.location.hostname)}`,
+    ),
+  retry: false,
+});

@@ -1,85 +1,55 @@
-import { createServerFn } from "@tanstack/react-start";
-import { z } from "zod";
-import { requirePortalAccess } from "@/lib/auth-session.server";
-import {
-  createChurchTicket,
-  listAllTickets,
-  listChurchTickets,
-  replyAsStaff,
-  replyToOwnTicket,
-  updateTicket,
-  type SupportResult,
-} from "./support.server";
-import {
-  staffReplySchema,
-  ticketDraftSchema,
-  ticketPriorities,
-  ticketStatuses,
-  type TicketRecord,
-} from "./support-directory";
+﻿import { apiRequest } from "@/lib/api-client";
+import type { SupportResult } from "./support.server";
+import type { TicketDraft, TicketRecord } from "./support-directory";
 
-// Client-callable server functions for the ticket desk.
+// Client-callable functions for the ticket desk, travelling to `ccos-api`.
 //
-// Shape validation lives here; tenancy and permissions live in
-// support.server.ts and in the shared portal guard. A church function NEVER
-// returns an internal note — the console helper is the only one that does.
+// The exported names, argument shapes and return types are unchanged, so the
+// portal page and the console panel needed no edit. A church request only ever
+// calls the church endpoints; the staff ones have their own routes, and only
+// those ever return an internal note.
 
-const churchInput = z.object({ churchId: z.string().optional() });
+type ChurchRef = { churchId?: string | null | undefined };
 
-export const listChurchTicketsFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.parse(data ?? {}))
-  .handler(async ({ data }): Promise<TicketRecord[]> => {
-    const access = await requirePortalAccess(data.churchId, "support", "read");
-    return listChurchTickets(access.churchId);
+export const listChurchTicketsFn = (input?: { data?: ChurchRef }) =>
+  apiRequest<TicketRecord[]>("/api/support/list", { method: "POST", body: input?.data ?? {} });
+
+export const createChurchTicketFn = (input: {
+  data: { draft: TicketDraft; churchId?: string | null | undefined };
+}) =>
+  apiRequest<SupportResult<TicketRecord>>("/api/support/create", {
+    method: "POST",
+    body: input.data,
   });
 
-export const createChurchTicketFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) =>
-    churchInput.extend({ draft: ticketDraftSchema }).parse(data),
-  )
-  .handler(async ({ data }): Promise<SupportResult<TicketRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "support", "create");
-    return createChurchTicket(data.draft, access.churchId);
+export const replyToOwnTicketFn = (input: {
+  data: { ticketId: string; message: string; churchId?: string | null | undefined };
+}) =>
+  apiRequest<SupportResult<TicketRecord>>("/api/support/reply", {
+    method: "POST",
+    body: input.data,
   });
 
-export const replyToOwnTicketFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) =>
-    churchInput
-      .extend({ ticketId: z.string().min(1), message: z.string().trim().min(1).max(4000) })
-      .parse(data),
-  )
-  .handler(async ({ data }): Promise<SupportResult<TicketRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "support", "write");
-    return replyToOwnTicket(data.ticketId, data.message, access.churchId);
+export const listAllTicketsFn = (_input?: { data?: Record<string, never> }) =>
+  apiRequest<TicketRecord[]>("/api/support/queue", { method: "POST", body: {} });
+
+export const updateTicketFn = (input: {
+  data: {
+    id: string;
+    status?: TicketRecord["status"] | undefined;
+    priority?: TicketRecord["priority"] | undefined;
+    assignedStaffId?: string | null | undefined;
+  };
+}) =>
+  apiRequest<SupportResult<TicketRecord>>("/api/support/update", {
+    method: "POST",
+    body: input.data,
   });
 
-export const listAllTicketsFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => z.object({}).parse(data ?? {}))
-  .handler(async (): Promise<TicketRecord[]> => listAllTickets());
-
-export const updateTicketFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) =>
-    z
-      .object({
-        id: z.string().min(1),
-        status: z.enum(ticketStatuses).optional(),
-        priority: z.enum(ticketPriorities).optional(),
-        assignedStaffId: z.string().nullable().optional(),
-      })
-      .parse(data),
-  )
-  .handler(async ({ data }): Promise<SupportResult<TicketRecord>> =>
-    updateTicket(data.id, {
-      ...(data.status ? { status: data.status } : {}),
-      ...(data.priority ? { priority: data.priority } : {}),
-      ...(data.assignedStaffId !== undefined ? { assignedStaffId: data.assignedStaffId } : {}),
-    }),
-  );
-
-export const replyAsStaffFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) =>
-    z.object({ id: z.string().min(1), reply: staffReplySchema }).parse(data),
-  )
-  .handler(async ({ data }): Promise<SupportResult<TicketRecord>> =>
-    replyAsStaff(data.id, data.reply.message, data.reply.internal),
-  );
+export const replyAsStaffFn = (input: {
+  data: { id: string; reply: { message: string; internal: boolean } };
+}) =>
+  apiRequest<SupportResult<TicketRecord>>("/api/support/staff-reply", {
+    method: "POST",
+    body: input.data,
+  });

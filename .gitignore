@@ -25,6 +25,8 @@ dist-ssr
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
+# The bundled ccos-api worker output (worker/dist) is built, never committed
+worker/dist/
 
 # Editor directories and files
 .vscode/*

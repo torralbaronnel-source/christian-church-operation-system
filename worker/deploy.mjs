@@ -1,0 +1,18 @@
+// One command to ship the API: bundle the worker, upload it, bind its secrets.
+import { execFileSync } from "node:child_process";
+
+execFileSync(
+  process.platform === "win32" ? "npx.cmd" : "npx",
+  [
+    "--no-install", "esbuild", "worker/api-entry.ts",
+    "--bundle", "--format=esm", "--platform=node", "--target=es2022",
+    "--conditions=browser",
+    "--alias:@libsql/client=@libsql/client/web",
+    "--alias:@tanstack/react-start/server=./worker/runtime-shim.ts",
+    "--external:node:*",
+    "--outfile=worker/dist/api.js",
+  ],
+  { stdio: "inherit" },
+);
+execFileSync(process.execPath, ["worker/upload.mjs"], { stdio: "inherit" });
+execFileSync(process.execPath, ["worker/secrets.mjs"], { stdio: "inherit" });

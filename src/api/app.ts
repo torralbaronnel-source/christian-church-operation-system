@@ -1,23 +1,92 @@
-import { Hono } from "hono";
+﻿import { Hono } from "hono";
 import { checkHealth } from "@/lib/health.server";
+import { brandingApi } from "./branding.server";
+import { platformDomain } from "@/lib/platform-domain";
 import { accessApi } from "./access.server";
 import { platformAuthApi } from "./platform-auth.server";
 import { authApi } from "./auth.server";
 import { guardApi } from "./guards.server";
+import { membershipApi } from "./membership.server";
+import { householdsApi } from "./households.server";
+import { peopleApi } from "./people.server";
+import { eventsApi } from "./events.server";
+import { certificatesApi } from "./certificates.server";
+import { financeApi } from "./finance.server";
+import { transfersApi } from "./transfers.server";
+import { supportApi } from "./support.server";
+import { landingPageApi } from "./landing-page.server";
+import { pastoralApi } from "./pastoral-care.server";
+import { accountApi, rolesApi } from "./account.server";
+import { platformApi } from "./platform.server";
 
 // The CCOS API: one modular Hono app that owns all REST endpoints.
-// TanStack Start routes hand their requests here, so business logic lives
-// in a single place (see the approved architecture: Hono → Drizzle → Turso).
+// It runs inside the app (TanStack Start routes hand requests here) and as the
+// `ccos-api` worker, so business logic lives in a single place
+// (see the approved architecture: Hono â†’ Drizzle â†’ Turso).
 export const apiApp = new Hono().basePath("/api");
+
+// The app calls this API from another address (the worker), so every reply
+// names the calling site, including the church address it was made on.
+apiApp.use("*", async (c, next) => {
+  const request = c.req.raw;
+  const origin = request.headers.get("origin");
+  if (origin) {
+    c.header("Access-Control-Allow-Origin", origin);
+    c.header("Vary", "Origin");
+    c.header("Access-Control-Allow-Credentials", "true");
+    c.header(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, X-CCOS-Session, X-CCOS-Actor, X-CCOS-Host",
+    );
+    c.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+  }
+  if (request.method === "OPTIONS") return c.body(null, 204);
+  await next();
+  return undefined;
+});
 apiApp.route("/churches", accessApi);
 apiApp.route("/auth", authApi);
 apiApp.route("/platform-auth", platformAuthApi);
 apiApp.route("/guards", guardApi);
+apiApp.route("/branding", brandingApi);
+apiApp.route("/membership", membershipApi);
+apiApp.route("/households", householdsApi);
+apiApp.route("/people", peopleApi);
+apiApp.route("/events", eventsApi);
+apiApp.route("/certificates", certificatesApi);
+apiApp.route("/finance", financeApi);
+apiApp.route("/transfers", transfersApi);
+apiApp.route("/support", supportApi);
+apiApp.route("/landing-page", landingPageApi);
+apiApp.route("/pastoral-care", pastoralApi);
+apiApp.route("/account", accountApi);
+apiApp.route("/roles", rolesApi);
+apiApp.route("/platform", platformApi);
 
-// GET /api/health — reports the API and database status.
+// GET /api/health â€” reports the API and database status.
 apiApp.get("/health", async (c) => {
   const health = await checkHealth();
-  return c.json(health, health.status === "ok" ? 200 : 503);
+  return c.json({ ...health, domain: platformDomain() }, health.status === "ok" ? 200 : 503);
+});
+
+// GET /api/turso-status â€” connectivity check: lists the tables in Turso.
+// It lives here rather than in an app route so the worker serves it too.
+apiApp.get("/turso-status", async (c) => {
+  const rawUrl = process.env["URL_DATABASE"] ?? "";
+  const host = rawUrl.replace(/^(libsql|https?|wss?):\/\//, "").split("/")[0] ?? "";
+  try {
+    const { getTurso } = await import("@/lib/turso.server");
+    const rs = await getTurso().execute(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream%' ORDER BY name",
+    );
+    return c.json({ ok: true, url: host, tables: rs.rows.map((r) => String(r["name"])) }, 200);
+  } catch (err) {
+    console.error("Turso connection failed:", err);
+    return c.json(
+      { ok: false, url: host, tables: [], error: "Could not reach the database." },
+      502,
+    );
+  }
 });
 
 // No API route ever leaks an HTML crash page: the client always gets JSON,

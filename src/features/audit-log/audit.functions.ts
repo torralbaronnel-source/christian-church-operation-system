@@ -1,27 +1,16 @@
-import { createServerFn } from "@tanstack/react-start";
-import { z } from "zod";
-import { listAuditEntries } from "./audit.server";
+import { apiRequest } from "@/lib/api-client";
 import type { AuditEntry } from "./audit-directory";
-import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
-import { getCookie } from "@tanstack/react-start/server";
-import { requirePortalAccess } from "@/lib/auth-session.server";
 
-// Client-callable wrapper for the audit trail. Read-only by design.
+// Client-callable wrapers for the audit trail, travelling to `ccos-api`.
+//
+// Read-only by design. The console sees every church, a signed-in user sees
+// only their own — the worker decides which from the two session cookies.
 
-export const listAuditEntriesFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) =>
-    z.object({ churchId: z.string().min(1).nullish() }).catch({ churchId: undefined }).parse(data ?? {}),
-  )
-  .handler(async ({ data }): Promise<AuditEntry[]> => { if (await getDevStaff(getCookie(devCookieName))) return listAuditEntries(300, data.churchId); const access = await requirePortalAccess(data.churchId, "users-roles", "read"); return listAuditEntries(300, access.churchId); });
+type ChurchRef = { churchId?: string | null | undefined };
 
-export const listEntityAuditFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) =>
-    z
-      .object({ entityId: z.string().min(1), churchId: z.string().min(1).nullish() })
-      .parse(data),
-  )
-  .handler(async ({ data }): Promise<AuditEntry[]> => {
-    const access = await requirePortalAccess(data.churchId, "users-roles", "read"); data.churchId = access.churchId;
-    const all = await listAuditEntries(500, data.churchId);
-    return all.filter((entry) => entry.entityId === data.entityId);
-  });
+export const listAuditEntriesFn = (input?: { data?: ChurchRef }) =>
+  apiRequest<AuditEntry[]>("/api/account/audit", { method: "POST", body: input?.data ?? {} });
+
+export const listEntityAuditFn = (input: {
+  data: { entityId: string; churchId?: string | null };
+}) => apiRequest<AuditEntry[]>("/api/account/audit-entity", { method: "POST", body: input.data });

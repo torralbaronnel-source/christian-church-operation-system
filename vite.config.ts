@@ -21,6 +21,10 @@ export default defineConfig({
       "import.meta.env.VITE_PLATFORM_DOMAIN": JSON.stringify(
         process.env["PLATFORM_DOMAIN"] ?? process.env["VITE_PLATFORM_DOMAIN"] ?? "nextlevelpanel.site",
       ),
+      // The API runs as the ccos-api worker; the browser calls that host.
+      "import.meta.env.VITE_API_BASE": JSON.stringify(
+        process.env["API_BASE"] ?? process.env["VITE_API_BASE"] ?? "https://ccos-api.torralbaronnel.workers.dev",
+      ),
     },
   },
 });

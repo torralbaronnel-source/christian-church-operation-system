@@ -1,72 +1,44 @@
-import { createServerFn } from "@tanstack/react-start";
-import { z } from "zod";
-import { requirePortalAccess } from "@/lib/auth-session.server";
-import {
-  createMilestone,
-  deleteMilestone,
-  issueCertificate,
-  listMilestones,
-  milestonesForMember,
-  type CertificatesResult,
-  type MilestoneWithMember,
-} from "./certificates.server";
-import type { MilestoneRecord } from "./certificates-directory";
-import { normalizeMilestoneKind } from "./certificates-directory";
+import { apiRequest } from "@/lib/api-client";
+import type { MilestoneDraft, MilestoneRecord } from "./certificates-directory";
+import type { CertificatesResult, MilestoneWithMember } from "./certificates.server";
 
-// Client-callable server functions for spiritual milestones and certificates.
-// They validate the shape of the input only; the tenant scoping, the journey
-// rules and the permissions live in certificates.server.ts and the shared
-// portal guard, so a hidden button can never reach another church's records.
+// Client-callable milestone and certificate functions.
+//
+// They travel to the `ccos-api` worker now, so the app holds no certificate
+// endpoint. Names, argument shapes and return types are unchanged, so no screen
+// needed an edit; the tenant is still decided inside `certificates.server.ts`
+// from the session cookie.
 
-const churchInput = z.object({ churchId: z.string().optional() });
+type ChurchRef = { churchId?: string | null | undefined };
 
-const draftSchema = z.object({
-  kind: z.string().min(1, "Choose the milestone."),
-  occurredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date this happened."),
-  officiant: z.string().optional(),
-  location: z.string().optional(),
-  witness: z.string().optional(),
-  notes: z.string().optional(),
-});
-
-export const listMilestonesFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.parse(data ?? {}))
-  .handler(async ({ data }): Promise<MilestoneWithMember[]> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "read");
-    return listMilestones(access.churchId);
+export const listMilestonesFn = (input?: { data?: ChurchRef }) =>
+  apiRequest<MilestoneWithMember[]>("/api/certificates/list", {
+    method: "POST",
+    body: input?.data ?? {},
   });
 
-export const milestonesForMemberFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.extend({ memberId: z.string().min(1) }).parse(data))
-  .handler(async ({ data }): Promise<MilestoneRecord[]> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "read");
-    return milestonesForMember(data.memberId, access.churchId);
+export const milestonesForMemberFn = (input: { data: { memberId: string } & ChurchRef }) =>
+  apiRequest<MilestoneRecord[]>("/api/certificates/for-member", {
+    method: "POST",
+    body: input.data,
   });
 
-export const createMilestoneFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.extend({ memberId: z.string().min(1), draft: draftSchema }).parse(data))
-  .handler(async ({ data }): Promise<CertificatesResult<MilestoneRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "write");
-    return createMilestone(
-      data.memberId,
-      { ...data.draft, kind: normalizeMilestoneKind(data.draft.kind) },
-      access.churchId,
-    );
+export const createMilestoneFn = (input: {
+  data: { memberId: string; draft: MilestoneDraft } & ChurchRef;
+}) =>
+  apiRequest<CertificatesResult<MilestoneRecord>>("/api/certificates/create", {
+    method: "POST",
+    body: input.data,
   });
 
-export const issueCertificateFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.extend({ id: z.string().min(1) }).parse(data))
-  .handler(async ({ data }): Promise<CertificatesResult<MilestoneRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "write");
-    return issueCertificate(data.id, access.churchId);
+export const issueCertificateFn = (input: { data: { id: string } & ChurchRef }) =>
+  apiRequest<CertificatesResult<MilestoneRecord>>("/api/certificates/issue", {
+    method: "POST",
+    body: input.data,
   });
 
-export const deleteMilestoneFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.extend({ id: z.string().min(1) }).parse(data))
-  .handler(async ({ data }): Promise<{ ok: boolean; error?: string; warning?: string }> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "delete");
-    const result = await deleteMilestone(data.id, access.churchId);
-    return result.ok
-      ? { ok: true, ...(result.warning ? { warning: result.warning } : {}) }
-      : { ok: false, error: result.error };
+export const deleteMilestoneFn = (input: { data: { id: string } & ChurchRef }) =>
+  apiRequest<{ ok: boolean; error?: string; warning?: string }>("/api/certificates/delete", {
+    method: "POST",
+    body: input.data,
   });

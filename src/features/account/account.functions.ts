@@ -1,27 +1,25 @@
-import { createServerFn } from "@tanstack/react-start";
-import { z } from "zod";
-import { getAccountProfile, saveAccountProfile, type AccountResult } from "./account.server";
-import type { AccountProfile } from "./account-directory";
+﻿import { apiRequest } from "@/lib/api-client";
+import type { AccountDraft, AccountProfile } from "./account-directory";
+import type { AccountResult } from "./account.server";
+import type { AuditEntry } from "@/features/audit-log/audit-directory";
 
-// Public (client-callable) server functions for the account area. Input is
-// validated here; saving and the audit entry stay in account.server.ts.
+// Client-callable account, audit and developer-console functions, travelling to
+// `ccos-api`. Same names and shapes as before, so no screen changed.
 
-const draftSchema = z.object({
-  fullName: z.string(),
-  jobTitle: z.string().nullable().optional(),
-  email: z.string().nullable().optional(),
-  phone: z.string().nullable().optional(),
-  churchName: z.string().nullable().optional(),
-  density: z.enum(["comfortable", "compact"]),
-  landingPath: z.string().min(1),
-  sidebarCollapsed: z.boolean(),
-  clock24h: z.boolean(),
-});
+type ChurchRef = { churchId?: string | null | undefined };
 
-export const getAccountProfileFn = createServerFn({ method: "GET" }).handler(
-  async (): Promise<AccountProfile> => getAccountProfile(),
-);
+export const getAccountProfileFn = (input?: { data?: ChurchRef }) =>
+  apiRequest<AccountProfile>("/api/account/read", { method: "POST", body: input?.data ?? {} });
 
-export const saveAccountProfileFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => draftSchema.parse(data))
-  .handler(async ({ data }): Promise<AccountResult<AccountProfile>> => saveAccountProfile(data));
+export const saveAccountProfileFn = (input: { data: AccountDraft & ChurchRef }) =>
+  apiRequest<AccountResult<AccountProfile>>("/api/account/save", {
+    method: "POST",
+    body: input.data,
+  });
+
+export const listAuditEntriesFn = (input?: { data?: ChurchRef }) =>
+  apiRequest<AuditEntry[]>("/api/account/audit", { method: "POST", body: input?.data ?? {} });
+
+export const listEntityAuditFn = (input: {
+  data: { entityId: string; churchId?: string | null };
+}) => apiRequest<AuditEntry[]>("/api/account/audit-entity", { method: "POST", body: input.data });

@@ -27,9 +27,6 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SupportRouteImport } from './routes/support'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as UsersRolesRouteImport } from './routes/users-roles'
-import { Route as ApiSplatRouteImport } from './routes/api/$'
-import { Route as ApiHealthRouteImport } from './routes/api/health'
-import { Route as ApiTursoStatusRouteImport } from './routes/api/turso-status'
 import { Route as MinistriesMinistryIdRouteImport } from './routes/ministries_.$ministryId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -122,21 +119,6 @@ const UsersRolesRoute = UsersRolesRouteImport.update({
   path: '/users-roles',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiSplatRoute = ApiSplatRouteImport.update({
-  id: '/api/$',
-  path: '/api/$',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiHealthRoute = ApiHealthRouteImport.update({
-  id: '/api/health',
-  path: '/api/health',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiTursoStatusRoute = ApiTursoStatusRouteImport.update({
-  id: '/api/turso-status',
-  path: '/api/turso-status',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const MinistriesMinistryIdRoute = MinistriesMinistryIdRouteImport.update({
   id: '/ministries_/$ministryId',
   path: '/ministries/$ministryId',
@@ -162,9 +144,6 @@ export interface FileRoutesByFullPath {
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
-  '/api/$': typeof ApiSplatRoute
-  '/api/health': typeof ApiHealthRoute
-  '/api/turso-status': typeof ApiTursoStatusRoute
   '/ministries/$ministryId': typeof MinistriesMinistryIdRoute
 }
 export interface FileRoutesByTo {
@@ -186,9 +165,6 @@ export interface FileRoutesByTo {
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
-  '/api/$': typeof ApiSplatRoute
-  '/api/health': typeof ApiHealthRoute
-  '/api/turso-status': typeof ApiTursoStatusRoute
   '/ministries/$ministryId': typeof MinistriesMinistryIdRoute
 }
 export interface FileRoutesById {
@@ -211,9 +187,6 @@ export interface FileRoutesById {
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
-  '/api/$': typeof ApiSplatRoute
-  '/api/health': typeof ApiHealthRoute
-  '/api/turso-status': typeof ApiTursoStatusRoute
   '/ministries_/$ministryId': typeof MinistriesMinistryIdRoute
 }
 export interface FileRouteTypes {
@@ -237,9 +210,6 @@ export interface FileRouteTypes {
     | '/support'
     | '/terms'
     | '/users-roles'
-    | '/api/$'
-    | '/api/health'
-    | '/api/turso-status'
     | '/ministries/$ministryId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -261,9 +231,6 @@ export interface FileRouteTypes {
     | '/support'
     | '/terms'
     | '/users-roles'
-    | '/api/$'
-    | '/api/health'
-    | '/api/turso-status'
     | '/ministries/$ministryId'
   id:
     | '__root__'
@@ -285,9 +252,6 @@ export interface FileRouteTypes {
     | '/support'
     | '/terms'
     | '/users-roles'
-    | '/api/$'
-    | '/api/health'
-    | '/api/turso-status'
     | '/ministries_/$ministryId'
   fileRoutesById: FileRoutesById
 }
@@ -310,9 +274,6 @@ export interface RootRouteChildren {
   SupportRoute: typeof SupportRoute
   TermsRoute: typeof TermsRoute
   UsersRolesRoute: typeof UsersRolesRoute
-  ApiSplatRoute: typeof ApiSplatRoute
-  ApiHealthRoute: typeof ApiHealthRoute
-  ApiTursoStatusRoute: typeof ApiTursoStatusRoute
   MinistriesMinistryIdRoute: typeof MinistriesMinistryIdRoute
 }
 
@@ -444,27 +405,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UsersRolesRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/$': {
-      id: '/api/$'
-      path: '/api/$'
-      fullPath: '/api/$'
-      preLoaderRoute: typeof ApiSplatRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/health': {
-      id: '/api/health'
-      path: '/api/health'
-      fullPath: '/api/health'
-      preLoaderRoute: typeof ApiHealthRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/turso-status': {
-      id: '/api/turso-status'
-      path: '/api/turso-status'
-      fullPath: '/api/turso-status'
-      preLoaderRoute: typeof ApiTursoStatusRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/ministries_/$ministryId': {
       id: '/ministries_/$ministryId'
       path: '/ministries/$ministryId'
@@ -494,9 +434,6 @@ const rootRouteChildren: RootRouteChildren = {
   SupportRoute: SupportRoute,
   TermsRoute: TermsRoute,
   UsersRolesRoute: UsersRolesRoute,
-  ApiSplatRoute: ApiSplatRoute,
-  ApiHealthRoute: ApiHealthRoute,
-  ApiTursoStatusRoute: ApiTursoStatusRoute,
   MinistriesMinistryIdRoute: MinistriesMinistryIdRoute,
 }
 export const routeTree = rootRouteImport

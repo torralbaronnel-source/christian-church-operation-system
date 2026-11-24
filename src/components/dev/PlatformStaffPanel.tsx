@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { platformStaffQuery } from '@/lib/platform-staff-query';
+import { apiUrl } from '@/lib/api-base';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,7 +15,7 @@ export function PlatformStaffPanel() {
   async function save(email: string, platformRole: PlatformRole) {
     setBusy(true); setNotice('');
     try {
-      const response = await fetch('/api/platform-auth/staff', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, platformRole }) });
+      const response = await fetch(apiUrl('/api/platform-auth/staff'), { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, platformRole }) });
       if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Staff access is temporarily unavailable.');
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? 'Could not save staff access.');

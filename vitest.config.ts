@@ -11,6 +11,13 @@ export default defineConfig({
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
   },
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./src") },
+    alias: {
+      "@": path.resolve(__dirname, "./src"),
+      // The API modules read the incoming request through the framework's
+      // helpers (cookie, headers, request). Tests therefore resolve the same
+      // import to the worker's stand-in, so a guard reads the request the way it
+      // will on `ccos-api` — and `platform-staff.test.ts` mocks that one module.
+      "@tanstack/react-start/server": path.resolve(__dirname, "./worker/runtime-shim.ts"),
+    },
   },
 });

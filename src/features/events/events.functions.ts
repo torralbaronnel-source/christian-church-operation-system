@@ -1,135 +1,94 @@
-import { requirePortalAccess } from "@/lib/auth-session.server";
-import { createServerFn } from "@tanstack/react-start";
-import { z } from "zod";
-import {
-  attendanceMethods,
-  type AttendanceSnapshot,
-  type CheckinInput,
-  type CheckinRecord,
-  type EventRecord,
-} from "./events-directory";
-import { markPresent, type EventsResult, type EventsSnapshot } from "./events.server";
+import { apiRequest } from "@/lib/api-client";
+import type { AttendanceSnapshot, CheckinRecord, EventRecord } from "./events-directory";
+import type { EventsResult } from "./events.server";
 
-// Client-callable server functions for Schedule Event + Attendance.
-// They only validate input; database work stays in events.server.ts.
+// Client-callable event and attendance functions.
+//
+// They travel to the `ccos-api` worker now, so the app itself holds no event
+// endpoint. The exported names, argument shapes and return types are unchanged,
+// so every screen that calls them needed no edit. The church is still decided
+// inside `requirePortalAccess` from the session cookie, never from the body.
 
-const churchRef = z.string().min(1).nullish();
+/**
+ * `churchId` is written `| undefined` on purpose: callers pass
+ * `churchId: maybeUndefined` and the project compiles with
+ * `exactOptionalPropertyTypes`, so the key must be allowed to carry undefined.
+ * The worker schema still treats it as optional.
+ */
+type ChurchRef = { churchId?: string | null | undefined };
 
-export const loadEventsFn = createServerFn({ method: "GET" })
-  .inputValidator((data: unknown) =>
-    z.object({ churchId: churchRef }).catch({ churchId: undefined }).parse(data ?? {}),
-  )
-  .handler(async ({ data }): Promise<EventsSnapshot> => {
-    const access = await requirePortalAccess(data.churchId, "events", "read"); data.churchId = access.churchId;
-    const { loadEvents } = await import("./events.server");
-    return loadEvents(data.churchId);
+export const loadEventsFn = (input?: { data?: ChurchRef }) =>
+  apiRequest<{ events: EventRecord[]; source: "saved" | "empty" }>("/api/events/list", {
+    method: "POST",
+    body: input?.data ?? {},
   });
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose an event date.");
-const clock = z.string().regex(/^\d{2}:\d{2}$/, "Use a HH:MM time.").optional().or(z.literal(""));
-
-const newEvent = z.object({
-  title: z.string().trim().min(1, "Enter an event title."),
-  description: z.string().optional(),
-  location: z.string().trim().min(1, "Enter the event location."),
-  eventDate: isoDate,
-  startsAt: clock,
-  endsAt: clock,
-  ministry: z.string().optional(),
-  capacity: z.number().int().min(0).max(100000).nullish(),
-  createdByRole: z.string().trim().min(1, "A role is required."),
-  churchId: churchRef,
-});
-
-export const createEventFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => newEvent.parse(data))
-  .handler(async ({ data }): Promise<EventsResult<EventRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "events", "write"); data.churchId = access.churchId; data.createdByRole = "church-admin";
-    const { createEvent } = await import("./events.server");
-    return createEvent({
-      churchId: data.churchId,
-      title: data.title,
-      description: data.description,
-      location: data.location,
-      eventDate: data.eventDate,
-      startsAt: data.startsAt || undefined,
-      endsAt: data.endsAt || undefined,
-      ministry: data.ministry,
-      capacity: data.capacity ?? null,
-      createdByRole: data.createdByRole,
-    });
+export const createEventFn = (input: {
+  data: {
+    title: string;
+    description?: string | undefined;
+    location: string;
+    eventDate: string;
+    startsAt?: string | undefined;
+    endsAt?: string | undefined;
+    ministry?: string | undefined;
+    capacity?: number | null | undefined;
+    createdByRole: string;
+  } & ChurchRef;
+}) =>
+  apiRequest<EventsResult<EventRecord>>("/api/events/create", {
+    method: "POST",
+    body: { ...input.data, createdByRole: "church-admin" },
   });
 
-const eventChange = z.object({
-  id: z.string().min(1),
-  actorRole: z.string().trim().min(1),
-  churchId: churchRef,
-  changes: z.object({
-    title: z.string().trim().min(1).optional(),
-    description: z.string().optional(),
-    location: z.string().trim().min(1).optional(),
-    eventDate: isoDate.optional(),
-    startsAt: clock,
-    endsAt: clock,
-    ministry: z.string().optional(),
-    capacity: z.number().int().min(0).max(100000).nullish(),
-  }),
-});
-
-export const updateEventFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => eventChange.parse(data))
-  .handler(async ({ data }): Promise<EventsResult<EventRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "events", "write"); data.churchId = access.churchId; data.actorRole = "church-admin";
-    const { updateEvent } = await import("./events.server");
-    return updateEvent(
-      data.id,
-      {
-        ...data.changes,
-        startsAt: data.changes.startsAt || undefined,
-        endsAt: data.changes.endsAt || undefined,
-        capacity: data.changes.capacity ?? null,
-      },
-      data.actorRole,
-      data.churchId,
-    );
+export const updateEventFn = (input: {
+  data: {
+    id: string;
+    actorRole: string;
+    changes: {
+      title?: string;
+      description?: string;
+      location?: string;
+      eventDate?: string;
+      startsAt?: string | undefined;
+      endsAt?: string | undefined;
+      ministry?: string;
+      capacity?: number | null | undefined;
+    };
+  } & ChurchRef;
+}) =>
+  apiRequest<EventsResult<EventRecord>>("/api/events/update", {
+    method: "POST",
+    body: { ...input.data, actorRole: "church-admin" },
   });
 
-export const completeEventFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) =>
-    z
-      .object({ id: z.string().min(1), actorRole: z.string().trim().min(1), churchId: churchRef })
-      .parse(data),
-  )
-  .handler(async ({ data }): Promise<EventsResult<EventRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "events", "write"); data.churchId = access.churchId; data.actorRole = "church-admin";
-    const { completeEvent } = await import("./events.server");
-    return completeEvent(data.id, data.actorRole, data.churchId);
+export const completeEventFn = (input: { data: { id: string; actorRole: string } & ChurchRef }) =>
+  apiRequest<EventsResult<EventRecord>>("/api/events/complete", {
+    method: "POST",
+    body: { ...input.data, actorRole: "church-admin" },
   });
 
-export const loadAttendanceFn = createServerFn({ method: "GET" })
-  .inputValidator((data: unknown) =>
-    z.object({ eventId: z.string().min(1), churchId: churchRef }).parse(data),
-  )
-  .handler(async ({ data }): Promise<AttendanceSnapshot> => {
-    const access = await requirePortalAccess(data.churchId, "attendance", "read"); data.churchId = access.churchId;
-    const { loadAttendance } = await import("./events.server");
-    return loadAttendance(data.eventId, data.churchId);
+export const loadAttendanceFn = (input: { data: { eventId: string } & ChurchRef }) =>
+  apiRequest<AttendanceSnapshot>("/api/events/attendance", { method: "POST", body: input.data });
+
+export const markPresentFn = (input: {
+  data: {
+    eventId: string;
+    memberRef: string;
+    memberName?: string | undefined;
+    ministry?: string | undefined;
+    method: string;
+    actorRole: string;
+  } & ChurchRef;
+}) =>
+  apiRequest<EventsResult<CheckinRecord>>("/api/events/checkin", {
+    method: "POST",
+    body: { ...input.data, actorRole: "church-admin" },
   });
 
-const checkinInput = z.object({
-  eventId: z.string().min(1, "Choose an event first."),
-  memberRef: z.string().trim().min(1, "Scan a QR code or enter a member number."),
-  memberName: z.string().optional(),
-  ministry: z.string().optional(),
-  method: z.enum(attendanceMethods),
-  actorRole: z.string().trim().min(1),
-  churchId: churchRef,
-});
-
-export const markPresentFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => checkinInput.parse(data))
-  .handler(async ({ data }): Promise<EventsResult<CheckinRecord>> => { const access = await requirePortalAccess(data.churchId, "attendance", "write"); data.churchId = access.churchId; data.actorRole = "church-admin"; return markPresent(data as CheckinInput); });
-
-export const undoCheckinFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => z.object({ id: z.string().min(1), churchId: churchRef }).parse(data))
-  .handler(async (): Promise<EventsResult<true>> => ({ ok: false, error: "Recorded attendance cannot be removed." }));
+// Recorded attendance is permanent; the worker answers this one itself.
+export const undoCheckinFn = (input: { data: { id: string } & ChurchRef }) =>
+  apiRequest<EventsResult<true>>("/api/events/undo-checkin", {
+    method: "POST",
+    body: input.data,
+  });

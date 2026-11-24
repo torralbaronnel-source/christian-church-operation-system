@@ -6,12 +6,20 @@ export const LOGIN_ATTEMPTS = 5;
 export const LOGIN_WINDOW_SECONDS = 900;
 export function loginBlocked(attempts: number, expiresAt: number, now: number) { return attempts >= LOGIN_ATTEMPTS && expiresAt > now; }
 export function tenantMatches(sessionChurchId: string, requestedChurchId?: string | null) { return Boolean(sessionChurchId) && (!requestedChurchId || sessionChurchId === requestedChurchId); }
+import { platformDomain, platformRootDomains } from "./platform-domain";
+
 export function sameOrigin(request: Request) {
   const origin = request.headers.get("origin");
   if (!origin) return false;
   try {
     const originUrl = new URL(origin);
     if (originUrl.origin === new URL(request.url).origin) return true;
+    // The API is served by the ccos-api worker, so a write arrives from the
+    // app's own address rather than from the worker's. The platform's own
+    // hosts are the only extra origins trusted that way.
+    const originHost = originUrl.hostname.toLowerCase();
+    const platform = platformDomain();
+    if (platformRootDomains().some((host) => originHost === host || originHost.endsWith(`.${host}`)) || originHost === `edge.${platform}`) return true;
     // Behind a proxy (Cloudflare, an embedded preview, a church domain) the
     // request reaches us over localhost, so rebuild the visitor's real origin.
     const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();

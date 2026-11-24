@@ -1,85 +1,74 @@
-import { createServerFn } from "@tanstack/react-start";
-import { z } from "zod";
-import { requirePortalAccess } from "@/lib/auth-session.server";
-import {
-  acceptTransfer,
-  cancelTransfer,
-  clearTransfer,
-  declineTransfer,
-  destinationChurches,
-  listTransfers,
-  requestTransfer,
-  type TransfersResult,
-} from "./transfers.server";
+import { apiRequest } from "@/lib/api-client";
 import type { TransferRecord } from "./transfers-directory";
+import type { TransfersResult } from "./transfers.server";
 
-// Client-callable server functions for member transfers.
-// They validate the shape of the input only; the tenant scoping and the
-// permission checks live in transfers.server.ts and the shared portal guard.
-// Moving a member between tenants needs membership write, and settling a
-// transfer needs membership delete: it takes a person off the sending roll.
+// Client-callable transfer functions.
+//
+// They travel to the `ccos-api` worker now, so the app itself holds no transfer
+// endpoint. The exported names, argument shapes and return types are unchanged,
+// so the screens calling them needed no edit. Moving a member between tenants
+// still needs membership write, and settling a transfer still needs membership
+// delete — asked for inside `transfers.server.ts` from the session cookie.
 
-const churchInput = z.object({ churchId: z.string().optional() });
+type ChurchRef = { churchId?: string | null | undefined };
 
-export const listTransfersFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.parse(data ?? {}))
-  .handler(async ({ data }): Promise<TransferRecord[]> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "read");
-    return listTransfers(access.churchId);
+type Wrapped<T> = { data: T };
+
+export const listTransfersFn = (input: Wrapped<ChurchRef>): Promise<TransferRecord[]> =>
+  apiRequest<TransferRecord[]>("/api/transfers/list", { method: "POST", body: input.data ?? {} });
+
+export const destinationChurchesFn = (
+  input: Wrapped<ChurchRef>,
+): Promise<{ id: string; name: string; slug: string }[]> =>
+  apiRequest<{ id: string; name: string; slug: string }[]>("/api/transfers/destinations", {
+    method: "POST",
+    body: input.data ?? {},
   });
 
-export const destinationChurchesFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.parse(data ?? {}))
-  .handler(async ({ data }): Promise<{ id: string; name: string; slug: string }[]> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "read");
-    return destinationChurches(access.churchId);
+export const requestTransferFn = (input: {
+  data: {
+    actor: string;
+    draft: {
+      memberId: string;
+      toChurchId: string;
+      reason?: string | undefined;
+      effectiveOn?: string | undefined;
+    };
+  } & ChurchRef;
+}): Promise<TransfersResult<TransferRecord>> =>
+  apiRequest<TransfersResult<TransferRecord>>("/api/transfers/request", {
+    method: "POST",
+    body: input.data,
   });
 
-export const requestTransferFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) =>
-    churchInput
-      .extend({
-        draft: z.object({
-          memberId: z.string().min(1, "Choose the member who is moving."),
-          toChurchId: z.string().min(1, "Choose the church the member is moving to."),
-          reason: z.string().optional(),
-          effectiveOn: z.string().optional(),
-        }),
-        actor: z.string().trim().min(1),
-      })
-      .parse(data),
-  )
-  .handler(async ({ data }): Promise<TransfersResult<TransferRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "write");
-    return requestTransfer(data.draft, data.actor, access.churchId);
+export const clearTransferFn = (input: {
+  data: { id: string; actor: string } & ChurchRef;
+}): Promise<TransfersResult<TransferRecord>> =>
+  apiRequest<TransfersResult<TransferRecord>>("/api/transfers/clear", {
+    method: "POST",
+    body: input.data,
   });
 
-export const clearTransferFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.extend({ id: z.string().min(1), actor: z.string().trim().min(1) }).parse(data))
-  .handler(async ({ data }): Promise<TransfersResult<TransferRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "write");
-    return clearTransfer(data.id, data.actor, access.churchId);
+export const acceptTransferFn = (input: {
+  data: { id: string; actor: string } & ChurchRef;
+}): Promise<TransfersResult<TransferRecord>> =>
+  apiRequest<TransfersResult<TransferRecord>>("/api/transfers/accept", {
+    method: "POST",
+    body: input.data,
   });
 
-export const acceptTransferFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.extend({ id: z.string().min(1), actor: z.string().trim().min(1) }).parse(data))
-  .handler(async ({ data }): Promise<TransfersResult<TransferRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "delete");
-    return acceptTransfer(data.id, data.actor, access.churchId);
+export const declineTransferFn = (input: {
+  data: { id: string; actor: string; note: string } & ChurchRef;
+}): Promise<TransfersResult<TransferRecord>> =>
+  apiRequest<TransfersResult<TransferRecord>>("/api/transfers/decline", {
+    method: "POST",
+    body: input.data,
   });
 
-export const declineTransferFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) =>
-    churchInput.extend({ id: z.string().min(1), actor: z.string().trim().min(1), note: z.string().trim().min(5, "Say why the transfer is declined.") }).parse(data),
-  )
-  .handler(async ({ data }): Promise<TransfersResult<TransferRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "delete");
-    return declineTransfer(data.id, data.actor, data.note, access.churchId);
-  });
-
-export const cancelTransferFn = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown) => churchInput.extend({ id: z.string().min(1), actor: z.string().trim().min(1) }).parse(data))
-  .handler(async ({ data }): Promise<TransfersResult<TransferRecord>> => {
-    const access = await requirePortalAccess(data.churchId, "membership", "write");
-    return cancelTransfer(data.id, data.actor, access.churchId);
+export const cancelTransferFn = (input: {
+  data: { id: string; actor: string } & ChurchRef;
+}): Promise<TransfersResult<TransferRecord>> =>
+  apiRequest<TransfersResult<TransferRecord>>("/api/transfers/cancel", {
+    method: "POST",
+    body: input.data,
   });

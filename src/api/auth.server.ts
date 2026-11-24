@@ -71,7 +71,13 @@ async function failed(id: string) {
 authApi.get("/platform-roles", (c) => c.json({ roles: platformRoles.map((role) => ({ role, label: platformRoleLabels[role] })) }));
 
 authApi.get("/domain", async c => {
-  const host = extractHost({ forwardedHost: c.req.header("x-forwarded-host"), host: c.req.header("host"), url: c.req.url });
+  // The worker answers for every church address, so the app names the church
+  // host explicitly. A live request header always wins over that hint.
+  const host = extractHost({
+    forwardedHost: c.req.header("x-forwarded-host") ?? c.req.query("host") ?? null,
+    host: c.req.header("host"),
+    url: c.req.url,
+  });
   if (!host.customDomain && !host.subdomainSlug) {
     // The platform's own host: no tenant, so the page asks for a church address.
     return c.json(null);

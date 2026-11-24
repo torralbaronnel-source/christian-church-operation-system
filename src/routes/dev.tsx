@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
+import { apiUrl } from "@/lib/api-base";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PlatformStaffPanel } from "@/components/dev/PlatformStaffPanel";
@@ -353,7 +354,7 @@ function DevConsole() {
 }
 
 async function staffRequest(path: "login" | "logout", data?: { email: string; password: string }) {
-  const response = await fetch(`/api/platform-auth/${path}`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, ...(data ? { body: JSON.stringify(data) } : {}) });
+  const response = await fetch(apiUrl(`/api/platform-auth/${path}`), { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, ...(data ? { body: JSON.stringify(data) } : {}) });
   if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Staff sign-in is temporarily unavailable. Please try again.");
   const result = await response.json() as { ok?: boolean; error?: string };
   if (!response.ok || !result.ok) throw new Error(result.error ?? "Could not complete staff sign-in.");

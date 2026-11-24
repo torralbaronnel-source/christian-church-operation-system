@@ -11,7 +11,9 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "worker:build": "esbuild worker/api-entry.ts --bundle --format=esm --platform=node --target=es2022 --conditions=browser --alias:@libsql/client=@libsql/client/web --alias:@tanstack/react-start/server=./worker/runtime-shim.ts --external:node:* --outfile=worker/dist/api.js",
+    "worker:deploy": "node worker/deploy.mjs"
   },
   "overrides": {
     "rolldown": "1.2.1"

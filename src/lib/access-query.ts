@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { AccessWorkspace } from "@/features/permissions/permissions-directory";
+import { apiUrl } from "./api-base";
 import { sessionHeaders } from "./auth-query";
 
 // The session rides both ways (cookie and header), so a preview that drops the
@@ -7,7 +8,7 @@ import { sessionHeaders } from "./auth-query";
 export async function accessRequest<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api/churches/${path}`, { credentials: "same-origin", ...init, headers: sessionHeaders(init) });
+    response = await fetch(apiUrl(`/api/churches/${path}`), { credentials: "include", ...init, headers: sessionHeaders(init) });
   } catch {
     throw new Error("Could not reach the server. Check your connection and try again.");
   }

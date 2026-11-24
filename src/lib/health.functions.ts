@@ -1,10 +1,10 @@
-import { createServerFn } from "@tanstack/react-start";
-import { checkHealth, type HealthStatus } from "./health.server";
+import { apiRequest } from "./api-client";
+import type { HealthStatus } from "./health.server";
 
 export type { HealthStatus };
 
-// Health check: reports the API is up and whether the database answers.
-// The real work lives in health.server.ts, shared with the Hono app.
-export const getHealth = createServerFn({ method: "GET" }).handler(
-  async (): Promise<HealthStatus> => checkHealth(),
-);
+// Health check: the API's own `/api/health` endpoint, read from this browser.
+// The work lives in `health.server.ts`, which the `ccos-api` worker runs; the
+// app no longer serves this itself, so the answer always describes the API that
+// actually handles every other call.
+export const getHealth = (): Promise<HealthStatus> => apiRequest<HealthStatus>("/api/health");
