@@ -20,7 +20,12 @@ export function storageConfig(): StorageConfig {
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) {
     throw new Error("File storage is not configured. Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET.");
   }
-  const endpoint = (process.env["R2_ENDPOINT"]?.trim() || `https://${accountId}.r2.cloudflarestorage.com`).replace(/\/+$/, "");
+  // The bucket is added to every request path, so the endpoint must be the account
+  // host only. A pasted endpoint often ends with the bucket name or a slash; drop
+  // any path so the bucket is never sent twice.
+  const rawEndpoint = process.env["R2_ENDPOINT"]?.trim() || `https://${accountId}.r2.cloudflarestorage.com`;
+  const parsedEndpoint = new URL(rawEndpoint);
+  const endpoint = parsedEndpoint.origin;
   const publicUrl = (process.env["R2_PUBLIC_URL"]?.trim() ?? "").replace(/\/+$/, "");
   return { accountId, accessKeyId, secretAccessKey, bucket, endpoint, publicUrl };
 }
