@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, KeyRound, Plus, ShieldCheck, UsersRound, Save } from "lucide-react";
+import { Check, KeyRound, Plus, ShieldCheck, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -644,10 +644,18 @@ function PermissionDirectory({
   );
 }
 
-export function AccessWorkspace({ churchId, personId }: { churchId: string; personId?: string }) {
+export function AccessWorkspace({
+  churchId,
+  personId,
+  activeTab = "users",
+}: {
+  churchId: string;
+  personId?: string;
+  activeTab?: "users" | "roles" | "permissions";
+}) {
   const query = useQuery(accessQuery(churchId));
   const cache = useQueryClient();
-  const [tab, setTab] = useState("users");
+  const tab = activeTab;
   const [editingRole, setEditingRole] = useState<AccessRole | null>(null);
   const [editingPerson, setEditingPerson] = useState<AccessPerson | null>(null);
   const [adding, setAdding] = useState(false);
@@ -677,27 +685,12 @@ export function AccessWorkspace({ churchId, personId }: { churchId: string; pers
     data.roles.find((row) => row.id === id)?.name ?? "No base role";
   return (
     <section className="space-y-4">
-      {!personId && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Tabs value={tab} onValueChange={setTab}>
-            <TabsList>
-              <TabsTrigger value="users">
-                <UsersRound className="mr-1.5 h-3.5 w-3.5" />
-                Users · {data.people.length}
-              </TabsTrigger>
-              <TabsTrigger value="roles">
-                <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
-                Roles · {data.roles.length}
-              </TabsTrigger>
-              <TabsTrigger value="permissions">Permissions</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          {tab === "roles" && (
-            <Button size="sm" onClick={() => setAdding(true)}>
-              <Plus className="h-4 w-4" />
-              Add role
-            </Button>
-          )}
+      {!personId && tab === "roles" && (
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <Button size="sm" onClick={() => setAdding(true)}>
+            <Plus className="h-4 w-4" />
+            Add role
+          </Button>
         </div>
       )}
       {!personId && tab === "users" && (

@@ -42,6 +42,13 @@ const systemLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
+/** The three views User Management holds, picked from the sidebar. */
+const userManagementViews: { id: string; label: string }[] = [
+  { id: "users", label: "Users" },
+  { id: "roles", label: "Roles" },
+  { id: "permissions", label: "Permissions" },
+];
+
 const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
   { to: "/events", label: "Schedule an Event", icon: CalendarDays },
   { to: "/attendance", label: "Attendance", icon: UserCheck },
@@ -64,17 +71,21 @@ function Navigation({
   collapsed,
   ministriesOpen,
   memberViewsOpen,
+  userManagementOpen,
   activePath,
   onToggleMinistries,
   onToggleMemberViews,
+  onToggleUserManagement,
   onNavigate,
 }: {
   collapsed: boolean;
   ministriesOpen: boolean;
   memberViewsOpen: boolean;
+  userManagementOpen: boolean;
   activePath: string;
   onToggleMinistries: () => void;
   onToggleMemberViews: () => void;
+  onToggleUserManagement: () => void;
   onNavigate?: () => void;
 }) {
   const auth = useAuth();
@@ -94,6 +105,10 @@ function Navigation({
     select: (state) => ((state.location.search as { view?: string }).view ?? "all"),
   });
   const memberViews = visibleMemberViewLinks(activeModules);
+  // The list picked under User Management. "users" is the default view.
+  const userManagementView = useRouterState({
+    select: (state) => ((state.location.search as { tab?: string }).tab ?? "users"),
+  });
   // The church's own words for the menu: a parish reading "Ministries" is not
   // the same church as one that calls them "Life Groups".
   const terms = useChurchTerminology();
@@ -266,16 +281,67 @@ function Navigation({
         )}
         <div className="space-y-0.5">
           {systemLinks.filter(item => canSee(item.to.slice(1), item.to.slice(1))).map(({ to, label, icon: Icon }) => (
-            <Link
-              key={to}
-              to={to}
-              onClick={onNavigate}
-              title={collapsed ? label : undefined}
-              className={itemClass(activePath === to)}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {!collapsed && <span className="truncate">{label}</span>}
-            </Link>
+            <Fragment key={to}>
+              {
+                /*
+                 * User Management carries its own three views, so it folds like
+                 * Church Membership: the lists can be put away when done with them.
+                 */
+              }
+              <div className={to === "/users-roles" ? "flex items-center gap-1" : undefined}>
+                <Link
+                  to={to}
+                  onClick={onNavigate}
+                  title={collapsed ? label : undefined}
+                  className={`${itemClass(activePath === to && (to !== "/users-roles" || userManagementView === "users"))} min-w-0 flex-1`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {!collapsed && <span className="truncate">{label}</span>}
+                </Link>
+                {to === "/users-roles" && !collapsed && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={
+                      userManagementOpen
+                        ? "Collapse user management views"
+                        : "Expand user management views"
+                    }
+                    aria-expanded={userManagementOpen}
+                    title={
+                      userManagementOpen
+                        ? "Collapse user management views"
+                        : "Expand user management views"
+                    }
+                    className="h-7 w-7 shrink-0 text-muted-foreground"
+                    onClick={onToggleUserManagement}
+                  >
+                    {userManagementOpen ? <ChevronDown /> : <ChevronRight />}
+                  </Button>
+                )}
+              </div>
+              {to === "/users-roles" && userManagementOpen && !collapsed && (
+                <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                  {userManagementViews.map((entry) => (
+                    <Link
+                      key={entry.id}
+                      to="/users-roles"
+                      search={{ tab: entry.id === "users" ? undefined : entry.id }}
+                      onClick={onNavigate}
+                      title={entry.label}
+                      className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                        activePath === "/users-roles" && userManagementView === entry.id
+                          ? "bg-accent text-accent-foreground"
+                          : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                      }`}
+                    >
+                      <span className="truncate">{entry.label}</span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </Fragment>
           ))}
         </div>
       </div>
@@ -289,6 +355,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [ministriesOpen, setMinistriesOpen] = useState(true);
   const [memberViewsOpen, setMemberViewsOpen] = useState(true);
+  const [userManagementOpen, setUserManagementOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profile, setProfile] = useState<AccountProfile | undefined>(undefined);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -349,9 +416,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           collapsed={collapsed}
           ministriesOpen={ministriesOpen}
           memberViewsOpen={memberViewsOpen}
+          userManagementOpen={userManagementOpen}
           activePath={pathname}
           onToggleMinistries={() => setMinistriesOpen((open) => !open)}
           onToggleMemberViews={() => setMemberViewsOpen((open) => !open)}
+          onToggleUserManagement={() => setUserManagementOpen((open) => !open)}
         />
         <div className="border-t border-sidebar-border p-2">
           <Link
@@ -399,9 +468,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                   collapsed={false}
                   ministriesOpen={ministriesOpen}
                   memberViewsOpen={memberViewsOpen}
+                  userManagementOpen={userManagementOpen}
                   activePath={pathname}
                   onToggleMinistries={() => setMinistriesOpen((open) => !open)}
                   onToggleMemberViews={() => setMemberViewsOpen((open) => !open)}
+                  onToggleUserManagement={() => setUserManagementOpen((open) => !open)}
                   onNavigate={() => setMobileOpen(false)}
                 />
                 <div className="border-t border-border p-2">
