@@ -1041,6 +1041,8 @@ export function DomainsSection({
   const [reportTick, setReportTick] = useState(0);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
+  // The id alone is enough: details of another church never re-trigger the probe.
+  const churchId = church?.id;
 
   useEffect(() => {
     setDomain(church?.customDomain ?? "");
@@ -1052,9 +1054,9 @@ export function DomainsSection({
 
   // Live provider/DNS/SSL answer for this church — refreshed on switch and on demand.
   useEffect(() => {
-    if (!church) return;
+    if (!churchId) return;
     let live = true;
-    domainReportFn({ data: { id: church.id } })
+    domainReportFn({ data: { id: churchId } })
       .then(
         (next) =>
           live &&
@@ -1070,7 +1072,7 @@ export function DomainsSection({
     return () => {
       live = false;
     };
-  }, [church?.id, church?.dnsStatus, church?.sslStatus, reportTick]);
+  }, [churchId, church?.dnsStatus, church?.sslStatus, reportTick]);
 
   if (!church) {
     return (

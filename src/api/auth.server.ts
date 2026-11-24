@@ -4,7 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churchAuthSessions, churchAuthThrottle, churches, people, platformUsers } from "@/lib/schema";
-import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, sameOrigin, type AuthState } from "@/lib/auth-directory";
+import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, parseTerminology, sameOrigin, type AuthState, type ChurchBrand, type ChurchTerminology } from "@/lib/auth-directory";
 import { authenticatePassword } from "@/lib/workos.server";
 import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles, resolveIdentity, sessionCookieName, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
@@ -77,7 +77,7 @@ authApi.get("/domain", async c => {
     return c.json(null);
   }
   const db = await getDb();
-  const brand = { id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, faviconUrl: churches.faviconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor, enabledModules: churches.enabledModules, welcomeMessage: churches.welcomeMessage, serviceTimes: churches.serviceTimes, campusAddress: churches.campusAddress, contactPhone: churches.contactPhone, givingUrl: churches.givingUrl };
+  const brand = { id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, logoDarkUrl: churches.logoDarkUrl, logoIconUrl: churches.logoIconUrl, faviconUrl: churches.faviconUrl, appleTouchIconUrl: churches.appleTouchIconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor, sidebarStyle: churches.sidebarStyle, borderRadius: churches.borderRadius, tagline: churches.tagline, enabledModules: churches.enabledModules, welcomeMessage: churches.welcomeMessage, serviceTimes: churches.serviceTimes, campusAddress: churches.campusAddress, contactPhone: churches.contactPhone, givingUrl: churches.givingUrl };
 
   if (host.customDomain) {
     // A church's own domain resolves only once its DNS and certificate are live.
@@ -92,7 +92,7 @@ authApi.get("/domain", async c => {
 
 authApi.get("/churches/:slug", async c => {
   const db = await getDb(); const slug = c.req.param("slug").toLowerCase();
-  const [church] = await db.select({ id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, faviconUrl: churches.faviconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor, welcomeMessage: churches.welcomeMessage, serviceTimes: churches.serviceTimes, campusAddress: churches.campusAddress, contactPhone: churches.contactPhone, givingUrl: churches.givingUrl }).from(churches).where(and(eq(churches.slug, slug), eq(churches.status, "active")));
+  const [church] = await db.select({ id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, logoDarkUrl: churches.logoDarkUrl, logoIconUrl: churches.logoIconUrl, faviconUrl: churches.faviconUrl, appleTouchIconUrl: churches.appleTouchIconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor, sidebarStyle: churches.sidebarStyle, borderRadius: churches.borderRadius, tagline: churches.tagline, welcomeMessage: churches.welcomeMessage, serviceTimes: churches.serviceTimes, campusAddress: churches.campusAddress, contactPhone: churches.contactPhone, givingUrl: churches.givingUrl }).from(churches).where(and(eq(churches.slug, slug), eq(churches.status, "active")));
   return church ? c.json(church) : c.json({ error: "Church not found." }, 404);
 });
 
@@ -154,6 +154,31 @@ authApi.post("/login", async c => {
 });
 
 /**
+ * The church object a signed-in page receives, plus its own wording.
+ *
+ * One function keeps the synthetic platform profile and the real church person
+ * in step: a field added here reaches both, so the shell never paints half a
+ * brand. `parseEnabledModules` and `parseTerminology` read the JSON columns.
+ */
+function signedInChurch(church: typeof churches.$inferSelect): { church: ChurchBrand; terminology: ChurchTerminology } {
+  // The two stored style columns are plain text, so they are narrowed to the
+  // unions the browser validates against; an unknown value falls back to default.
+  const sidebarStyle = church.sidebarStyle === "brand" || church.sidebarStyle === "dark" ? church.sidebarStyle : "light";
+  const borderRadius = church.borderRadius === "compact" || church.borderRadius === "rounded" || church.borderRadius === "smooth" ? church.borderRadius : "standard";
+  return {
+    church: {
+      id: church.id, slug: church.slug, name: church.name,
+      logoUrl: church.logoUrl, logoDarkUrl: church.logoDarkUrl, logoIconUrl: church.logoIconUrl,
+      faviconUrl: church.faviconUrl, appleTouchIconUrl: church.appleTouchIconUrl,
+      primaryColor: church.primaryColor, accentColor: church.accentColor,
+      sidebarStyle, borderRadius, tagline: church.tagline,
+      enabledModules: parseEnabledModules(church.enabledModules),
+    },
+    terminology: parseTerminology(church.terminologyConfig),
+  };
+}
+
+/**
  * GET /api/auth/me — who is signed in.
  * Platform operators come back as a synthetic profile with `tenant: false`;
  * nothing is written to any church's people table to answer this.
@@ -167,10 +192,10 @@ authApi.get("/me", async c => {
     const { church, person } = session;
     if (session.isPlatform) {
       // A platform owner session: root access, and no tenant permission reads.
-      return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: person.title, roleSlug: person.roleSlug, platformRole: person.platformRole ?? "owner", church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor, enabledModules: parseEnabledModules(church.enabledModules) }, permissions: platformOwnerMatrix() } } satisfies AuthState);
+      return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: person.title, roleSlug: person.roleSlug, platformRole: person.platformRole ?? "owner", ...signedInChurch(church), permissions: platformOwnerMatrix() } } satisfies AuthState);
     }
     const { permissions, roleName } = await personPermissionSnapshot(session.church.id, session.person.id);
-    return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: roleName, roleSlug: person.roleSlug, platformRole: null, church: { id: church.id, slug: church.slug, name: church.name, logoUrl: church.logoUrl, faviconUrl: church.faviconUrl, primaryColor: church.primaryColor, accentColor: church.accentColor, enabledModules: parseEnabledModules(church.enabledModules) }, permissions } } satisfies AuthState);
+    return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: roleName, roleSlug: person.roleSlug, platformRole: null, ...signedInChurch(church), permissions } } satisfies AuthState);
   }
   const staff = await getDevStaff(getCookie(c, devCookieName));
   if (staff) return c.json({ authenticated: true, tier: "platform", platformRole: staff.platformRole, roleSlug: `platform-${staff.platformRole}`, profile: platformProfile(staff) });

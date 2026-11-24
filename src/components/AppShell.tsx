@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   Menu,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -29,12 +30,14 @@ import { visibleMemberViewLinks } from "@/features/membership/membership-directo
 import { accountCard, displayTitle, profileInitials, type AccountProfile } from "@/features/account/account-directory";
 import { getAccountProfileFn } from "@/features/account/account.functions";
 import { useActiveChurch } from "@/lib/active-church";
+import { useChurchTerminology } from "@/lib/terminology";
 import { authRequest, clearSessionToken, useAuth } from "@/lib/auth-query";
 import { useQueryClient } from "@tanstack/react-query";
 
-type FixedRoute = "/" | "/events" | "/attendance" | "/members" | "/certificates" | "/support" | "/landing-page" | "/users-roles" | "/settings";
+type FixedRoute = "/" | "/events" | "/attendance" | "/members" | "/certificates" | "/support" | "/landing-page" | "/users-roles" | "/settings" | "/branding";
 
 const systemLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
+  { to: "/branding", label: "Church branding", icon: Palette },
   { to: "/users-roles", label: "Users & Roles", icon: ShieldCheck },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
@@ -88,6 +91,9 @@ function Navigation({
     select: (state) => ((state.location.search as { view?: string }).view ?? "all"),
   });
   const memberViews = visibleMemberViewLinks(activeModules);
+  // The church's own words for the menu: a parish reading "Ministries" is not
+  // the same church as one that calls them "Life Groups".
+  const terms = useChurchTerminology();
   const itemClass = (active: boolean) =>
     `flex min-h-8 items-center gap-2.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
       active
@@ -188,7 +194,7 @@ function Navigation({
             className={`${itemClass(ministryActive)} min-w-0 flex-1`}
           >
             <Church className="h-4 w-4 shrink-0" />
-            {!collapsed && <span className="truncate">Ministries</span>}
+            {!collapsed && <span className="truncate">{terms.ministryTerm}</span>}
           </Link>
           {!collapsed && (
             <Button

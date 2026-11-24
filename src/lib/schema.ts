@@ -45,9 +45,19 @@ export const churches = sqliteTable(
     country: text("country"),
     customDomain: text("custom_domain"),
     faviconUrl: text("favicon_url"),
-    logoUrl: text("logo_url"),
+    logoUrl: text("logo_url"), // horizontal logo, light background
+    logoDarkUrl: text("logo_dark_url"), // horizontal logo, dark background
+    logoIconUrl: text("logo_icon_url"), // 1:1 square mark for the collapsed sidebar
+    appleTouchIconUrl: text("apple_touch_icon_url"), // 180px home-screen icon
     primaryColor: text("primary_color").notNull().default("#172B4D"),
     accentColor: text("accent_color").notNull().default("#315EAB"),
+    // Portal surface. The foreground and active-item colours are computed from
+    // these two colours at render time, never stored, so contrast can never drift.
+    sidebarStyle: text("sidebar_style").notNull().default("light"), // light | brand | dark
+    borderRadius: text("border_radius").notNull().default("standard"), // compact | standard | rounded | smooth
+    tagline: text("tagline"),
+    terminologyConfig: text("terminology_config"), // JSON: the church's own wording
+    memberCardConfig: text("member_card_config"), // JSON: digital pass extras
     enabledModules: text("enabled_modules").notNull(),
     status: text("status").notNull().default("active"),
     // Automatic domain state. `hostnameId` is the provider's own id for the
@@ -73,6 +83,8 @@ export const churches = sqliteTable(
     // Edge hostname resolution looks a church up by its status and domain on
     // every request, so that pair is indexed.
     index("churches_status_lookup_idx").on(table.status, table.customDomain),
+    // Branding is read on every signed-in request to paint the shell.
+    index("churches_branding_lookup_idx").on(table.id, table.status, table.primaryColor, table.sidebarStyle),
   ],
 );
 

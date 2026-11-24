@@ -24,7 +24,11 @@ export function sameOrigin(request: Request) {
     return false;
   }
 }
-export type ChurchBrand = { id: string; slug: string; name: string; logoUrl: string | null; faviconUrl: string | null; primaryColor: string; accentColor: string; enabledModules?: string[]; welcomeMessage?: string | null; serviceTimes?: unknown; campusAddress?: string | null; contactPhone?: string | null; givingUrl?: string | null };
+export const logoSlots = ["logoUrl", "logoDarkUrl", "logoIconUrl", "faviconUrl", "appleTouchIconUrl"] as const;
+export type SidebarStyle = "light" | "brand" | "dark";
+export type BorderRadius = "compact" | "standard" | "rounded" | "smooth";
+
+export type ChurchBrand = { id: string; slug: string; name: string; logoUrl: string | null; logoDarkUrl?: string | null; logoIconUrl?: string | null; faviconUrl: string | null; appleTouchIconUrl?: string | null; primaryColor: string; accentColor: string; sidebarStyle?: SidebarStyle; borderRadius?: BorderRadius; tagline?: string | null; enabledModules?: string[]; welcomeMessage?: string | null; serviceTimes?: unknown; campusAddress?: string | null; contactPhone?: string | null; givingUrl?: string | null };
 /** The modules a church has switched on, read from its stored JSON setting. */
 export function parseEnabledModules(raw: string | null | undefined): string[] {
   try {
@@ -43,7 +47,8 @@ export type PlatformTier = "owner" | "admin" | "moderator";
 // A Platform Owner session is shown as this synthetic profile so the existing
 // portal hooks keep working. It is never written into any church's people table.
 export type SessionPerson = { id: string; churchId: string; workosUserId: string; email: string; fullName: string; title: string; roleSlug: string; status: string; platformRole?: PlatformTier };
-export type AuthState = { authenticated: false; developer?: boolean } | { authenticated: true; user: { id: string; churchId: string; email: string; name: string; title: string | null; role: string | null; roleSlug: string; platformRole?: PlatformTier | null; church: ChurchBrand; permissions: Record<string, Record<string, boolean>> } };
+export type ChurchTerminology = { communityTerm: string; leaderTerm: string; financeTerm: string; ministryTerm: string; memberTerm: string; attendanceTerm: string };
+export type AuthState = { authenticated: false; developer?: boolean } | { authenticated: true; user: { id: string; churchId: string; email: string; name: string; title: string | null; role: string | null; roleSlug: string; platformRole?: PlatformTier | null; church: ChurchBrand; terminology: ChurchTerminology; permissions: Record<string, Record<string, boolean>> } };
 
 const portalAuthSchema = z.discriminatedUnion("authenticated", [
   z.object({ authenticated: z.literal(false), developer: z.boolean().optional() }),
@@ -52,14 +57,44 @@ const portalAuthSchema = z.discriminatedUnion("authenticated", [
     title: z.string().nullable(), role: z.string().nullable(), roleSlug: z.string(),
     platformRole: z.enum(["owner", "admin", "moderator"]).nullable().optional(),
     church: z.object({ id: z.string().min(1), slug: z.string().min(1), name: z.string(),
-      logoUrl: z.string().nullable(), faviconUrl: z.string().nullable(), primaryColor: z.string(),
-      accentColor: z.string(), enabledModules: z.array(z.string()).optional() }),
+      logoUrl: z.string().nullable(), logoDarkUrl: z.string().nullable().optional(),
+      logoIconUrl: z.string().nullable().optional(), faviconUrl: z.string().nullable(),
+      appleTouchIconUrl: z.string().nullable().optional(),
+      primaryColor: z.string(), accentColor: z.string(),
+      sidebarStyle: z.enum(["light", "brand", "dark"]).optional(),
+      borderRadius: z.enum(["compact", "standard", "rounded", "smooth"]).optional(),
+      tagline: z.string().nullable().optional(),
+      enabledModules: z.array(z.string()).optional() }),
+    terminology: z.object({ communityTerm: z.string(), leaderTerm: z.string(), financeTerm: z.string(),
+      ministryTerm: z.string(), memberTerm: z.string(), attendanceTerm: z.string() }).optional(),
     permissions: z.record(z.record(z.boolean())),
   }) }),
 ]);
 
 export class PlatformSessionError extends Error {
   constructor() { super("Open the developer console to continue with your platform staff session."); }
+}
+
+/** What the portal says when a church has saved no wording of its own. */
+export const defaultTerminology: ChurchTerminology = { communityTerm: "Church", leaderTerm: "Senior Pastor", financeTerm: "Tithes & Offering", ministryTerm: "Ministries", memberTerm: "Members", attendanceTerm: "Sunday Service" };
+
+/** Read a church's stored wording, filling in anything it left blank. */
+export function parseTerminology(raw: string | null | undefined): ChurchTerminology {
+  if (!raw) return defaultTerminology;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return defaultTerminology;
+    const row = parsed as Record<string, unknown>;
+    const out = { ...defaultTerminology };
+    for (const key of Object.keys(defaultTerminology) as (keyof ChurchTerminology)[]) {
+      const value = row[key];
+      if (typeof value === "string" && value.trim()) out[key] = value.trim().slice(0, 60);
+    }
+    return out;
+  } catch {
+    // Unreadable JSON means the church never saved wording: the defaults apply.
+    return defaultTerminology;
+  }
 }
 
 /** Platform identities are not church users and must never receive synthetic tenant grants. */
@@ -72,6 +107,11 @@ export function parsePortalAuthState(payload: unknown): AuthState {
   const state = parsed.data;
   if (state.authenticated && state.user.churchId !== state.user.church.id) {
     throw new Error("Your church session does not match this church. Please sign in again.");
+  }
+  // A church that never chose its own wording is read as the neutral defaults,
+  // so a screen reading `terminology.leaderTerm` can never hit undefined.
+  if (state.authenticated && !state.user.terminology) {
+    return { ...state, user: { ...state.user, terminology: defaultTerminology } } as AuthState;
   }
   return state as AuthState;
 }
