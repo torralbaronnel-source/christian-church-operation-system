@@ -27,6 +27,7 @@ const newBatch = z.object({
   onlineMinor: z.number().int().min(0).default(0),
   checksMinor: z.number().int().min(0).default(0),
   notes: z.string().optional(),
+  targetAccountId: z.string().optional(),
   churchId: churchRef,
 });
 
@@ -50,6 +51,8 @@ const newExpense = z.object({
   amount: z.string().min(1, "Enter an amount."),
   requestedBy: z.string().trim().min(1, "Name the requester."),
   fundId: z.string().optional(),
+  ministryId: z.string().optional(),
+  budgetId: z.string().optional(),
   attachmentUrl: z.string().optional(),
   churchId: churchRef,
 });
@@ -81,6 +84,7 @@ financeApi.post("/load", async (c) => {
     expenses: read("finance.expenses") ? snapshot.expenses : [],
     transactions: read("finance.transactions") || summary ? snapshot.transactions : [],
     budgets: read("finance.budgets") ? snapshot.budgets : [],
+    giving: read("finance.tithes") ? snapshot.giving : [],
     assignments: read("finance.users") ? snapshot.assignments : [],
   });
 });
@@ -214,6 +218,9 @@ financeApi.post("/budget/create", async (c) => {
       department: z.string().trim().min(1, "Choose a department."),
       period: z.string().trim().min(1, "Choose a period."),
       approved: z.string().min(1, "Enter the approved amount."),
+      ministryId: z.string().optional(),
+      fiscalYear: z.number().int().min(2000).max(2100).optional(),
+      allocatedFundId: z.string().optional(),
       churchId: churchRef,
     })
     .parse(await readBody(c));
@@ -277,6 +284,7 @@ financeApi.post("/cash/deposit", async (c) => {
       id: z.string().min(1),
       amount: z.string().min(1, "Enter the amount that reached the bank."),
       reference: z.string().trim().min(1, "Enter the deposit slip reference."),
+      accountId: z.string().optional(),
       churchId: churchRef,
     })
     .parse(await readBody(c));
@@ -293,9 +301,83 @@ financeApi.post("/cash/deposit", async (c) => {
       id: data.id,
       depositMinor: minor,
       reference: data.reference,
+      depositAccountId: data.accountId,
       churchId: access.churchId,
     }),
   );
+});
+
+financeApi.post("/transfer", async (c) => {
+  const data = z
+    .object({
+      fromAccountId: z.string().min(1, "Choose the account the money leaves."),
+      toAccountId: z.string().min(1, "Choose the account the money reaches."),
+      amount: z.string().min(1, "Enter an amount."),
+      reference: z.string().trim().min(1, "Enter a reference for the transfer."),
+      fee: z.string().optional(),
+      occurredAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the transfer date.").optional(),
+      notes: z.string().optional(),
+      churchId: churchRef,
+    })
+    .parse(await readBody(c));
+  const access = await requirePortalAccess(data.churchId, "finance.funds", "write");
+  const { transferBetweenAccounts } = await import("@/features/finance/finance.server");
+  return c.json(await transferBetweenAccounts({ ...data, churchId: access.churchId }));
+});
+
+/* ------------------------------------------------------------ member giving */
+// Recording a gift names the giver; it never posts new income, because the
+// money already arrived as an offering batch or a donation. The statement read
+// is filtered separately so a finance user without the donations grant cannot
+// pull a member's giving history.
+
+financeApi.post("/giving/create", async (c) => {
+  const data = z
+    .object({
+      memberId: z.string().min(1, "Choose the member this giving belongs to."),
+      batchId: z.string().optional(),
+      envelopeNo: z.string().optional(),
+      givingType: z.enum(["tithe", "offering", "building", "missions", "thanksgiving", "special"]),
+      amount: z.string().min(1, "Enter an amount."),
+      method: z.enum(["cash", "bank-transfer", "check", "gcash", "maya"]),
+      referenceNo: z.string().optional(),
+      receivedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date received."),
+      isConfidential: z.boolean().default(false),
+      notes: z.string().optional(),
+      churchId: churchRef,
+    })
+    .parse(await readBody(c));
+  const access = await requirePortalAccess(data.churchId, "finance.tithes", "write");
+  const { createGiving } = await import("@/features/finance/finance.server");
+  return c.json(await createGiving({ ...data, churchId: access.churchId }));
+});
+
+financeApi.post("/giving/members", async (c) => {
+  const data = z
+    .object({
+      query: z.string().default(""),
+      limit: z.number().int().min(1).max(20).default(8),
+      churchId: churchRef,
+    })
+    .parse((await readBody(c)) ?? {});
+  const access = await requirePortalAccess(data.churchId, "finance.tithes", "read");
+  const { searchGivingMembers } = await import("@/features/finance/finance.server");
+  return c.json(await searchGivingMembers(data.query, access.churchId, data.limit));
+});
+
+financeApi.post("/giving/statement", async (c) => {
+  const data = z
+    .object({
+      memberId: z.string().min(1, "Choose a member."),
+      year: z.number().int().min(2000).max(2100),
+      churchId: churchRef,
+    })
+    .parse(await readBody(c));
+  // A statement is individual giving detail, so it answers to the donations
+  // grant rather than to a counting-only login.
+  const access = await requirePortalAccess(data.churchId, "finance.donations", "read");
+  const { givingStatement } = await import("@/features/finance/finance.server");
+  return c.json(await givingStatement(data.memberId, data.year, access.churchId));
 });
 
 financeApi.onError((error, c) => {

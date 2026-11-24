@@ -355,6 +355,15 @@ export const offeringBatches = sqliteTable(
     depositRef: text("deposit_ref"),
     depositAt: text("deposit_at"),
     depositMinor: integer("deposit_minor").notNull().default(0),
+    // The account that holds the money: first the cash box or safe the bag was
+    // handed to, then the bank account the treasurer actually banked it into.
+    // Locking a batch posts into `targetAccountId`, so account balances move.
+    targetAccountId: text("target_account_id").references(() => financeAccounts.id, {
+      onDelete: "set null",
+    }),
+    depositAccountId: text("deposit_account_id").references(() => financeAccounts.id, {
+      onDelete: "set null",
+    }),
     status: text("status").notNull().default("draft"), // draft | locked
     lockedAt: text("locked_at"),
     ...timestamps,
@@ -362,6 +371,7 @@ export const offeringBatches = sqliteTable(
   (table) => [
     index("offering_batches_church_date_idx").on(table.churchId, table.serviceDate),
     index("offering_batches_church_status_idx").on(table.churchId, table.status),
+    index("offering_batches_church_deposit_account_idx").on(table.churchId, table.depositAccountId),
   ],
 );
 
@@ -392,6 +402,44 @@ export const donations = sqliteTable(
 );
 
 /**
+ * One giver's envelope or tithe, tied to the person or member who gave it.
+ *
+ * This is the row that makes an annual giving statement possible: the money is
+ * already in the ledger as an offering batch total, and this explains who it
+ * came from. A row may sit inside a batch or stand alone as a special gift.
+ * `isConfidential` marks a pastoral gift the treasurer may record but the
+ * giving report hides from ordinary viewing.
+ */
+export const memberGivingRecords = sqliteTable(
+  "member_giving_records",
+  {
+    id: text("id").primaryKey(), // mgr_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    batchId: text("batch_id").references(() => offeringBatches.id, { onDelete: "cascade" }),
+    memberId: text("member_id").references(() => churchMembers.id, { onDelete: "set null" }),
+    personId: text("person_id").references(() => people.id, { onDelete: "set null" }),
+    envelopeNo: text("envelope_no"),
+    // tithe | offering | building | missions | thanksgiving | special
+    givingType: text("giving_type").notNull().default("tithe"),
+    amountMinor: integer("amount_minor").notNull().default(0),
+    // cash | check | gcash | maya | bank-transfer
+    method: text("method").notNull().default("cash"),
+    referenceNo: text("reference_no"),
+    receivedAt: text("received_at").notNull(),
+    isConfidential: integer("is_confidential", { mode: "boolean" }).notNull().default(false),
+    notes: text("notes"),
+    ...timestamps,
+  },
+  (table) => [
+    index("member_giving_church_member_idx").on(table.churchId, table.memberId),
+    index("member_giving_church_date_idx").on(table.churchId, table.receivedAt),
+    index("member_giving_batch_idx").on(table.batchId),
+  ],
+);
+
+/**
  * Expense requests moving through request → approve → disburse.
  * The requester can never be the approver (segregation of duties), and a
  * rejected or paid request is never deleted — only voided with a reason.
@@ -418,11 +466,26 @@ export const expenses = sqliteTable(
     paidAt: text("paid_at"),
     attachmentUrl: text("attachment_url"),
     secondApprover: text("second_approver"),
+    // Which ministry and budget this belongs to, who raised it, and which
+    // account the money left. The typed names above are kept for older rows; on
+    // a new row the person ids are what the ministry budget check reads.
+    ministryId: text("ministry_id").references(() => ministries.id, { onDelete: "set null" }),
+    budgetId: text("budget_id").references(() => budgets.id, { onDelete: "set null" }),
+    requesterPersonId: text("requester_person_id").references(() => people.id, { onDelete: "set null" }),
+    approverPersonId: text("approver_person_id").references(() => people.id, { onDelete: "set null" }),
+    secondApproverPersonId: text("second_approver_person_id").references(() => people.id, {
+      onDelete: "set null",
+    }),
+    disbursedFromAccountId: text("disbursed_from_account_id").references(() => financeAccounts.id, {
+      onDelete: "set null",
+    }),
     ...timestamps,
   },
   (table) => [
     index("expenses_church_status_idx").on(table.churchId, table.status),
     index("expenses_church_fund_idx").on(table.churchId, table.fundId),
+    index("expenses_church_ministry_idx").on(table.churchId, table.ministryId),
+    index("expenses_church_budget_idx").on(table.churchId, table.budgetId),
   ],
 );
 
@@ -466,13 +529,21 @@ export const budgets = sqliteTable(
     churchId: text("church_id")
       .notNull()
       .references(() => churches.id, { onDelete: "cascade" }),
+    // A budget may point at a real ministry and a restricted fund. `department`
+    // stays as the display name, so an older free-text budget still shows.
+    ministryId: text("ministry_id").references(() => ministries.id, { onDelete: "set null" }),
     department: text("department").notNull(),
     period: text("period").notNull(), // 2026 | 2026-Q1 | 2026-01
+    fiscalYear: integer("fiscal_year").notNull().default(2026),
     approvedMinor: integer("approved_minor").notNull().default(0),
     spentMinor: integer("spent_minor").notNull().default(0),
+    allocatedFundId: text("allocated_fund_id").references(() => funds.id, { onDelete: "set null" }),
     ...timestamps,
   },
-  (table) => [uniqueIndex("budgets_church_dept_period_idx").on(table.churchId, table.department, table.period)],
+  (table) => [
+    uniqueIndex("budgets_church_dept_period_idx").on(table.churchId, table.department, table.period),
+    index("budgets_church_ministry_idx").on(table.churchId, table.ministryId),
+  ],
 );
 
 /**

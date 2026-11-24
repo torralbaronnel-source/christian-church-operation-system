@@ -29,10 +29,12 @@ type Done = { ok: boolean; error?: string; warning?: string };
 export function CashChainPanel({
   batch,
   churchId,
+  accounts = [],
   onDone,
 }: {
   batch: BatchRecord;
   churchId?: string | null | undefined;
+  accounts?: { id: string; name: string }[];
   onDone: (result: Done) => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -45,6 +47,11 @@ export function CashChainPanel({
     (batch.totalMinor / 100).toFixed(2),
   );
   const [depositRef, setDepositRef] = useState("");
+  // Where the bag is banked. Defaulting to the account the batch already parked
+  // money in keeps the common case one click.
+  const [depositAccountId, setDepositAccountId] = useState(
+    batch.depositAccountId ?? batch.targetAccountId ?? accounts[0]?.id ?? "",
+  );
 
   const done = cashChainStep(batch);
   const next = cashChainOutstanding(batch)[0];
@@ -90,7 +97,13 @@ export function CashChainPanel({
     if (rule) return setError(rule);
     void send(() =>
       recordDepositFn({
-        data: { id: batch.id, amount: depositAmount, reference: depositRef.trim(), churchId: churchId ?? null },
+        data: {
+          id: batch.id,
+          amount: depositAmount,
+          reference: depositRef.trim(),
+          ...(depositAccountId ? { accountId: depositAccountId } : {}),
+          churchId: churchId ?? null,
+        },
       }) as Promise<Done>,
     );
   };

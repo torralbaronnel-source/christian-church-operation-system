@@ -73,6 +73,11 @@ export function refusalStatus(message: string): 400 | 401 | 403 | 500 {
 const labelOverrides: Record<string, string> = {
   // A usher does not know what a "member ref" is; the screen says it plainly.
   memberRef: "A member number or QR code",
+  // Giving is credited to a person, so the empty box is "the member giving
+  // belongs to", not a database column name.
+  memberId: "The member this giving belongs to",
+  fromAccountId: "The account the money leaves",
+  toAccountId: "The account the money reaches",
   // Nested fields: the label names the thing a person fills in, not its parent
   // object ("draft" tells nobody which box is empty).
   toChurchId: "The church the member is moving to",

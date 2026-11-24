@@ -24,34 +24,46 @@ import {
   DisburseDialog,
   DonationDialog,
   ExpenseDialog,
+  MemberGivingDialog,
+  TransferDialog,
 } from "./finance-dialogs";
 import { Empty, Field, Kpi, Meter, Modal, Money, Notice, Panel, Pill } from "./finance-ui";
 import { CashChainPanel } from "./CashChainPanel";
+import { AccountIcon, FinancialDrawer, type DrawerTarget } from "./FinancialDrawer";
 import {
   accountKindLabels,
+  annualGivingStatement,
   budgetPercent,
   budgetStatus,
   donationCampaigns,
   expenseStatusLabels,
   financeDuties,
+  financePeriodLabels,
+  cockpitPeriods,
   financeRoleLabel,
   financeRoles,
   filterExpenses,
   filterTransactions,
   formatMoney,
   fundBalance,
+  givingTypeLabels,
   ledgerTotals,
+  monthlyFlow,
   parsePermissions,
   paymentMethodLabels,
+  periodRange,
   requiresDualApproval,
   summarize,
+  summarizePeriod,
   type BatchRecord,
   type BudgetRecord,
   type DonationRecord,
   type ExpenseRecord,
   type ExpenseStatus,
+  type CockpitPeriod,
   type FinanceSnapshot,
   type FinanceSummary,
+  type GivingRecord,
   type TransactionRecord,
   type AssignmentRecord,
 } from "./finance-directory";
@@ -62,12 +74,16 @@ import {
   createBudgetFn,
   createDonationFn,
   createExpenseFn,
+  createGivingFn,
   disburseExpenseFn,
+  givingStatementFn,
   loadFinanceFn,
   lockBatchFn,
   rejectExpenseFn,
   saveAssignmentFn,
+  searchGivingMembersFn,
   secondApprovalFn,
+  transferAccountsFn,
   voidExpenseFn,
 } from "./finance.functions";
 
@@ -77,6 +93,9 @@ type DialogState =
   | { kind: "none" }
   | { kind: "batch" }
   | { kind: "donation" }
+  | { kind: "giving" }
+  | { kind: "transfer" }
+  | { kind: "statement"; memberId: string; memberName: string }
   | { kind: "expense" }
   | { kind: "account" }
   | { kind: "budget" }
@@ -113,6 +132,8 @@ export function FinanceWorkspace({
   const [campaignFilter, setCampaignFilter] = useState("all");
   const [voidReason, setVoidReason] = useState("");
   const [busyVoid, setBusyVoid] = useState(false);
+  const [period, setPeriod] = useState<CockpitPeriod>("month");
+  const [drawer, setDrawer] = useState<DrawerTarget>({ kind: "none" });
 
   useEffect(() => {
     let live = true;
@@ -180,7 +201,8 @@ export function FinanceWorkspace({
     );
   }
 
-  const summary = summarize(snapshot);
+  const summary = summarizePeriod(snapshot, periodRange(period));
+  const reportSummary = summarize(snapshot);
   const activeFunds = snapshot.funds;
 
   return (
@@ -198,17 +220,33 @@ export function FinanceWorkspace({
         <OverviewSection
           snapshot={snapshot}
           summary={summary}
+          period={period}
+          onPeriod={setPeriod}
           onNewBatch={() => setDialog({ kind: "batch" })}
           onNewExpense={() => setDialog({ kind: "expense" })}
+          onNewGiving={() => setDialog({ kind: "giving" })}
+          onTransfer={() => setDialog({ kind: "transfer" })}
           onSection={onSection}
+          onOpen={setDrawer}
         />
       )}
 
       {section === "tithes" && (
         <TithesSection
           batches={snapshot.batches}
+          giving={snapshot.giving}
           churchId={churchId ?? null}
           onNew={() => setDialog({ kind: "batch" })}
+          onNewGiving={() => setDialog({ kind: "giving" })}
+          onStatement={(giving) =>
+            giving.memberId
+              ? setDialog({
+                  kind: "statement",
+                  memberId: giving.memberId,
+                  memberName: giving.memberName ?? "Member",
+                })
+              : undefined
+          }
           onStepDone={done}
           onLock={async (id) => done(await lockBatchFn({ data: { id, churchId: churchId ?? null } }))}
         />
@@ -236,6 +274,7 @@ export function FinanceWorkspace({
           onSecond={(expense) => setDialog({ kind: "decision", expense, mode: "second" })}
           onDisburse={(expense) => setDialog({ kind: "disburse", expense })}
           onVoid={(expense) => setDialog({ kind: "void", expense })}
+          onOpen={(expense) => setDrawer({ kind: "expense", expense })}
         />
       )}
 
@@ -246,14 +285,21 @@ export function FinanceWorkspace({
           kind={kindFilter}
           onQuery={setQuery}
           onKind={setKindFilter}
+          onOpen={(transaction) => setDrawer({ kind: "transaction", transaction })}
         />
       )}
 
-      {section === "funds" && <FundsSection snapshot={snapshot} onAdd={() => setDialog({ kind: "account" })} />}
+      {section === "funds" && (
+        <FundsSection
+          snapshot={snapshot}
+          onAdd={() => setDialog({ kind: "account" })}
+          onTransfer={() => setDialog({ kind: "transfer" })}
+        />
+      )}
 
       {section === "budgets" && <BudgetsSection budgets={snapshot.budgets} onNew={() => setDialog({ kind: "budget" })} />}
 
-      {section === "reports" && <ReportsSection snapshot={snapshot} summary={summary} />}
+      {section === "reports" && <ReportsSection snapshot={snapshot} summary={reportSummary} />}
 
       {section === "users" && (
         <UsersSection assignments={snapshot.assignments} onAssign={() => setDialog({ kind: "assignment" })} />
@@ -277,6 +323,43 @@ export function FinanceWorkspace({
           onSubmit={async (input) =>
             done(await createDonationFn({ data: { ...input, churchId: churchId ?? null } }))
           }
+        />
+      )}
+
+      {dialog.kind === "giving" && (
+        <MemberGivingDialog
+          open
+          onClose={close}
+          batches={snapshot.batches.map((batch) => ({
+            id: batch.id,
+            label: `${batch.serviceDate} · ${batch.serviceCategory}`,
+          }))}
+          onSearchMembers={(query) =>
+            searchGivingMembersFn({ data: { query, churchId: churchId ?? null } })
+          }
+          onSubmit={async (input) =>
+            done(await createGivingFn({ data: { ...input, churchId: churchId ?? null } }))
+          }
+        />
+      )}
+
+      {dialog.kind === "transfer" && (
+        <TransferDialog
+          open
+          onClose={close}
+          accounts={snapshot.accounts}
+          onSubmit={async (input) =>
+            done(await transferAccountsFn({ data: { ...input, churchId: churchId ?? null } }))
+          }
+        />
+      )}
+
+      {dialog.kind === "statement" && (
+        <StatementDialog
+          memberId={dialog.memberId}
+          memberName={dialog.memberName}
+          churchId={churchId ?? null}
+          onClose={close}
         />
       )}
 
@@ -404,6 +487,17 @@ export function FinanceWorkspace({
           </Field>
         </Modal>
       )}
+
+      <FinancialDrawer
+        target={drawer}
+        accounts={snapshot.accounts}
+        funds={snapshot.funds}
+        onClose={() => setDrawer({ kind: "none" })}
+        onVoid={(expense) => {
+          setDrawer({ kind: "none" });
+          setDialog({ kind: "void", expense });
+        }}
+      />
     </div>
   );
 }
@@ -413,107 +507,265 @@ export function FinanceWorkspace({
 function OverviewSection({
   snapshot,
   summary,
+  period,
+  onPeriod,
   onNewBatch,
   onNewExpense,
+  onNewGiving,
+  onTransfer,
   onSection,
+  onOpen,
 }: {
   snapshot: FinanceSnapshot;
-  summary: FinanceSummary;
+  summary: ReturnType<typeof summarizePeriod>;
+  period: CockpitPeriod;
+  onPeriod: (period: CockpitPeriod) => void;
   onNewBatch: () => void;
   onNewExpense: () => void;
+  onNewGiving: () => void;
+  onTransfer: () => void;
   onSection: (section: string) => void;
+  onOpen: (target: DrawerTarget) => void;
 }) {
-  const lastMonth = summary.trend[0]?.incomeMinor ?? 0;
-  const trendPct = lastMonth > 0 ? Math.round(((summary.incomeMonthMinor - lastMonth) / lastMonth) * 100) : 0;
-  const uncounted = snapshot.batches.filter((b) => b.status === "draft");
-  const pending = snapshot.expenses.filter((e) => e.status === "requested");
-  const maxTrend = Math.max(1, ...summary.trend.map((t) => Math.max(t.incomeMinor, t.expenseMinor)));
+  const flow = monthlyFlow(snapshot, 6);
+  const maxFlow = Math.max(1, ...flow.map((point) => Math.max(point.incomeMinor, point.expenseMinor)));
+  const pendingExpenses = snapshot.expenses.filter((e) => e.status === "requested").slice(0, 6);
+  const waitingDeposits = snapshot.batches
+    .filter((b) => b.status === "locked" && !b.depositAt)
+    .slice(0, 6);
+  const budgetTone = summary.budgets.percent >= 90 ? "red" : summary.budgets.percent >= 75 ? "amber" : "green";
 
   return (
     <div className="space-y-4">
+      {/* The cockpit bar: one date range drives every number below it. */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2">
+        <div className="flex items-center gap-2">
+          <label htmlFor="finance-period" className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Period
+          </label>
+          <select
+            id="finance-period"
+            value={period}
+            onChange={(e) => onPeriod(e.target.value as CockpitPeriod)}
+            className="h-7 rounded-md border border-input bg-background px-2 text-[11px]"
+          >
+            {cockpitPeriods.map((option) => (
+              <option key={option} value={option}>
+                {financePeriodLabels[option]}
+              </option>
+            ))}
+          </select>
+          <span className="text-[10px] text-muted-foreground tabular-nums">
+            {summary.range.start} → {summary.range.end}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" className="text-xs" onClick={onNewBatch}>
+            + Record offering
+          </Button>
+          <Button size="sm" variant="outline" className="text-xs" onClick={onNewExpense}>
+            + New expense
+          </Button>
+          <Button size="sm" variant="outline" className="text-xs" onClick={onNewGiving}>
+            + Member giving
+          </Button>
+          <Button size="sm" variant="outline" className="text-xs" onClick={onTransfer}>
+            ⇄ Transfer funds
+          </Button>
+        </div>
+      </div>
+
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi
-          label="Income this month"
-          value={formatMoney(summary.incomeMonthMinor)}
-          hint={trendPct === 0 ? "No change vs last month" : `${trendPct > 0 ? "+" : ""}${trendPct}% vs last month`}
+          label={`Income — ${summary.range.label}`}
+          value={formatMoney(summary.incomeMinor)}
+          hint={`${summary.movements} posted movement${summary.movements === 1 ? "" : "s"}`}
           icon={HandCoins}
           tone="positive"
         />
-        <Kpi label="Expenses this month" value={formatMoney(summary.expenseMonthMinor)} icon={Receipt} tone="negative" />
-        <Kpi label="Available balance" value={formatMoney(summary.balanceMinor)} hint="Across all accounts" icon={Wallet} />
-        <Kpi label="Pending approvals" value={String(summary.pendingApprovals)} hint="Requests waiting on a decision" icon={AlertCircle} />
+        <Kpi
+          label={`Expenses — ${summary.range.label}`}
+          value={formatMoney(summary.expenseMinor)}
+          hint={summary.netMinor >= 0 ? `${formatMoney(summary.netMinor)} net surplus` : `${formatMoney(-summary.netMinor)} net shortfall`}
+          icon={Receipt}
+          tone="negative"
+        />
+        <Kpi
+          label="Liquid balances"
+          value={formatMoney(summary.liquidMinor)}
+          hint={`Across ${summary.activeAccounts} account${summary.activeAccounts === 1 ? "" : "s"}`}
+          icon={Wallet}
+        />
+        <Kpi
+          label="Budget utilization"
+          value={summary.budgets.approvedMinor > 0 ? `${summary.budgets.percent}%` : "No budget"}
+          hint={
+            summary.budgets.approvedMinor > 0
+              ? `${formatMoney(summary.budgets.remainingMinor)} remaining`
+              : "Create a budget line to track this"
+          }
+          icon={PiggyBank}
+        />
       </div>
-
-      {(uncounted.length > 0 || pending.length > 0) && (
-        <Panel title="Action required" description="Work waiting on the finance team.">
-          <ul className="divide-y divide-border text-[11px]">
-            {uncounted.map((batch) => (
-              <li key={batch.id} className="flex items-center justify-between gap-3 py-2">
-                <span className="min-w-0 truncate">
-                  Uncounted batch — {batch.serviceDate} · {batch.serviceCategory}
-                </span>
-                <Button size="sm" variant="ghost" className="h-6 text-[10px]" onClick={() => onSection("tithes")}>
-                  Open
-                </Button>
-              </li>
-            ))}
-            {pending.map((expense) => (
-              <li key={expense.id} className="flex items-center justify-between gap-3 py-2">
-                <span className="min-w-0 truncate">
-                  {expense.payee} — {formatMoney(expense.amountMinor)} · {expense.category}
-                </span>
-                <Button size="sm" variant="ghost" className="h-6 text-[10px]" onClick={() => onSection("expenses")}>
-                  Review
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="Cashflow trend" description="Income against expenses, in pesos.">
-          <div className="space-y-3">
-            {summary.trend.map((point) => (
-              <div key={point.month} className="space-y-1">
-                <p className="text-[10px] font-medium text-muted-foreground">{point.month}</p>
-                <div className="flex items-center gap-2">
-                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-emerald-500" style={{ width: `${(point.incomeMinor / maxTrend) * 100}%` }} />
+        <Panel title="Cashflow trend" description="Income and expenses for the last six months, in pesos.">
+          {flow.every((point) => point.incomeMinor === 0 && point.expenseMinor === 0) ? (
+            <p className="text-[11px] text-muted-foreground">
+              Nothing posted yet. Lock an offering batch or pay an expense and the bars appear here.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {flow.map((point) => (
+                <div key={point.month} className="flex items-center gap-2">
+                  <span className="w-14 shrink-0 text-[10px] tabular-nums text-muted-foreground">{point.month}</span>
+                  <div className="flex flex-1 flex-col gap-1">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-emerald-500"
+                        style={{ width: `${(point.incomeMinor / maxFlow) * 100}%` }}
+                        title={`Income ${formatMoney(point.incomeMinor)}`}
+                      />
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-rose-500"
+                        style={{ width: `${(point.expenseMinor / maxFlow) * 100}%` }}
+                        title={`Expenses ${formatMoney(point.expenseMinor)}`}
+                      />
+                    </div>
                   </div>
-                  <Money minor={point.incomeMinor} className="w-24 text-right text-[10px] text-emerald-700" />
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-rose-500" style={{ width: `${(point.expenseMinor / maxTrend) * 100}%` }} />
+                  <div className="w-28 shrink-0 text-right">
+                    <p className="text-[10px] tabular-nums text-emerald-700">+{formatMoney(point.incomeMinor)}</p>
+                    <p className="text-[10px] tabular-nums text-rose-700">−{formatMoney(point.expenseMinor)}</p>
                   </div>
-                  <Money minor={point.expenseMinor} className="w-24 text-right text-[10px] text-rose-700" />
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </Panel>
 
-        <Panel title="Fund allocation" description="Where the church's money sits right now.">
-          <ul className="divide-y divide-border text-[11px]">
-            {summary.fundBreakdown.map((fund) => (
-              <li key={fund.name} className="flex items-center justify-between gap-3 py-2">
-                <span className="min-w-0 truncate">{fund.name}</span>
-                <Money minor={fund.minor} className="shrink-0 font-medium" />
-              </li>
-            ))}
-          </ul>
+        <Panel
+          title="Account balances"
+          description="Cash, bank and e-wallet balances read from the ledger — never typed in."
+          actions={
+            <>
+              <Button size="sm" variant="outline" className="text-xs" onClick={onTransfer}>
+                ⇄ Transfer
+              </Button>
+              <Button size="sm" variant="ghost" className="text-xs" onClick={() => onSection("funds")}>
+                Add account
+              </Button>
+            </>
+          }
+          padded={false}
+        >
+          {snapshot.accounts.length === 0 ? (
+            <Empty
+              icon={Wallet}
+              title="No accounts yet"
+              text="Add a bank or petty cash account so offerings and deposits land somewhere."
+              action={
+                <Button size="sm" className="text-xs" onClick={() => onSection("funds")}>
+                  Add an account
+                </Button>
+              }
+            />
+          ) : (
+            <ul className="divide-y divide-border text-[11px]">
+              {snapshot.accounts.map((account) => {
+                const fund = snapshot.funds.find((f) => f.id === account.fundId);
+                return (
+                  <li key={account.id} className="flex items-center justify-between gap-3 px-4 py-2">
+                    <span className="flex min-w-0 items-center gap-1.5 truncate">
+                      <AccountIcon className="text-muted-foreground" />
+                      <span className="truncate">
+                        {account.name}
+                        <span className="text-muted-foreground">
+                          {" "}· {accountKindLabels[account.kind]}
+                          {fund ? ` · ${fund.name}` : ""}
+                        </span>
+                      </span>
+                    </span>
+                    <Money minor={account.balanceMinor} className="shrink-0 font-medium" />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </Panel>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" className="text-xs" onClick={onNewBatch}>
-          Record offering batch
+      <Panel
+        title="Pending workflows"
+        description={`${summary.approvalsWaiting} expense approval${summary.approvalsWaiting === 1 ? "" : "s"} and ${summary.depositsWaiting} bank deposit${summary.depositsWaiting === 1 ? "" : "s"} are waiting.`}
+        padded={false}
+      >
+        {pendingExpenses.length === 0 && waitingDeposits.length === 0 ? (
+          <p className="px-4 py-6 text-[11px] text-muted-foreground">
+            Nothing is waiting on the finance team right now.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border text-[11px]">
+            {pendingExpenses.map((expense) => (
+              <li key={expense.id} className="flex items-center justify-between gap-3 px-4 py-2">
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 truncate text-left hover:underline"
+                  onClick={() => onOpen({ kind: "expense", expense })}
+                >
+                  <span className="font-mono text-[10px] text-muted-foreground">{expense.id}</span> — {expense.payee}{" "}
+                  <span className="text-muted-foreground">· {expense.category}</span>
+                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Money minor={expense.amountMinor} className="font-medium" />
+                  <Button size="sm" variant="ghost" className="h-6 text-[10px]" onClick={() => onSection("expenses")}>
+                    Review
+                  </Button>
+                </div>
+              </li>
+            ))}
+            {waitingDeposits.map((batch) => (
+              <li key={batch.id} className="flex items-center justify-between gap-3 px-4 py-2">
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 truncate text-left hover:underline"
+                  onClick={() => onOpen({ kind: "batch", batch })}
+                >
+                  <span className="font-mono text-[10px] text-muted-foreground">{batch.id}</span> — {batch.serviceDate}{" "}
+                  <span className="text-muted-foreground">· {batch.serviceCategory} · waiting on a bank deposit</span>
+                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Money minor={batch.totalMinor} className="font-medium" />
+                  <Button size="sm" variant="ghost" className="h-6 text-[10px]" onClick={() => onSection("tithes")}>
+                    Open
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <Panel title="Fund allocation" description="Where the church's money sits right now." padded={false}>
+        <ul className="divide-y divide-border text-[11px]">
+          {summary.fundBreakdown.map((fund) => (
+            <li key={fund.name} className="flex items-center justify-between gap-3 px-4 py-2">
+              <span className="min-w-0 truncate">{fund.name}</span>
+              <Money minor={fund.minor} className="shrink-0 font-medium" />
+            </li>
+          ))}
+        </ul>
+      </Panel>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Pill tone={budgetTone as "green" | "amber" | "red"}>
+          Budgets {summary.budgets.percent}% used
+        </Pill>
+        <Button size="sm" variant="outline" className="text-xs" onClick={() => onSection("budgets")}>
+          Review budgets
         </Button>
-        <Button size="sm" variant="outline" className="text-xs" onClick={onNewExpense}>
-          New expense request
-        </Button>
-        <Button size="sm" variant="outline" className="text-xs" onClick={() => onSection("reports")}>
+        <Button size="sm" variant="ghost" className="text-xs" onClick={() => onSection("reports")}>
           Monthly summary
         </Button>
       </div>
@@ -525,19 +777,26 @@ function OverviewSection({
 
 function TithesSection({
   batches,
+  giving,
   churchId,
   onNew,
+  onNewGiving,
+  onStatement,
   onStepDone,
   onLock,
 }: {
   batches: BatchRecord[];
+  giving: GivingRecord[];
   churchId?: string | null;
   onNew: () => void;
+  onNewGiving: () => void;
+  onStatement: (giving: GivingRecord) => void;
   onStepDone: (result: Done) => void;
   onLock: (id: string) => Promise<Done>;
 }) {
   const [openBatch, setOpenBatch] = useState<BatchRecord | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const givingTotal = giving.reduce((sum, record) => sum + record.amountMinor, 0);
 
   return (
     <div className="space-y-4">
@@ -617,6 +876,80 @@ function TithesSection({
         )}
       </Panel>
 
+      <Panel
+        title="Member giving envelopes"
+        description="Who gave what. Recording a gift names the giver; it never posts income a second time."
+        actions={
+          <Button size="sm" className="text-xs" onClick={onNewGiving}>
+            + Record member giving
+          </Button>
+        }
+        padded={false}
+      >
+        {giving.length === 0 ? (
+          <Empty
+            icon={HandCoins}
+            title="No envelopes recorded yet"
+            text="Record one gift against a member and their annual giving statement builds itself."
+            action={
+              <Button size="sm" className="text-xs" onClick={onNewGiving}>
+                Record member giving
+              </Button>
+            }
+          />
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px]">
+                <thead className="border-b border-border bg-muted/40 text-[10px] uppercase text-muted-foreground">
+                  <tr>
+                    {["Date", "Member", "Kind", "Envelope", "Method", "Amount", ""].map((h) => (
+                      <th key={h} className="whitespace-nowrap px-3 py-2 text-left font-semibold">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {giving.slice(0, 50).map((record) => (
+                    <tr key={record.id} className="hover:bg-muted/30">
+                      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{record.receivedAt}</td>
+                      <td className="px-3 py-2">{record.memberName ?? "Unlinked"}</td>
+                      <td className="px-3 py-2">
+                        {givingTypeLabels[record.givingType]}
+                        {record.isConfidential && (
+                          <span className="ml-1 text-[9px] text-muted-foreground">confidential</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-muted-foreground">{record.envelopeNo ?? "—"}</td>
+                      <td className="px-3 py-2">{paymentMethodLabels[record.method]}</td>
+                      <td className="px-3 py-2 text-right font-medium">
+                        <Money minor={record.amountMinor} />
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right">
+                        {record.memberId && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-1.5 text-[10px]"
+                            onClick={() => onStatement(record)}
+                          >
+                            Statement
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="border-t border-border px-3 py-2 text-[11px]">
+              {giving.length} gift{giving.length === 1 ? "" : "s"} · <span className="font-semibold tabular-nums">{formatMoney(givingTotal)}</span>
+            </p>
+          </>
+        )}
+      </Panel>
+
       {openBatch && (
         <Modal
           open
@@ -665,6 +998,156 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
       <dt className="text-muted-foreground">{label}</dt>
       <dd className={strong ? "font-semibold tabular-nums" : "tabular-nums"}>{value}</dd>
     </div>
+  );
+}
+
+/* ------------------------------------------------------ giving statement */
+
+/**
+ * One member's year of giving, printed or copied out.
+ *
+ * The statement is assembled from saved giving rows, so nothing here can invent
+ * a gift. Confidential pastoral gifts stay inside the total and are counted, not
+ * listed, which is why the footer says so out loud.
+ */
+function StatementDialog({
+  memberId,
+  memberName,
+  churchId,
+  onClose,
+}: {
+  memberId: string;
+  memberName: string;
+  churchId?: string | null;
+  onClose: () => void;
+}) {
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(thisYear);
+  const [statement, setStatement] = useState<ReturnType<typeof annualGivingStatement> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(true);
+
+  useEffect(() => {
+    let live = true;
+    setBusy(true);
+    setError(null);
+    givingStatementFn({ data: { memberId, year, churchId: churchId ?? null } })
+      .then((result) => {
+        if (!live) return;
+        if (result.ok) setStatement(result.data);
+        else setError(result.error);
+        setBusy(false);
+      })
+      .catch(() => {
+        if (!live) return;
+        setError("Could not build the statement.");
+        setBusy(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [memberId, year, churchId]);
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Annual giving statement — ${memberName}`}
+      description="A year of giving for this member, built from the envelopes recorded."
+      footer={
+        <>
+          <Button size="sm" variant="outline" className="text-xs" onClick={() => window.print()}>
+            Print statement
+          </Button>
+          <Button size="sm" variant="ghost" className="text-xs" onClick={onClose}>
+            Close
+          </Button>
+        </>
+      }
+    >
+      <Field label="Year" id="stmt-year">
+        <select
+          id="stmt-year"
+          value={year}
+          onChange={(e) => setYear(Number(e.target.value))}
+          className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+        >
+          {[thisYear, thisYear - 1, thisYear - 2, thisYear - 3].map((y) => (
+            <option key={y} value={y}>
+              {y}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      {busy ? (
+        <p className="text-[11px] text-muted-foreground">Building the statement…</p>
+      ) : error ? (
+        <Notice onDismiss={() => setError(null)}>{error}</Notice>
+      ) : statement ? (
+        <div className="space-y-3" data-print-root>
+          <div className="rounded-md border border-border p-3">
+            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
+              Total given in {statement.year}
+            </p>
+            <p className="mt-1 text-lg font-semibold tabular-nums">{formatMoney(statement.totalMinor)}</p>
+            <p className="text-[10px] text-muted-foreground">
+              Across {statement.giftCount} gift{statement.giftCount === 1 ? "" : "s"}
+              {statement.confidentialCount > 0
+                ? ` · ${statement.confidentialCount} confidential, counted but not listed`
+                : ""}
+            </p>
+          </div>
+
+          {statement.byType.length === 0 ? (
+            <p className="text-[11px] text-muted-foreground">No giving recorded for this year.</p>
+          ) : (
+            <dl className="divide-y divide-border text-[11px]">
+              {statement.byType.map((row) => (
+                <Row key={row.type} label={row.label} value={formatMoney(row.minor)} />
+              ))}
+            </dl>
+          )}
+
+          {statement.byMonth.some((row) => row.minor > 0) && (
+            <div>
+              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Month by month</p>
+              <ul className="mt-1 grid grid-cols-2 gap-x-4 text-[11px]">
+                {statement.byMonth
+                  .filter((row) => row.minor > 0)
+                  .map((row) => (
+                    <li key={row.month} className="flex justify-between tabular-nums">
+                      <span className="text-muted-foreground">{row.month}</span>
+                      <span>{formatMoney(row.minor)}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
+
+          {statement.entries.length > 0 && (
+            <div>
+              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Individual gifts</p>
+              <ul className="mt-1 divide-y divide-border text-[11px]">
+                {statement.entries.map((record) => (
+                  <li key={record.id} className="flex items-center justify-between gap-3 py-1">
+                    <span className="text-muted-foreground">
+                      {record.receivedAt} · {givingTypeLabels[record.givingType]}
+                      {record.envelopeNo ? ` · envelope ${record.envelopeNo}` : ""}
+                    </span>
+                    <span className="tabular-nums">{formatMoney(record.amountMinor)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <p className="text-[10px] text-muted-foreground">
+            A confidential pastoral gift is included in the total but is never listed here or on the printed slip.
+          </p>
+        </div>
+      ) : null}
+    </Modal>
   );
 }
 
@@ -769,6 +1252,7 @@ function ExpensesSection({
   onSecond,
   onDisburse,
   onVoid,
+  onOpen,
 }: {
   expenses: ExpenseRecord[];
   query: string;
@@ -781,6 +1265,7 @@ function ExpensesSection({
   onSecond: (expense: ExpenseRecord) => void;
   onDisburse: (expense: ExpenseRecord) => void;
   onVoid: (expense: ExpenseRecord) => void;
+  onOpen: (expense: ExpenseRecord) => void;
 }) {
   return (
     <div className="space-y-3">
@@ -845,7 +1330,13 @@ function ExpensesSection({
                   return (
                     <tr key={expense.id} className="hover:bg-muted/30">
                       <td className="px-3 py-2">
-                        <span className="block truncate font-medium">{expense.payee}</span>
+                        <button
+                          type="button"
+                          className="block max-w-[160px] truncate text-left font-medium hover:underline"
+                          onClick={() => onOpen(expense)}
+                        >
+                          {expense.payee}
+                        </button>
                         <span className="block max-w-[200px] truncate text-[10px] text-muted-foreground">{expense.purpose}</span>
                       </td>
                       <td className="px-3 py-2">{expense.category}</td>
@@ -914,12 +1405,14 @@ function TransactionsSection({
   kind,
   onQuery,
   onKind,
+  onOpen,
 }: {
   transactions: TransactionRecord[];
   query: string;
   kind: "all" | "inflow" | "outflow" | "transfer";
   onQuery: (value: string) => void;
   onKind: (value: "all" | "inflow" | "outflow" | "transfer") => void;
+  onOpen: (transaction: TransactionRecord) => void;
 }) {
   // The running balance only means something oldest-first, so it is worked out
   // in date order first and then shown against each row of the displayed list.
@@ -1008,7 +1501,7 @@ function TransactionsSection({
               {transactions.map((txn) => {
                 const balance = balances.get(txn.id) ?? 0;
                 return (
-                  <tr key={txn.id} className="hover:bg-muted/30">
+                  <tr key={txn.id} className="cursor-pointer hover:bg-muted/30" onClick={() => onOpen(txn)}>
                     <td className="whitespace-nowrap px-3 py-2 tabular-nums">{txn.occurredAt}</td>
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-[10px]">{txn.reference}</td>
                     <td className="px-3 py-2">
@@ -1033,16 +1526,29 @@ function TransactionsSection({
 
 /* ------------------------------------------------------------------- funds */
 
-function FundsSection({ snapshot, onAdd }: { snapshot: FinanceSnapshot; onAdd: () => void }) {
+function FundsSection({
+  snapshot,
+  onAdd,
+  onTransfer,
+}: {
+  snapshot: FinanceSnapshot;
+  onAdd: () => void;
+  onTransfer: () => void;
+}) {
   return (
     <div className="space-y-4">
       <Panel
         title="Accounts"
         description="Bank, petty cash and digital wallets. Balances come from the ledger, not from typing."
         actions={
-          <Button size="sm" className="text-xs" onClick={onAdd}>
-            + Add fund or account
-          </Button>
+          <>
+            <Button size="sm" variant="outline" className="text-xs" onClick={onTransfer}>
+              ⇄ Transfer funds
+            </Button>
+            <Button size="sm" className="text-xs" onClick={onAdd}>
+              + Add fund or account
+            </Button>
+          </>
         }
         padded={false}
       >

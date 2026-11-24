@@ -258,6 +258,98 @@ export const paymentMethodLabels: Record<PaymentMethod, string> = {
   "in-kind": "In-kind",
 };
 
+/* ------------------------------------------------------------ member giving */
+
+// Envelope giving: one row per giver per gift. The money is already in the
+// ledger as an offering batch total; this row says who it came from, which is
+// what an annual giving statement is built from.
+export const givingTypes = [
+  "tithe",
+  "offering",
+  "building",
+  "missions",
+  "thanksgiving",
+  "special",
+] as const;
+export type GivingType = (typeof givingTypes)[number];
+
+export const givingTypeLabels: Record<GivingType, string> = {
+  tithe: "Tithe",
+  offering: "Offering",
+  building: "Building fund",
+  missions: "Missions",
+  thanksgiving: "Thanksgiving",
+  special: "Special gift",
+};
+
+export type GivingRecord = {
+  id: string;
+  memberId?: string | undefined;
+  personId?: string | undefined;
+  memberName?: string | undefined;
+  batchId?: string | undefined;
+  envelopeNo?: string | undefined;
+  givingType: GivingType;
+  amountMinor: number;
+  method: PaymentMethod;
+  referenceNo?: string | undefined;
+  receivedAt: string;
+  isConfidential: boolean;
+  notes?: string | undefined;
+  createdAt?: string | undefined;
+};
+
+/** A member the giving form can credit: enough to tell two people apart. */
+export type GivingMemberOption = {
+  id: string;
+  label: string;
+  email?: string | undefined;
+};
+
+/** The year a gift belongs to, from its `received_at` date. */
+export function givingYear(record: GivingRecord): number {
+  return Number(record.receivedAt.slice(0, 4));
+}
+
+/**
+ * One member's year of giving, the way a printed statement reads it: a total,
+ * the split by kind of gift, and the split by month. Confidential gifts are
+ * counted in the total but never itemised, so a pastoral gift does not appear
+ * line by line on a slip someone else may see.
+ */
+export function annualGivingStatement(records: GivingRecord[], year: number) {
+  const yearRecords = records.filter((record) => givingYear(record) === year);
+  const disclosed = yearRecords.filter((record) => !record.isConfidential);
+  const totalMinor = yearRecords.reduce((sum, record) => sum + record.amountMinor, 0);
+  const byType = givingTypes
+    .map((type) => ({
+      type,
+      label: givingTypeLabels[type],
+      minor: yearRecords.filter((r) => r.givingType === type).reduce((sum, r) => sum + r.amountMinor, 0),
+    }))
+    .filter((row) => row.minor > 0);
+  const byMonth = Array.from({ length: 12 }, (_, index) => {
+    const month = String(index + 1).padStart(2, "0");
+    return {
+      month,
+      minor: yearRecords
+        .filter((r) => r.receivedAt.slice(5, 7) === month)
+        .reduce((sum, r) => sum + r.amountMinor, 0),
+    };
+  });
+  return {
+    year,
+    totalMinor,
+    giftCount: yearRecords.length,
+    confidentialCount: yearRecords.length - disclosed.length,
+    byType,
+    byMonth,
+    entries: disclosed,
+  };
+}
+
+export type GivingStatement = ReturnType<typeof annualGivingStatement>;
+
 /** A check, transfer or e-wallet payment needs a reference number. */
 export function needsReference(method: PaymentMethod): boolean {
   return method !== "cash" && method !== "in-kind";
@@ -344,6 +436,55 @@ export function budgetPercent(approvedMinor: number, spentMinor: number): number
   return Math.min(100, Math.round((spentMinor / approvedMinor) * 100));
 }
 
+/**
+ * What a new expense request means for its ministry budget line.
+ *
+ *   ok              — comfortably inside the approved amount
+ *   warning         — 75% or more used, shown but not blocking
+ *   second-approval — 90% or more used, needs a second signer before payment
+ *   blocked         — the request would go over the approved amount
+ */
+export type BudgetReview = {
+  kind: "ok" | "warning" | "second-approval" | "blocked";
+  percent: number;
+  message?: string;
+};
+
+export function budgetReview(input: {
+  approvedMinor: number;
+  spentMinor: number;
+  incomingMinor: number;
+  department: string;
+}): BudgetReview {
+  const { approvedMinor, spentMinor, incomingMinor, department } = input;
+  if (approvedMinor <= 0) return { kind: "ok", percent: 0 };
+  const projectedMinor = spentMinor + incomingMinor;
+  const ratio = projectedMinor / approvedMinor;
+  const percent = Math.round(ratio * 100);
+  if (ratio > 1) {
+    return {
+      kind: "blocked",
+      percent,
+      message: `${department} would reach ${percent}% of its approved budget — pass a budget supplement before requesting this expense.`,
+    };
+  }
+  if (ratio >= 0.9) {
+    return {
+      kind: "second-approval",
+      percent,
+      message: `${department} would reach ${percent}% of its budget, so this expense needs a second approval before it is paid.`,
+    };
+  }
+  if (ratio >= 0.75) {
+    return {
+      kind: "warning",
+      percent,
+      message: `${department} would reach ${percent}% of its budget. Watch this line.`,
+    };
+  }
+  return { kind: "ok", percent };
+}
+
 /* ------------------------------------------------------ responsibilities */
 
 export const financeDuties = ["count", "record", "approve", "disburse", "reconcile"] as const;
@@ -421,6 +562,10 @@ export type BatchRecord = {
   depositRef?: string | undefined;
   depositAt?: string | undefined;
   depositMinor?: number | undefined;
+  // The account holding the money: the cash box the bag went to, and the bank
+  // account the treasurer later banked it into.
+  targetAccountId?: string | undefined;
+  depositAccountId?: string | undefined;
 };
 
 export type DonationRecord = {
@@ -451,6 +596,9 @@ export type ExpenseRecord = {
   checkNo?: string | undefined;
   paidAt?: string | undefined;
   fundId?: string | undefined;
+  ministryId?: string | undefined;
+  budgetId?: string | undefined;
+  disbursedFromAccountId?: string | undefined;
   attachmentUrl?: string | undefined;
   createdAt?: string | undefined;
 };
@@ -472,10 +620,13 @@ export type TransactionRecord = {
 
 export type BudgetRecord = {
   id: string;
+  ministryId?: string | undefined;
   department: string;
   period: string;
+  fiscalYear: number;
   approvedMinor: number;
   spentMinor: number;
+  allocatedFundId?: string | undefined;
 };
 
 export type AssignmentRecord = {
@@ -497,6 +648,7 @@ export type FinanceSnapshot = {
   expenses: ExpenseRecord[];
   transactions: TransactionRecord[];
   budgets: BudgetRecord[];
+  giving: GivingRecord[];
   assignments: AssignmentRecord[];
 };
 
@@ -543,6 +695,7 @@ export const emptySnapshot: FinanceSnapshot = {
   expenses: [],
   transactions: [],
   budgets: [],
+  giving: [],
   assignments: [],
 };
 
@@ -618,6 +771,134 @@ export function summarize(snapshot: FinanceSnapshot, today = new Date()): Financ
     fundBreakdown,
     trend,
   };
+}
+
+/* ------------------------------------------------------------ date periods */
+
+// The cockpit asks one question before anything else: "which stretch of time am
+// I looking at?" These are the four presets a treasurer actually uses.
+export const cockpitPeriods = ["month", "last-month", "quarter", "year"] as const;
+export type CockpitPeriod = (typeof cockpitPeriods)[number];
+
+export const financePeriodLabels: Record<CockpitPeriod, string> = {
+  month: "This month",
+  "last-month": "Last month",
+  quarter: "This quarter",
+  year: "Year to date",
+};
+
+function isoDay(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+export type PeriodRange = { period: CockpitPeriod; start: string; end: string; label: string };
+
+/**
+ * The first and last day of a preset, worked out in local time so the range
+ * matches the dates people typed on the vouchers. Both ends are inclusive.
+ */
+export function periodRange(period: CockpitPeriod, today = new Date()): PeriodRange {
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  let start: Date;
+  let end: Date = today;
+  if (period === "month") {
+    start = new Date(year, month, 1);
+  } else if (period === "last-month") {
+    start = new Date(year, month - 1, 1);
+    end = new Date(year, month, 0);
+  } else if (period === "quarter") {
+    start = new Date(year, Math.floor(month / 3) * 3, 1);
+  } else {
+    start = new Date(year, 0, 1);
+  }
+  return { period, start: isoDay(start), end: isoDay(end), label: financePeriodLabels[period] };
+}
+
+/** True when a YYYY-MM-DD date sits inside the range, both ends included. */
+export function inPeriod(day: string, range: PeriodRange): boolean {
+  const key = day.slice(0, 10);
+  return key >= range.start && key <= range.end;
+}
+
+/** Everything the overview cockpit needs for the chosen stretch of time. */
+export type PeriodSummary = {
+  range: PeriodRange;
+  incomeMinor: number;
+  expenseMinor: number;
+  netMinor: number;
+  movements: number;
+  liquidMinor: number;
+  activeAccounts: number;
+  approvalsWaiting: number;
+  depositsWaiting: number;
+  fundBreakdown: { name: string; minor: number }[];
+  budgets: { approvedMinor: number; spentMinor: number; percent: number; remainingMinor: number };
+};
+
+export function summarizePeriod(snapshot: FinanceSnapshot, range: PeriodRange): PeriodSummary {
+  // Reversals cancel themselves inside the ledger totals; only real money in
+  // and out of the period counts toward the two headline numbers.
+  const posted = snapshot.transactions.filter(
+    (t) => t.status === "posted" && t.sourceType !== "adjustment" && t.sourceType !== "transfer" && inPeriod(t.occurredAt, range),
+  );
+  const incomeMinor = posted.filter((t) => t.kind === "inflow").reduce((sum, t) => sum + t.amountMinor, 0);
+  const expenseMinor = posted.filter((t) => t.kind === "outflow").reduce((sum, t) => sum + t.amountMinor, 0);
+
+  const budgets = snapshot.budgets.reduce(
+    (acc, line) => ({ approved: acc.approved + line.approvedMinor, spent: acc.spent + line.spentMinor }),
+    { approved: 0, spent: 0 },
+  );
+  const percent = budgets.approved > 0 ? Math.round((budgets.spent / budgets.approved) * 100) : 0;
+
+  return {
+    range,
+    incomeMinor,
+    expenseMinor,
+    netMinor: incomeMinor - expenseMinor,
+    movements: posted.length,
+    liquidMinor: snapshot.accounts.reduce((sum, account) => sum + account.balanceMinor, 0),
+    activeAccounts: snapshot.accounts.length,
+    approvalsWaiting: snapshot.expenses.filter((e) => e.status === "requested").length,
+    // A locked bag that has not reached a bank account yet is money somebody
+    // is still carrying, so it belongs in the to-do list.
+    depositsWaiting: snapshot.batches.filter((b) => b.status === "locked").length,
+    fundBreakdown: snapshot.funds.map((fund) => ({ name: fund.name, minor: fundBalance(snapshot, fund.id) })),
+    budgets: {
+      approvedMinor: budgets.approved,
+      spentMinor: budgets.spent,
+      percent,
+      remainingMinor: Math.max(0, budgets.approved - budgets.spent),
+    },
+  };
+}
+
+/**
+ * Income and expense for each of the last `count` months, oldest first, so the
+ * cockpit can draw a bar chart that reads left to right like a calendar page.
+ */
+export function monthlyFlow(
+  snapshot: FinanceSnapshot,
+  count = 6,
+  today = new Date(),
+): { month: string; incomeMinor: number; expenseMinor: number }[] {
+  const posted = snapshot.transactions.filter(
+    (t) => t.status === "posted" && t.sourceType !== "adjustment" && t.sourceType !== "transfer",
+  );
+  const months: string[] = [];
+  for (let back = count - 1; back >= 0; back -= 1) {
+    const d = new Date(today.getFullYear(), today.getMonth() - back, 15);
+    months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+  }
+  return months.map((month) => ({
+    month,
+    incomeMinor: posted
+      .filter((t) => t.kind === "inflow" && monthKey(t.occurredAt) === month)
+      .reduce((sum, t) => sum + t.amountMinor, 0),
+    expenseMinor: posted
+      .filter((t) => t.kind === "outflow" && monthKey(t.occurredAt) === month)
+      .reduce((sum, t) => sum + t.amountMinor, 0),
+  }));
 }
 
 /* ----------------------------------------------------------------- filters */

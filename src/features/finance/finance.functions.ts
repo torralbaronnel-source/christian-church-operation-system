@@ -1,5 +1,5 @@
 import { apiRequest } from "@/lib/api-client";
-import type { FinanceSnapshot } from "./finance-directory";
+import type { FinanceSnapshot, GivingStatement } from "./finance-directory";
 
 // Client-callable finance functions.
 //
@@ -91,7 +91,31 @@ export const saveAssignmentFn = (input: Wrapped<ChurchRef> & { data: unknown }) 
     body: input.data,
   });
 
-/* ------------------------------------------------ Sunday cash chain */
+/* ------------------------------------------------------------ member giving */
+
+export const createGivingFn = (input: Wrapped<ChurchRef> & { data: unknown }) =>
+  apiRequest<{ ok: boolean; error?: string }>("/api/finance/giving/create", {
+    method: "POST",
+    body: input.data,
+  });
+
+export const searchGivingMembersFn = (input: { data: { query: string; limit?: number } & ChurchRef }) =>
+  apiRequest<{ id: string; label: string; email?: string }[]>("/api/finance/giving/members", {
+    method: "POST",
+    body: input.data,
+  });
+
+export const givingStatementFn = (input: { data: { memberId: string; year: number } & ChurchRef }) =>
+  apiRequest<{ ok: true; data: GivingStatement } | { ok: false; error: string }>(
+    "/api/finance/giving/statement",
+    { method: "POST", body: input.data },
+  );
+
+export const transferAccountsFn = (input: Wrapped<ChurchRef> & { data: unknown }) =>
+  apiRequest<{ ok: boolean; error?: string }>("/api/finance/transfer", {
+    method: "POST",
+    body: input.data,
+  });
 
 export const recordCollectionFn = (
   input: Wrapped<{ id: string; bagNo: string; headUsher: string } & ChurchRef>,

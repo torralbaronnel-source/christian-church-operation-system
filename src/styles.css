@@ -157,3 +157,36 @@
     color: var(--color-foreground);
   }
 }
+
+/*
+ * Printing a giving statement.
+ *
+ * A pastor hands this slip to a member, so the paper shows the statement and
+ * nothing else — no sidebar, no dialog buttons, no other rows of the profile.
+ * Anything inside a `data-print-root` prints; everything around it stays on
+ * screen. A screen without that marker prints as it looks, which is what the
+ * browser's own Ctrl+P still does.
+ */
+@media print {
+  body:has([data-print-root]) * {
+    visibility: hidden;
+  }
+
+  [data-print-root],
+  [data-print-root] * {
+    visibility: visible;
+  }
+
+  [data-print-root] {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    padding: 0;
+    border: 0;
+  }
+
+  [data-print-root] > div > button {
+    display: none;
+  }
+}

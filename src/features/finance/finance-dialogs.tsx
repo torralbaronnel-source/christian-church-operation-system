@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Field, Modal, Notice, SubmitButton } from "./finance-ui";
+import { ministryDirectory } from "@/lib/ministry-directory";
 import {
   cashDenominations,
   defaultFinancePermissions,
@@ -12,15 +13,20 @@ import {
   financeDuties,
   financeRoles,
   formatMoney,
+  givingTypeLabels,
+  givingTypes,
+  needsReference,
   parseMoneyToMinor,
   paymentMethodLabels,
   paymentMethods,
   serviceCategories,
   type AssignmentRecord,
+  type AccountRecord,
   type DenominationCount,
   type DisbursementMethod,
   type ExpenseRecord,
   type FundRecord,
+  type GivingType,
   type PaymentMethod,
   type ServiceCategory,
 } from "./finance-directory";
@@ -436,12 +442,14 @@ export function ExpenseDialog({
     amount: string;
     requestedBy: string;
     fundId?: string;
+    ministryId?: string;
     attachmentUrl?: string;
   }) => Promise<Done>;
 }) {
   const [payee, setPayee] = useState("");
   const [purpose, setPurpose] = useState("");
   const [category, setCategory] = useState<string>(expenseCategories[0]);
+  const [ministryId, setMinistryId] = useState("");
   const [amount, setAmount] = useState("");
   const [requestedBy, setRequestedBy] = useState("");
   const [fundId, setFundId] = useState(funds.find((f) => f.kind === "general")?.id ?? funds[0]?.id ?? "");
@@ -469,6 +477,7 @@ export function ExpenseDialog({
       amount,
       requestedBy: requestedBy.trim(),
       ...(fundId ? { fundId } : {}),
+      ...(ministryId ? { ministryId } : {}),
       ...(attachmentUrl.trim() ? { attachmentUrl: attachmentUrl.trim() } : {}),
     });
     setBusy(false);
@@ -548,6 +557,22 @@ export function ExpenseDialog({
 
         <Field label="Requested by" id="exp-requester" hint="This name cannot approve the request later.">
           <Input id="exp-requester" value={requestedBy} onChange={(e) => setRequestedBy(e.target.value)} className="h-8 text-xs" required />
+        </Field>
+
+        <Field label="Ministry (optional)" id="exp-ministry" hint="Links this expense to the ministry's budget line.">
+          <select
+            id="exp-ministry"
+            value={ministryId}
+            onChange={(e) => setMinistryId(e.target.value)}
+            className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+          >
+            <option value="">Not a ministry expense</option>
+            {ministryDirectory.map((ministry) => (
+              <option key={ministry.id} value={ministry.id}>
+                {ministry.name}
+              </option>
+            ))}
+          </select>
         </Field>
 
         <Field label="Receipt / quotation link (optional)" id="exp-attachment">
@@ -836,9 +861,10 @@ export function BudgetDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (input: { department: string; period: string; approved: string }) => Promise<Done>;
+  onSubmit: (input: { department: string; period: string; approved: string; ministryId?: string }) => Promise<Done>;
 }) {
   const [department, setDepartment] = useState<string>(expenseCategories[0]);
+  const [ministryId, setMinistryId] = useState("");
   const [period, setPeriod] = useState(String(new Date().getFullYear()));
   const [approved, setApproved] = useState("");
   const [busy, setBusy] = useState(false);
@@ -850,7 +876,7 @@ export function BudgetDialog({
     const minor = money(approved);
     if (minor === undefined || minor <= 0) return setError("Enter the approved amount, like 30000.00.");
     setBusy(true);
-    const result = await onSubmit({ department, period, approved });
+    const result = await onSubmit({ department, period, approved, ...(ministryId ? { ministryId } : {}) });
     setBusy(false);
     if (!result.ok) {
       setError(result.error ?? "Could not create the budget.");
@@ -899,6 +925,22 @@ export function BudgetDialog({
         </div>
         <Field label="Approved budget" id="bgt-approved">
           <Input id="bgt-approved" value={approved} onChange={(e) => setApproved(e.target.value)} className="h-8 text-xs tabular-nums" placeholder="0.00" required />
+        </Field>
+
+        <Field label="Ministry (optional)" id="bgt-ministry" hint="Ties this budget line to a ministry so its expenses are measured against it.">
+          <select
+            id="bgt-ministry"
+            value={ministryId}
+            onChange={(e) => setMinistryId(e.target.value)}
+            className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+          >
+            <option value="">No ministry</option>
+            {ministryDirectory.map((ministry) => (
+              <option key={ministry.id} value={ministry.id}>
+                {ministry.name}
+              </option>
+            ))}
+          </select>
         </Field>
       </form>
     </Modal>
@@ -1008,3 +1050,515 @@ export function AssignmentDialog({
 
 export type AssignmentTarget = AssignmentRecord;
 export type DonationFund = FundRecord;
+
+/* -------------------------------------------------------- account transfer */
+
+/**
+ * Move money between two of the church's own accounts.
+ *
+ * Two sides are written in one save, so a clerk cannot record only the money
+ * going out. The fee line is separate on purpose: that money really leaves.
+ */
+export function TransferDialog({
+  open,
+  onClose,
+  accounts,
+  onSubmit,
+}: {
+  open: boolean;
+  onClose: () => void;
+  accounts: AccountRecord[];
+  onSubmit: (input: {
+    fromAccountId: string;
+    toAccountId: string;
+    amount: string;
+    reference: string;
+    fee?: string;
+    occurredAt: string;
+    notes?: string;
+  }) => Promise<Done>;
+}) {
+  const [fromAccountId, setFromAccountId] = useState(accounts[0]?.id ?? "");
+  const [toAccountId, setToAccountId] = useState(accounts[1]?.id ?? "");
+  const [amount, setAmount] = useState("");
+  const [reference, setReference] = useState("");
+  const [fee, setFee] = useState("");
+  const [occurredAt, setOccurredAt] = useState(today());
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+    if (!fromAccountId || !toAccountId) {
+      setError("Choose the account the money leaves and the one it reaches.");
+      return;
+    }
+    if (fromAccountId === toAccountId) {
+      setError("Choose two different accounts.");
+      return;
+    }
+    const minor = money(amount);
+    if (minor === undefined || minor <= 0) {
+      setError("Enter an amount above zero, like 1250.00.");
+      return;
+    }
+    if (!reference.trim()) {
+      setError("Enter a reference for the transfer.");
+      return;
+    }
+    if (fee.trim() && money(fee) === undefined) {
+      setError("Enter the fee as a number, or leave it blank.");
+      return;
+    }
+
+    setBusy(true);
+    const result = await onSubmit({
+      fromAccountId,
+      toAccountId,
+      amount,
+      reference: reference.trim(),
+      ...(fee.trim() ? { fee } : {}),
+      occurredAt,
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+    });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error ?? "Could not record the transfer.");
+      return;
+    }
+    setAmount("");
+    setReference("");
+    setFee("");
+    setNotes("");
+    onClose();
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      busy={busy}
+      title="Transfer funds"
+      description="Move money between the church's own accounts — GCash to bank, bank to petty cash."
+      footer={
+        <>
+          <Button type="button" variant="ghost" size="sm" className="text-xs" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <SubmitButton busy={busy} form="transfer-dialog-form" label="Save transfer" />
+        </>
+      }
+    >
+      <form id="transfer-dialog-form" onSubmit={submit} className="space-y-3">
+        {error && <Notice onDismiss={() => setError(null)}>{error}</Notice>}
+
+        {accounts.length < 2 ? (
+          <Notice tone="amber">
+            A transfer needs two accounts. Add another bank account, wallet or cash box first.
+          </Notice>
+        ) : null}
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="From account" id="trf-from">
+            <select
+              id="trf-from"
+              value={fromAccountId}
+              onChange={(e) => setFromAccountId(e.target.value)}
+              className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+            >
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name} · {formatMoney(account.balanceMinor)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="To account" id="trf-to">
+            <select
+              id="trf-to"
+              value={toAccountId}
+              onChange={(e) => setToAccountId(e.target.value)}
+              className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+            >
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Amount" id="trf-amount">
+            <Input
+              id="trf-amount"
+              placeholder="0.00"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              className="h-8 text-xs tabular-nums"
+              required
+            />
+          </Field>
+          <Field label="Transfer fee (optional)" id="trf-fee" hint="Logged as a bank expense, not part of the moved amount.">
+            <Input
+              id="trf-fee"
+              placeholder="0.00"
+              value={fee}
+              onChange={(e) => setFee(e.target.value)}
+              className="h-8 text-xs tabular-nums"
+            />
+          </Field>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Reference" id="trf-ref" hint="The bank or wallet reference for this move.">
+            <Input
+              id="trf-ref"
+              value={reference}
+              onChange={(e) => setReference(e.target.value)}
+              className="h-8 text-xs"
+              required
+            />
+          </Field>
+          <Field label="Date" id="trf-date">
+            <Input
+              id="trf-date"
+              type="date"
+              value={occurredAt}
+              onChange={(e) => setOccurredAt(e.target.value)}
+              className="h-8 text-xs"
+              required
+            />
+          </Field>
+        </div>
+
+        <Field label="Notes (optional)" id="trf-notes">
+          <Textarea id="trf-notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className="text-xs" />
+        </Field>
+
+        <p className="text-[10px] text-muted-foreground">
+          Both sides are recorded together, so the church's total balance stays the same — only where the money sits
+          changes.
+        </p>
+      </form>
+    </Modal>
+  );
+}
+
+/* ----------------------------------------------------------- member giving */
+
+/**
+ * Record one envelope against a member.
+ *
+ * The member is chosen by typing a name or member number and picking from the
+ * list, so a gift is credited to a real directory row instead of free text. The
+ * dialog says plainly that this does not add income a second time — the money
+ * was already counted in the batch or the donation.
+ */
+export function MemberGivingDialog({
+  open,
+  onClose,
+  batches,
+  onSearchMembers,
+  onSubmit,
+}: {
+  open: boolean;
+  onClose: () => void;
+  batches: { id: string; label: string }[];
+  onSearchMembers: (query: string) => Promise<{ id: string; label: string; email?: string }[]>;
+  onSubmit: (input: {
+    memberId: string;
+    batchId?: string;
+    envelopeNo?: string;
+    givingType: GivingType;
+    amount: string;
+    method: PaymentMethod;
+    referenceNo?: string;
+    receivedAt: string;
+    isConfidential: boolean;
+    notes?: string;
+  }) => Promise<Done>;
+}) {
+  const [query, setQuery] = useState("");
+  const [options, setOptions] = useState<{ id: string; label: string; email?: string }[]>([]);
+  const [searched, setSearched] = useState(false);
+  const [memberId, setMemberId] = useState("");
+  const [memberLabel, setMemberLabel] = useState("");
+  const [batchId, setBatchId] = useState("");
+  const [envelopeNo, setEnvelopeNo] = useState("");
+  const [givingType, setGivingType] = useState<GivingType>("tithe");
+  const [amount, setAmount] = useState("");
+  const [method, setMethod] = useState<PaymentMethod>("cash");
+  const [referenceNo, setReferenceNo] = useState("");
+  const [receivedAt, setReceivedAt] = useState(today());
+  const [isConfidential, setIsConfidential] = useState(false);
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const needsRef = needsReference(method) && method !== "in-kind";
+
+  // The lookup runs on every keystroke but keeps only the last answer, so a slow
+  // reply from an earlier letter cannot replace the list for the current one.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const handle = setTimeout(() => {
+      onSearchMembers(query)
+        .then((rows) => {
+          if (!live) return;
+          setOptions(rows);
+          setSearched(true);
+        })
+        .catch(() => {
+          if (live) setOptions([]);
+        });
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(handle);
+    };
+  }, [query, open]);
+
+  function pick(option: { id: string; label: string; email?: string }) {
+    setMemberId(option.id);
+    setMemberLabel(option.label);
+    setQuery(option.label);
+    setOptions([]);
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null);
+    if (!memberId) {
+      setError("Choose the member this giving belongs to.");
+      return;
+    }
+    const minor = money(amount);
+    if (minor === undefined || minor <= 0) {
+      setError("Enter an amount above zero, like 1250.00.");
+      return;
+    }
+    if (needsRef && !referenceNo.trim()) {
+      setError("A transfer, check or e-wallet gift needs a reference number.");
+      return;
+    }
+
+    setBusy(true);
+    const result = await onSubmit({
+      memberId,
+      ...(batchId ? { batchId } : {}),
+      ...(envelopeNo.trim() ? { envelopeNo: envelopeNo.trim() } : {}),
+      givingType,
+      amount,
+      method,
+      ...(referenceNo.trim() ? { referenceNo: referenceNo.trim() } : {}),
+      receivedAt,
+      isConfidential,
+      ...(notes.trim() ? { notes: notes.trim() } : {}),
+    });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error ?? "Could not record the gift.");
+      return;
+    }
+    setAmount("");
+    setReferenceNo("");
+    setEnvelopeNo("");
+    setNotes("");
+    setIsConfidential(false);
+    onClose();
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      busy={busy}
+      title="Record member giving"
+      description="Names the giver behind one envelope or tithe, so an annual statement can be printed."
+      footer={
+        <>
+          <Button type="button" variant="ghost" size="sm" className="text-xs" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <SubmitButton busy={busy} form="giving-dialog-form" label="Save giving" />
+        </>
+      }
+    >
+      <form id="giving-dialog-form" onSubmit={submit} className="space-y-3">
+        {error && <Notice onDismiss={() => setError(null)}>{error}</Notice>}
+
+        <Field
+          label="Member"
+          id="giv-member"
+          hint="Search by name or member number, then pick the row so the gift lands on a real record."
+        >
+          <Input
+            id="giv-member"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setMemberId("");
+              setMemberLabel("");
+            }}
+            placeholder="e.g. Maria Santos or CCOS-2026-00012"
+            className="h-8 text-xs"
+            autoComplete="off"
+            required
+          />
+          {memberId ? (
+            <p className="mt-1 text-[10px] text-emerald-700">Credited to {memberLabel}</p>
+          ) : options.length > 0 ? (
+            <ul className="mt-1 max-h-40 overflow-y-auto rounded-md border border-border">
+              {options.map((option) => (
+                <li key={option.id}>
+                  <button
+                    type="button"
+                    onClick={() => pick(option)}
+                    className="block w-full px-2 py-1 text-left text-[11px] hover:bg-accent"
+                  >
+                    {option.label}
+                    {option.email ? <span className="text-muted-foreground"> · {option.email}</span> : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : searched && query.trim() ? (
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              No member matches that. Add them in Church Membership first.
+            </p>
+          ) : null}
+        </Field>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Kind of gift" id="giv-type">
+            <select
+              id="giv-type"
+              value={givingType}
+              onChange={(e) => setGivingType(e.target.value as GivingType)}
+              className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+            >
+              {givingTypes.map((type) => (
+                <option key={type} value={type}>
+                  {givingTypeLabels[type]}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Amount" id="giv-amount">
+            <Input
+              id="giv-amount"
+              placeholder="0.00"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              className="h-8 text-xs tabular-nums"
+              required
+            />
+          </Field>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Date received" id="giv-date">
+            <Input
+              id="giv-date"
+              type="date"
+              value={receivedAt}
+              onChange={(e) => setReceivedAt(e.target.value)}
+              className="h-8 text-xs"
+              required
+            />
+          </Field>
+          <Field label="Envelope no. (optional)" id="giv-envelope">
+            <Input
+              id="giv-envelope"
+              value={envelopeNo}
+              onChange={(e) => setEnvelopeNo(e.target.value)}
+              className="h-8 text-xs"
+            />
+          </Field>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Method" id="giv-method">
+            <select
+              id="giv-method"
+              value={method}
+              onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+              className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+            >
+              {paymentMethods
+                .filter((m) => m !== "in-kind")
+                .map((m) => (
+                  <option key={m} value={m}>
+                    {paymentMethodLabels[m]}
+                  </option>
+                ))}
+            </select>
+          </Field>
+          <Field label={needsRef ? "Reference no." : "Reference (optional)"} id="giv-ref">
+            <Input
+              id="giv-ref"
+              value={referenceNo}
+              onChange={(e) => setReferenceNo(e.target.value)}
+              className="h-8 text-xs"
+            />
+          </Field>
+        </div>
+
+        <Field
+          label="Offering batch (optional)"
+          id="giv-batch"
+          hint="Tie this envelope to the Sunday batch it was counted in. Leave it blank for a gift given at another time."
+        >
+          <select
+            id="giv-batch"
+            value={batchId}
+            onChange={(e) => setBatchId(e.target.value)}
+            className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+          >
+            <option value="">Not in a batch</option>
+            {batches.map((batch) => (
+              <option key={batch.id} value={batch.id}>
+                {batch.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+
+        <label className="flex items-start gap-2 text-[11px]">
+          <input
+            type="checkbox"
+            checked={isConfidential}
+            onChange={(e) => setIsConfidential(e.target.checked)}
+            className="mt-0.5 h-3.5 w-3.5"
+          />
+          <span>
+            Confidential pastoral gift
+            <span className="block text-[10px] text-muted-foreground">
+              Counted in the member's total, but never itemised on the printed statement.
+            </span>
+          </span>
+        </label>
+
+        <Field label="Notes (optional)" id="giv-notes">
+          <Textarea
+            id="giv-notes"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={2}
+            className="text-xs"
+          />
+        </Field>
+
+        <p className="text-[10px] text-muted-foreground">
+          This does not post income again — the money was already counted in the batch or the donation. It only
+          records who gave it.
+        </p>
+      </form>
+    </Modal>
+  );
+}

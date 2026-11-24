@@ -47,6 +47,7 @@ import {
 } from "@/features/households/households-directory";
 import { HouseholdsPanel } from "@/features/households/HouseholdsPanel";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
+import { MemberGivingPanel } from "@/features/finance/MemberGivingPanel";
 
 type Pane =
   | { kind: "none" }
@@ -663,7 +664,16 @@ export function MembershipWorkspace({ role }: { role: string }) {
                   )
                 }
               />
-              {/* Thumb-zone action bar: the four things a leader does on a phone */}
+              {/* Their year of giving, opened from the record the spec names. */}
+              {!demo && (
+                <div className="border-t border-border px-4 py-3">
+                  <MemberGivingPanel
+                    memberId={pane.member.id}
+                    memberName={fullName(pane.member)}
+                    churchId={churchId}
+                  />
+                </div>
+              )}
               <div className="sticky bottom-0 flex gap-1 border-t border-border bg-card px-2 py-1 md:hidden">
                 <a href={`tel:${(pane.member.phone ?? "").replace(/\s/g, "")}`} className="flex flex-1 flex-col items-center rounded-md py-1 text-[10px] font-medium text-primary">
                   Call

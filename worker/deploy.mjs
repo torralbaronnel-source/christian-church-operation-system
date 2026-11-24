@@ -12,7 +12,9 @@ execFileSync(
     "--external:node:*",
     "--outfile=worker/dist/api.js",
   ],
-  { stdio: "inherit" },
+  // Windows refuses to spawn a .cmd shim directly (EINVAL), so the shell runs
+  // the command there. Every argument is a fixed literal, so nothing is injected.
+  { stdio: "inherit", shell: process.platform === "win32" },
 );
 execFileSync(process.execPath, ["worker/upload.mjs"], { stdio: "inherit" });
 execFileSync(process.execPath, ["worker/secrets.mjs"], { stdio: "inherit" });
