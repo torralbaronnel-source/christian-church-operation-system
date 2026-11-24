@@ -2,7 +2,7 @@
  * Which tenant a request arrived for, read from the address it was made to.
  *
  * In a white-label portal the domain *is* the tenant: a visitor on
- * `portal.gracechurch.ph` or `grace.nextlevelpanel.site` must land in Grace's portal
+ * `portal.gracechurch.ph` or `grace.coss.life` must land in Grace's portal
  * without typing a church name. The host therefore has to be read carefully —
  * behind a proxy or Cloudflare the request URL still says `localhost`, so the
  * forwarded host comes first and the URL is only the last resort.
@@ -16,7 +16,7 @@ import {
 /** Hosts that belong to the platform itself rather than to any one church. */
 export const PLATFORM_ROOT_DOMAINS = platformRootDomains();
 
-/** The free subdomain every church gets, e.g. `grace.nextlevelpanel.site`. */
+/** The free subdomain every church gets, e.g. `grace.coss.life`. */
 export const CHURCH_SUBDOMAIN_SUFFIX = churchSubdomainSuffix();
 
 /**

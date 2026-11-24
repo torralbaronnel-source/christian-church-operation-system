@@ -155,17 +155,19 @@ export function computeDnsGuidance(
   };
 }
 
+export const PLATFORM_WORKER_PLACEHOLDER = "__CCOS_PLATFORM_DOMAIN__";
+
 /** The one-time platform owner setup, kept in one place for the console card. */
 export const PLATFORM_WORKER_CODE = `/**
  * CCOS multi-tenant subdomain proxy.
- * Sends *.nextlevelpanel.site to the main app while keeping the tenant host.
+ * Sends *.${PLATFORM_WORKER_PLACEHOLDER} to the main app while keeping the tenant host.
  */
 export default {
   async fetch(request) {
     const url = new URL(request.url);
-    const tenantHost = url.hostname; // e.g. grace.nextlevelpanel.site
+    const tenantHost = url.hostname; // e.g. grace.${PLATFORM_WORKER_PLACEHOLDER}
 
-    url.hostname = "nextlevelpanel.site";
+    url.hostname = "${PLATFORM_WORKER_PLACEHOLDER}";
 
     const forwarded = new Request(url.toString(), {
       method: request.method,
@@ -175,11 +177,16 @@ export default {
     });
 
     forwarded.headers.set("X-Forwarded-Host", tenantHost);
-    forwarded.headers.set("Host", "nextlevelpanel.site");
+    forwarded.headers.set("Host", "${PLATFORM_WORKER_PLACEHOLDER}");
 
     return fetch(forwarded);
   },
 };`;
+
+/** The worker script with the live platform domain filled in. */
+export function platformWorkerCode(domain: string = DEFAULT_PLATFORM_DOMAIN) {
+  return PLATFORM_WORKER_CODE.split(PLATFORM_WORKER_PLACEHOLDER).join(domain);
+}
 
 /** Built once at render time so the code above and the card never drift apart. */
 export function platformSetupSteps(platformDomain: string = DEFAULT_PLATFORM_DOMAIN) {

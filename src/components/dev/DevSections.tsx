@@ -56,6 +56,7 @@ import {
   dnsProviders,
   looksLikeHostname,
   platformSetupSteps,
+  platformWorkerCode,
   type DnsProvider,
 } from "@/lib/domain-guidance";
 import { filterChurches, statusCounts, type DevStatusFilter, type DevSearch } from "@/lib/dev-search";
@@ -1367,10 +1368,10 @@ export function DomainsSection({
             <div>
               <div className="flex items-center justify-between gap-2 px-4 py-2">
                 <span className="text-[11px] font-medium">Worker script</span>
-                <CopyButton value={PLATFORM_WORKER_CODE} label="Copy script" />
+                <CopyButton value={platformWorkerCode(platformDomain())} label="Copy script" />
               </div>
               <pre className="max-h-64 overflow-auto border-t border-border bg-muted/30 px-4 py-3 font-mono text-[10px] leading-relaxed text-muted-foreground">
-                {PLATFORM_WORKER_CODE}
+                {platformWorkerCode(platformDomain())}
               </pre>
             </div>
             <p className="px-4 py-2 text-[10px] text-muted-foreground">

@@ -10,11 +10,14 @@
  * console, the portal and the server modules can all read the same answer.
  */
 
-/** The platform's domain while the app is being built and tested. */
-export const DEFAULT_PLATFORM_DOMAIN = "nextlevelpanel.site";
+/** The platform's permanent domain: Church Operations System. */
+export const DEFAULT_PLATFORM_DOMAIN = "coss.life";
 
 /** Hosts that belong to the platform itself rather than to any one church. */
 const EXTRA_PLATFORM_HOSTS = [
+  // The domain the platform ran on before it moved to coss.life. Kept so existing
+  // church links, bookmarks and emailed credential slips keep working.
+  "nextlevelpanel.site",
   "lovable.app",
   "lovable.dev",
   "lovableproject.com",
@@ -56,12 +59,12 @@ export function platformDomain(): string {
   return cleaned || DEFAULT_PLATFORM_DOMAIN;
 }
 
-/** `.nextlevelpanel.site` — what a church subdomain ends with. */
+/** `.coss.life` — what a church subdomain ends with. */
 export function churchSubdomainSuffix(): string {
   return `.${platformDomain()}`;
 }
 
-/** `grace.nextlevelpanel.site` — a church's free portal address. */
+/** `grace.coss.life` — a church's free portal address. */
 export function churchSubdomainFor(slug: string): string {
   return `${slug}${churchSubdomainSuffix()}`;
 }
@@ -71,7 +74,7 @@ export function platformRootDomains(): string[] {
   return [platformDomain(), ...EXTRA_PLATFORM_HOSTS];
 }
 
-/** The CNAME target churches point at: `edge.nextlevelpanel.site`. */
+/** The CNAME target churches point at: `edge.coss.life`. */
 export function edgeTargetDefault(): string {
   return `edge.${platformDomain()}`;
 }

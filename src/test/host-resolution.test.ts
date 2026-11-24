@@ -5,7 +5,7 @@ import { DEFAULT_PLATFORM_DOMAIN, churchSubdomainFor, edgeTargetDefault, platfor
 describe("normalizeDomain", () => {
   it("strips protocol, port, path and trailing dot", () => {
     expect(normalizeDomain("https://Portal.GraceChurch.ph:8443/login")).toBe("portal.gracechurch.ph");
-    expect(normalizeDomain("  grace.nextlevelpanel.site.  ")).toBe("grace.nextlevelpanel.site");
+    expect(normalizeDomain("  grace.coss.life.  ")).toBe("grace.coss.life");
     expect(normalizeDomain(null)).toBe("");
   });
 });

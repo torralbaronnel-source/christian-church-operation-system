@@ -157,9 +157,9 @@ export type PlatformBranding = {
 export const defaultPlatformBranding: PlatformBranding = {
   platformName: "CCOS",
   tagline: "Next-Generation Church Management & Operations Platform",
-  companyName: "NextLevelPanel Technologies",
-  supportEmail: "support@nextlevelpanel.site",
-  publicUrl: "https://nextlevelpanel.site",
+  companyName: "CCOS",
+  supportEmail: "support@coss.life",
+  publicUrl: "https://coss.life",
   logoLightUrl: null,
   logoDarkUrl: null,
   logoIconUrl: null,
@@ -167,7 +167,7 @@ export const defaultPlatformBranding: PlatformBranding = {
   ogImageUrl: null,
   watermarkPolicy: "tenant_toggleable",
   watermarkCustomText: "Powered by CCOS",
-  watermarkLinkUrl: "https://nextlevelpanel.site",
+  watermarkLinkUrl: "https://coss.life",
   adminConsoleTheme: "slate",
   adminDensity: "standard",
 };

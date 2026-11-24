@@ -48,7 +48,7 @@ function TermsPage() {
 
       <LegalSection heading="3. White-label & domain responsibilities">
         <LegalPoint label="Subdomains and custom domains">
-          CCOS grants the Church a revocable right to use designated <code>&lt;slug&gt;.nextlevelpanel.site</code>{" "}
+          CCOS grants the Church a revocable right to use designated <code>&lt;slug&gt;.coss.life</code>{" "}
           subdomains, and to point its own verified custom domains at the CCOS edge network.
         </LegalPoint>
         <LegalPoint label="Content accountability">

@@ -19,7 +19,7 @@ import {
 // real church admin writes from their own church subdomain, so that is the
 // origin used here — it is the tenant guard, not the origin check, that must
 // answer the anonymous caller.
-const ORIGIN = "https://gnccc.nextlevelpanel.site";
+const ORIGIN = "https://gnccc.coss.life";
 
 function call(path: string, body: unknown = {}) {
   const request = new Request(`https://ccos-api.example${path}`, {

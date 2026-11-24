@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
+import { DEFAULT_PLATFORM_DOMAIN } from "@/lib/platform-domain";
 import {
   auditLogs,
   churchAuthSessions,
@@ -82,7 +83,7 @@ function loginUrlFor(church: {
   if (custom && church.dnsStatus === "verified" && church.sslStatus === "verified") {
     return `https://${custom}/login`;
   }
-  const base = (process.env["PLATFORM_DOMAIN"] ?? "nextlevelpanel.site")
+  const base = (process.env["PLATFORM_DOMAIN"] ?? DEFAULT_PLATFORM_DOMAIN)
     .trim()
     .replace(/^['"]|['"]$/g, "")
     .replace(/^https?:\/\//, "")

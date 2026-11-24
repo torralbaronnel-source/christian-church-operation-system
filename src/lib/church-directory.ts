@@ -113,7 +113,7 @@ export type ChurchPatch = Omit<
   givingUrl?: string | null;
 };
 
-/** Subdomain suffix every church gets for free: <slug>.nextlevelpanel.site */
+/** Subdomain suffix every church gets for free: <slug>.coss.life */
 export const SUBDOMAIN_SUFFIX = platformDomain();
 
 export const DEFAULT_PRIMARY_COLOR = "#172B4D";

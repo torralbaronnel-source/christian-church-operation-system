@@ -165,7 +165,7 @@ export function BrandingWorkspace() {
                         id={`brand-${field.key}`}
                         value={(draft[field.key] as string | null) ?? ""}
                         onChange={(event) => patch({ [field.key]: event.target.value || null } as Partial<BrandingDraft>)}
-                        placeholder="https://files.nextlevelpanel.site/branding/…"
+                        placeholder="https://files.coss.life/branding/…"
                         className={`${fieldClass} min-w-0 flex-1`}
                       />
                       <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] font-medium hover:bg-muted">
