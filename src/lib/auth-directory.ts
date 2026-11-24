@@ -32,6 +32,37 @@ export function sameOrigin(request: Request) {
     return false;
   }
 }
+/**
+ * The site a host belongs to: `api.coss.life` and `gnccc.coss.life` both belong to
+ * `coss.life`. Browsers compare cookies on this, so the session cookie rules do too.
+ */
+function siteOf(host: string) {
+  const clean = (host || "").toLowerCase().split(":")[0]!.replace(/\.$/, "");
+  if (!clean || clean === "localhost" || !clean.includes(".") || /^[\d.]+$/.test(clean)) return clean;
+  const parts = clean.split(".");
+  return parts.length <= 2 ? clean : parts.slice(-2).join(".");
+}
+
+/**
+ * True when the page that made the request lives on the same site as the API —
+ * the app on `coss.life` or `gnccc.coss.life` calling `api.coss.life`.
+ *
+ * A first-party request can be answered with a plain `SameSite=Lax` cookie, which
+ * every browser keeps. A cross-site one (an embedded preview on `lovable.app`)
+ * needs `SameSite=None; Secure; Partitioned` instead.
+ */
+export function sameSiteRequest(url: string, header: (name: string) => string | undefined) {
+  const origin = header("origin") ?? header("referer");
+  if (!origin) return false;
+  try {
+    const apiHost = header("x-forwarded-host")?.split(",")[0]?.trim() || new URL(url).host;
+    const pageSite = siteOf(new URL(origin).hostname);
+    return Boolean(pageSite) && pageSite === siteOf(apiHost);
+  } catch {
+    return false;
+  }
+}
+
 export const logoSlots = ["logoUrl", "logoDarkUrl", "logoIconUrl", "faviconUrl", "appleTouchIconUrl"] as const;
 export type SidebarStyle = "light" | "brand" | "dark";
 export type BorderRadius = "compact" | "standard" | "rounded" | "smooth";

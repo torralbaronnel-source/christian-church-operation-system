@@ -19,11 +19,13 @@ export default defineConfig({
   vite: {
     define: {
       "import.meta.env.VITE_PLATFORM_DOMAIN": JSON.stringify(
-        process.env["PLATFORM_DOMAIN"] ?? process.env["VITE_PLATFORM_DOMAIN"] ?? "nextlevelpanel.site",
+        process.env["PLATFORM_DOMAIN"] ?? process.env["VITE_PLATFORM_DOMAIN"] ?? "coss.life",
       ),
-      // The API runs as the ccos-api worker; the browser calls that host.
+      // The API runs as the ccos-api worker behind the platform's own domain, so
+      // the browser calls `api.coss.life` — same site as the church pages, which
+      // keeps the session cookie first-party instead of a blocked third-party one.
       "import.meta.env.VITE_API_BASE": JSON.stringify(
-        process.env["API_BASE"] ?? process.env["VITE_API_BASE"] ?? "https://ccos-api.torralbaronnel.workers.dev",
+        process.env["API_BASE"] ?? process.env["VITE_API_BASE"] ?? "https://api.coss.life",
       ),
     },
   },

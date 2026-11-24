@@ -4,7 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churchAuthSessions, churchAuthThrottle, churches, people, platformUsers } from "@/lib/schema";
-import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, parseTerminology, sameOrigin, type AuthState, type ChurchBrand, type ChurchTerminology } from "@/lib/auth-directory";
+import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, parseTerminology, sameOrigin, sameSiteRequest, type AuthState, type ChurchBrand, type ChurchTerminology } from "@/lib/auth-directory";
 import { authenticatePassword } from "@/lib/workos.server";
 import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles, resolveIdentity, sessionCookieName, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
@@ -45,15 +45,21 @@ const generic = "Invalid email, password, or church access.";
  * Cookie flags for a session.
  *
  * Behind a reverse proxy the request reaches us over plain http even when the
- * visitor is on https, so the forwarded protocol has to be believed. On https
- * the cookie must be `SameSite=None; Secure` for an embedded preview to keep it.
+ * visitor is on https, so the forwarded protocol has to be believed.
+ *
+ * When the page and the API share one site (`coss.life` and `api.coss.life`) the
+ * session is first-party, and a plain `SameSite=Lax` cookie is the one every
+ * browser keeps. A cross-site caller — an embedded preview on `lovable.app` — is
+ * a third-party request instead, so the cookie needs `None; Secure; Partitioned`.
  */
 function cookieOptions(c: { req: { url: string; header: (name: string) => string | undefined } }) {
   const isHttps = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim() === "https" || new URL(c.req.url).protocol === "https:";
+  if (!isHttps) return { httpOnly: true, secure: false, sameSite: "Lax" as const, path: "/" };
+  if (sameSiteRequest(c.req.url, c.req.header)) return { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "/" };
   // `Partitioned` (CHIPS) keeps a third-party cookie usable when the browser
   // isolates it per top-level site, which is what an embedded preview does.
   // It is only valid next to `Secure`, so it rides with https.
-  return { httpOnly: true, secure: isHttps, sameSite: (isHttps ? "None" : "Lax") as "None" | "Lax", path: "/", ...(isHttps ? { partitioned: true } : {}) };
+  return { httpOnly: true, secure: true, sameSite: "None" as const, path: "/", partitioned: true };
 }
 async function digest(value: string) { return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))).map(b => b.toString(16).padStart(2, "0")).join(""); }
 async function limited(id: string) {

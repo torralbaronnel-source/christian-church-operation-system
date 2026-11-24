@@ -5,15 +5,20 @@ import { and, eq, sql } from 'drizzle-orm';
 import { getDb } from '@/lib/db.server';
 import { platformUsers, platformAuthSessions, churchAuthThrottle } from '@/lib/schema';
 import { authenticatePassword, findWorkosStaff } from '@/lib/workos.server';
-import { sameOrigin, loginBlocked, LOGIN_WINDOW_SECONDS } from '@/lib/auth-directory';
+import { sameOrigin, sameSiteRequest, loginBlocked, LOGIN_WINDOW_SECONDS } from '@/lib/auth-directory';
 import { staffLoginSchema, platformRoles, canPlatform } from '@/lib/platform-access';
 import { devCookieName, DEV_SESSION_SECONDS, getDevSession, issueDevSession } from '@/lib/dev-access.server';
 import { writeAudit } from '@/features/audit-log/audit.server';
 export const platformAuthApi = new Hono();
 platformAuthApi.use('/*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
 function options(request: Request) {
+  const header = (name: string) => request.headers.get(name) ?? undefined;
   const secure = new URL(request.url).protocol === 'https:' || request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() === 'https';
-  return { httpOnly: true, secure, sameSite: secure ? 'None' as const : 'Lax' as const, path: '/', ...(secure ? { partitioned: true } : {}) };
+  if (!secure) return { httpOnly: true, secure: false, sameSite: 'Lax' as const, path: '/' };
+  // Same site as the app (`coss.life` and `api.coss.life`): a plain Lax cookie is
+  // first-party and every browser keeps it. Anything else stays third-party.
+  if (sameSiteRequest(request.url, header)) return { httpOnly: true, secure: true, sameSite: 'Lax' as const, path: '/' };
+  return { httpOnly: true, secure: true, sameSite: 'None' as const, path: '/', partitioned: true };
 }
 async function digest(value: string) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))).map(b => b.toString(16).padStart(2, '0')).join(''); }
 platformAuthApi.get('/me', async c => {
