@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Church,
+  Globe,
   LayoutDashboard,
   LifeBuoy,
   Menu,
@@ -31,7 +32,7 @@ import { useActiveChurch } from "@/lib/active-church";
 import { authRequest, clearSessionToken, useAuth } from "@/lib/auth-query";
 import { useQueryClient } from "@tanstack/react-query";
 
-type FixedRoute = "/" | "/events" | "/attendance" | "/members" | "/certificates" | "/support" | "/users-roles" | "/settings";
+type FixedRoute = "/" | "/events" | "/attendance" | "/members" | "/certificates" | "/support" | "/landing-page" | "/users-roles" | "/settings";
 
 const systemLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
   { to: "/users-roles", label: "Users & Roles", icon: ShieldCheck },
@@ -42,6 +43,7 @@ const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[]
   { to: "/events", label: "Schedule an Event", icon: CalendarDays },
   { to: "/attendance", label: "Attendance", icon: UserCheck },
   { to: "/members", label: "Church Membership", icon: Users },
+  { to: "/landing-page", label: "Landing Page", icon: Globe },
   { to: "/certificates", label: "Certificates", icon: Award },
   { to: "/support", label: "Support", icon: LifeBuoy },
 ];

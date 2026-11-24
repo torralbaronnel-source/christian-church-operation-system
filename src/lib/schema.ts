@@ -881,6 +881,66 @@ export const supportTicketMessages = sqliteTable(
   (table) => [index("support_ticket_messages_ticket_idx").on(table.ticketId, table.createdAt)],
 );
 
+/**
+ * The church's public landing page: the website a visitor sees when they open
+ * the church's own address while signed out.
+ *
+ * One row per church. `servicesJson`, `announcementsJson` and
+ * `givingChannelsJson` hold lists, so an admin can add service times, bulletins
+ * and giving channels without a migration each time.
+ */
+export const churchLandingPages = sqliteTable(
+  "church_landing_pages",
+  {
+    id: text("id").primaryKey(), // clp_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    isPublished: integer("is_published").notNull().default(1),
+
+    // Hero
+    heroBadge: text("hero_badge"),
+    heroTitle: text("hero_title"),
+    heroSubtitle: text("hero_subtitle"),
+    heroImageUrl: text("hero_image_url"),
+    heroPrimaryCtaText: text("hero_primary_cta_text"),
+    heroPrimaryCtaLink: text("hero_primary_cta_link"),
+    heroSecondaryCtaText: text("hero_secondary_cta_text"),
+    heroSecondaryCtaLink: text("hero_secondary_cta_link"),
+
+    // Lists, kept as JSON: services, announcements, giving channels.
+    servicesJson: text("services_json").notNull().default("[]"),
+    announcementsJson: text("announcements_json").notNull().default("[]"),
+    givingChannelsJson: text("giving_channels_json").notNull().default("[]"),
+
+    // Pastoral welcome
+    pastorName: text("pastor_name"),
+    pastorTitle: text("pastor_title"),
+    pastorImageUrl: text("pastor_image_url"),
+    pastorGreeting: text("pastor_greeting"),
+    pastorMessage: text("pastor_message"),
+    pastorQuote: text("pastor_quote"),
+
+    // Giving
+    givingTitle: text("giving_title"),
+    givingVerse: text("giving_verse"),
+    givingInstructions: text("giving_instructions"),
+
+    // Campus & contact
+    campusAddress: text("campus_address"),
+    googleMapsUrl: text("google_maps_url"),
+    contactPhone: text("contact_phone"),
+    contactEmail: text("contact_email"),
+    facebookUrl: text("facebook_url"),
+    youtubeUrl: text("youtube_url"),
+    instagramUrl: text("instagram_url"),
+
+    updatedBy: text("updated_by"),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("church_landing_pages_church_idx").on(table.churchId)],
+);
+
 export type Organization = typeof organizations.$inferSelect;
 export type ChurchRow = typeof churches.$inferSelect;
 export type ChurchAdminRow = typeof churchAdmins.$inferSelect;
@@ -898,6 +958,7 @@ export type MinistryRow = typeof ministries.$inferSelect;
 export type ChurchMemberRow = typeof churchMembers.$inferSelect;
 export type MemberMilestoneRow = typeof memberMilestones.$inferSelect;
 export type SupportTicketRow = typeof supportTickets.$inferSelect;
+export type ChurchLandingPageRow = typeof churchLandingPages.$inferSelect;
 export type SupportTicketMessageRow = typeof supportTicketMessages.$inferSelect;
 export type MemberTransferRow = typeof memberTransfers.$inferSelect;
 export type HouseholdRow = typeof households.$inferSelect;
