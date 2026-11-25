@@ -322,3 +322,146 @@ export function buildChurchWelcomeEmail(params: {
 </body>
 </html>`;
 }
+
+/* ------------------------------------------------------------------ *
+ * Church portal requests: received, alert, declined.
+ *
+ * These three mails are one conversation with a stranger — a pastor who asked
+ * for a portal — so they share one shell rather than repeating the same fifteen
+ * lines of CSS three times. The wording stays plain: what happens next, and when.
+ * ------------------------------------------------------------------ */
+
+function requestEmailShell(params: { heading: string; subheading: string; body: string }): string {
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f7f8fa; margin: 0; padding: 24px; color: #172b4d; }
+    .card { max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0; overflow: hidden; }
+    .header { background: #172b4d; padding: 26px 28px; color: #ffffff; }
+    .header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    .header p { margin: 6px 0 0; font-size: 12px; color: #c7d2e4; }
+    .content { padding: 28px; line-height: 1.55; font-size: 14px; }
+    .info { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px; margin: 18px 0; font-size: 13px; }
+    .row { margin-bottom: 8px; }
+    .row:last-child { margin-bottom: 0; }
+    .label { color: #64748b; display: inline-block; min-width: 130px; }
+    .value { font-weight: 500; color: #0f172a; word-break: break-word; }
+    .btn { display: inline-block; background: #315eab; color: #ffffff; text-decoration: none; padding: 11px 20px; border-radius: 6px; font-weight: 600; font-size: 13px; margin-top: 6px; }
+    .footer { padding: 18px 28px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <h1>${escapeHtml(params.heading)}</h1>
+      <p>${escapeHtml(params.subheading)}</p>
+    </div>
+    <div class="content">
+      ${params.body}
+    </div>
+    <div class="footer">
+      Christian Church Operation System &bull; Church portals
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export function portalRequestReceivedSubject(churchName: string): string {
+  return `We received your church portal request — ${churchName}`;
+}
+
+/** Tells a pastor their application arrived, and what happens next. */
+export function buildPortalRequestReceivedEmail(params: {
+  churchName: string;
+  requesterName: string;
+  portalUrl: string;
+  requestId: string;
+  supportUrl: string;
+}): string {
+  const name = escapeHtml(params.requesterName || "there");
+  const church = escapeHtml(params.churchName);
+  const portal = escapeHtml(params.portalUrl);
+  const reference = escapeHtml(params.requestId);
+  const support = escapeHtml(params.supportUrl);
+  return requestEmailShell({
+    heading: church,
+    subheading: "Your church portal request",
+    body: `<p>Hello <strong>${name}</strong>,</p>
+      <p>Thank you for asking for a workspace for <strong>${church}</strong>. Your request is in the queue and a person from our team reviews every one of them.</p>
+      <div class="info">
+        <div class="row"><span class="label">Reference</span><span class="value">${reference}</span></div>
+        <div class="row"><span class="label">Reserved address</span><span class="value">${portal}</span></div>
+        <div class="row"><span class="label">Review time</span><span class="value">Usually 24 to 48 hours</span></div>
+      </div>
+      <p>We will write to this address once your church is ready, with the sign-in details for the administrator account.</p>
+      <p style="font-size:12px;color:#64748b;margin-top:22px;">
+        Need to add something? Reply to this message or write to <a href="mailto:${support}" style="color:#315eab;">${support}</a> and quote the reference above.
+      </p>`,
+  });
+}
+
+export function portalRequestAlertSubject(params: { churchName: string; slug: string }): string {
+  return `New church request: ${params.churchName} (${params.slug})`;
+}
+
+/** The internal nudge: a request is waiting, with the link that opens it. */
+export function buildPortalRequestAlertEmail(params: {
+  churchName: string;
+  slug: string;
+  requesterName: string;
+  requesterRole: string;
+  requesterEmail: string;
+  requesterPhone: string;
+  location: string;
+  congregationSize: string;
+  requestId: string;
+  consoleUrl: string;
+}): string {
+  const church = escapeHtml(params.churchName);
+  return requestEmailShell({
+    heading: `New request: ${church}`,
+    subheading: "Developer console &bull; Portal requests",
+    body: `<p><strong>${church}</strong> applied for a portal at <strong>${escapeHtml(params.slug)}</strong>.</p>
+      <div class="info">
+        <div class="row"><span class="label">Requested by</span><span class="value">${escapeHtml(params.requesterName)} — ${escapeHtml(params.requesterRole)}</span></div>
+        <div class="row"><span class="label">Email</span><span class="value">${escapeHtml(params.requesterEmail)}</span></div>
+        <div class="row"><span class="label">Phone</span><span class="value">${escapeHtml(params.requesterPhone)}</span></div>
+        <div class="row"><span class="label">Location</span><span class="value">${escapeHtml(params.location)}</span></div>
+        <div class="row"><span class="label">Congregation</span><span class="value">${escapeHtml(params.congregationSize)}</span></div>
+        <div class="row"><span class="label">Reference</span><span class="value">${escapeHtml(params.requestId)}</span></div>
+      </div>
+      <p><a href="${escapeHtml(params.consoleUrl)}" class="btn">Open the request</a></p>`,
+  });
+}
+
+export function portalRequestDeclinedSubject(churchName: string): string {
+  return `About your church portal request — ${churchName}`;
+}
+
+/** A decline that says why, so the pastor is not left guessing. */
+export function buildPortalRequestDeclinedEmail(params: {
+  churchName: string;
+  requesterName: string;
+  reason: string;
+  supportUrl: string;
+}): string {
+  const name = escapeHtml(params.requesterName || "there");
+  const church = escapeHtml(params.churchName);
+  const support = escapeHtml(params.supportUrl);
+  return requestEmailShell({
+    heading: church,
+    subheading: "Church portal request",
+    body: `<p>Hello <strong>${name}</strong>,</p>
+      <p>We reviewed the request for <strong>${church}</strong> and we are not able to open a workspace for it right now.</p>
+      <div class="info">
+        <div class="row"><span class="label">Reason</span><span class="value">${escapeHtml(params.reason)}</span></div>
+      </div>
+      <p>If this looks wrong, or something changes, reply to this message — we would be glad to look again.</p>
+      <p style="font-size:12px;color:#64748b;margin-top:22px;">
+        You can reach us at <a href="mailto:${support}" style="color:#315eab;">${support}</a>.
+      </p>`,
+  });
+}

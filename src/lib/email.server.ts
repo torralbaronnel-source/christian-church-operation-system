@@ -6,6 +6,8 @@
 // service is down, so every failure comes back as `{ ok: false }` and the caller
 // records it in the audit trail.
 
+import { PLATFORM_SUPPORT_EMAIL } from "./support-contact";
+
 const RESEND_API = "https://api.resend.com/emails";
 
 function env(name: string): string {
@@ -19,7 +21,7 @@ export function emailConfigured(): boolean {
 }
 
 /** Where replies go when a church has no address of its own to offer. */
-export const PLATFORM_SUPPORT_ADDRESS = "support@coss.life";
+export const PLATFORM_SUPPORT_ADDRESS = PLATFORM_SUPPORT_EMAIL;
 
 /**
  * The sending address. `RESEND_FROM_EMAIL` wins so each church deployment can

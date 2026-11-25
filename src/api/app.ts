@@ -20,6 +20,7 @@ import { accountApi, rolesApi } from "./account.server";
 import { platformApi } from "./platform.server";
 import { platformBrandingApi } from "./platform-branding.server";
 import { tenantApi } from "./tenant-lifecycle.server";
+import { platformRequestsApi, publicRequestsApi } from "./portal-requests.server";
 
 // The CCOS API: one modular Hono app that owns all REST endpoints.
 // It runs inside the app (TanStack Start routes hand requests here) and as the
@@ -51,6 +52,9 @@ apiApp.route("/auth", authApi);
 apiApp.route("/platform-auth", platformAuthApi);
 apiApp.route("/guards", guardApi);
 apiApp.route("/branding", brandingApi);
+// The public application form on the platform website. The only endpoint here a
+// stranger may call, and it answers with nothing but its own confirmation.
+apiApp.route("/public", publicRequestsApi);
 apiApp.route("/membership", membershipApi);
 apiApp.route("/households", householdsApi);
 apiApp.route("/people", peopleApi);
@@ -65,6 +69,8 @@ apiApp.route("/account", accountApi);
 apiApp.route("/roles", rolesApi);
 apiApp.route("/platform/branding", platformBrandingApi);
 apiApp.route("/platform/tenants", tenantApi);
+// Registered before `/platform` so the review routes are matched first.
+apiApp.route("/platform/portal-requests", platformRequestsApi);
 apiApp.route("/platform", platformApi);
 
 // GET /api/health â€” reports the API and database status.

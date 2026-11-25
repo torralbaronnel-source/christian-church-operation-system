@@ -7,6 +7,7 @@ import {
   Building2,
   Globe,
   History,
+  Inbox,
   LayoutDashboard,
   LifeBuoy,
   Palette,
@@ -26,6 +27,7 @@ import {
 
 const icons: Record<DevSection, LucideIcon> = {
   overview: LayoutDashboard,
+  requests: Inbox,
   churches: Building2,
   admins: UsersRound,
   people: UsersRound,
@@ -36,7 +38,7 @@ const icons: Record<DevSection, LucideIcon> = {
 };
 
 const navGroups: { label: string; items: DevSection[] }[] = [
-  { label: "Platform", items: ["overview", "churches", "admins"] },
+  { label: "Platform", items: ["overview", "requests", "churches", "admins"] },
   { label: "Team", items: ["people", "tickets", "audit"] },
   { label: "White-label", items: ["domains", "themes"] },
 ];
@@ -53,6 +55,7 @@ export function DevShell({
   children,
   staff,
   onSignOut,
+  pendingRequests = 0,
 }: {
   section: DevSection;
   search: DevSearch;
@@ -61,6 +64,8 @@ export function DevShell({
   children: React.ReactNode;
   staff: PlatformStaff;
   onSignOut: () => void;
+  /** Waiting applications, shown as a badge beside Portal Requests. */
+  pendingRequests?: number;
 }) {
   const [navOpen, setNavOpen] = useState(false);
 
@@ -81,6 +86,7 @@ export function DevShell({
                     key={item}
                     item={item}
                     active={section === item}
+                    badge={item === "requests" ? pendingRequests : 0}
                     onClick={() => onNavigate(item)}
                   />
                 ))}
@@ -125,6 +131,7 @@ export function DevShell({
                   key={item}
                   item={item}
                   active={section === item}
+                  badge={item === "requests" ? pendingRequests : 0}
                   onClick={() => {
                     onNavigate(item);
                     setNavOpen(false);
@@ -203,10 +210,12 @@ function BrandBlock() {
 function NavItem({
   item,
   active,
+  badge = 0,
   onClick,
 }: {
   item: DevSection;
   active: boolean;
+  badge?: number;
   onClick: () => void;
 }) {
   const Icon = icons[item];
@@ -223,6 +232,15 @@ function NavItem({
     >
       <Icon className="h-4 w-4 shrink-0" />
       <span className="truncate">{sectionTitles[item]}</span>
+      {badge > 0 && (
+        <span
+          className={`ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+            active ? "bg-primary-foreground/20 text-primary-foreground" : "bg-amber-100 text-amber-800"
+          }`}
+        >
+          {badge}
+        </span>
+      )}
     </button>
   );
 }

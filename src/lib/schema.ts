@@ -1122,7 +1122,64 @@ export const churchLandingPages = sqliteTable(
   (table) => [uniqueIndex("church_landing_pages_church_idx").on(table.churchId)],
 );
 
+/**
+ * A church applying for its own portal from the public website.
+ *
+ * Nothing is created until a platform developer approves the row: the tenant,
+ * its finance accounts, its WorkOS identity and its member roll are all made at
+ * that moment (see `approvePortalRequest`). The application is kept in the words
+ * that were submitted, because it is the record of what a pastor asked for — not
+ * a copy of the tenant it becomes.
+ */
+export const churchPortalRequests = sqliteTable(
+  "church_portal_requests",
+  {
+    id: text("id").primaryKey(), // req_<random>
+    churchName: text("church_name").notNull(),
+    // The address they want: "cornerstone-qc" → cornerstone-qc.<platform domain>
+    desiredSlug: text("desired_slug").notNull(),
+    denominationOrNetwork: text("denomination_or_network"),
+    city: text("city").notNull(),
+    province: text("province").notNull(),
+    country: text("country").notNull().default("Philippines"),
+
+    // Who is asking, and in what seat — this person becomes the first admin.
+    requesterFullName: text("requester_full_name").notNull(),
+    requesterRole: text("requester_role").notNull(),
+    requesterEmail: text("requester_email").notNull(),
+    requesterPhone: text("requester_phone").notNull(),
+
+    approxCongregationSize: text("approx_congregation_size").notNull(),
+    currentSystemUsed: text("current_system_used"),
+    requestReason: text("request_reason").notNull(),
+    targetLaunchDate: text("target_launch_date"),
+    // JSON list of module ids the church wants first.
+    priorityModules: text("priority_modules"),
+
+    // pending | under_review | approved | provisioned | rejected
+    status: text("status").notNull().default("pending"),
+    reviewedBy: text("reviewed_by"),
+    reviewedAt: text("reviewed_at"),
+    reviewerNotes: text("reviewer_notes"),
+    rejectionReason: text("rejection_reason"),
+
+    provisionedChurchId: text("provisioned_church_id").references(() => churches.id),
+    provisionedAt: text("provisioned_at"),
+
+    // Kept for the abuse trail: three submissions per address per ten minutes.
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    ...timestamps,
+  },
+  (table) => [
+    index("church_portal_requests_status_idx").on(table.status, table.createdAt),
+    index("church_portal_requests_slug_idx").on(table.desiredSlug),
+    index("church_portal_requests_church_idx").on(table.provisionedChurchId),
+  ],
+);
+
 export type Organization = typeof organizations.$inferSelect;
+export type ChurchPortalRequestRow = typeof churchPortalRequests.$inferSelect;
 export type ChurchRow = typeof churches.$inferSelect;
 export type ChurchAdminRow = typeof churchAdmins.$inferSelect;
 export type PersonRow = typeof people.$inferSelect;

@@ -5,9 +5,11 @@
 // deterministic. Pure module — safe to import from routes and components.
 import { z } from "zod";
 import type { ChurchStatus } from "./church-directory";
+import { portalRequestStatuses, type PortalRequestStatus } from "./portal-requests-directory";
 
 export const devSections = [
   "overview",
+  "requests",
   "churches",
   "admins",
   "people",
@@ -34,12 +36,19 @@ export const devSearchSchema = z.object({
   person: z.string().catch(""),
   // Audit log state
   auditAction: z.enum(["all", "create", "update", "delete"]).catch("all"),
+  // Portal requests: the status chip and the open review drawer.
+  reqStatus: z.enum(["all", ...portalRequestStatuses]).catch("all"),
+  request: z.string().catch(""),
 });
+
+/** The status chips on the Portal Requests table, "all" first. */
+export const requestStatusFilters: (PortalRequestStatus | "all")[] = ["all", ...portalRequestStatuses];
 
 export type DevSearch = z.infer<typeof devSearchSchema>;
 
 export const sectionTitles: Record<DevSection, string> = {
   overview: "Overview",
+  requests: "Portal Requests",
   churches: "Churches",
   admins: "Admins",
   people: "People Desk",
@@ -50,6 +59,8 @@ export const sectionTitles: Record<DevSection, string> = {
 };
 
 export const sectionBlurbs: Record<DevSection, string> = {
+  requests:
+    "Church applications from the website — review the leader, then provision the tenant in one click.",
   overview: "The whole platform at a glance — tenants, admins and billing-ready modules.",
   churches: "Every church running on CCOS. Open one to edit its domain, branding and modules.",
   admins: "Who was provisioned for each church. Credentials live in WorkOS, never in Turso.",

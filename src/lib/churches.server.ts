@@ -54,6 +54,8 @@ export type NewChurchInput = {
   country?: string | undefined;
   enabledModules: string[];
   admin?: FirstAdminInput | undefined;
+  /** Whether the welcome mail goes out. An operator can turn it off in review. */
+  sendWelcomeEmail?: boolean | undefined;
 };
 
 export type ChurchChange = {
@@ -315,7 +317,14 @@ export async function createChurch(input: NewChurchInput): Promise<ChurchResult>
 
     const admin = input.admin;
     if (admin) {
-      await provisionFirstAdmin(saved, admin, steps, rolesCreated, input.enabledModules.length);
+      await provisionFirstAdmin(
+        saved,
+        admin,
+        steps,
+        rolesCreated,
+        input.enabledModules.length,
+        input.sendWelcomeEmail !== false,
+      );
     } else {
       // Left out on purpose, and still listed: a missing row would read as a bug.
       steps.push(
@@ -359,6 +368,7 @@ async function provisionFirstAdmin(
   steps: ProvisionStep[],
   rolesCreated: number,
   modulesEnabled: number,
+  welcomeEmail = true,
 ): Promise<void> {
   const db = await getDb();
   const email = admin.email.trim().toLowerCase();
@@ -522,7 +532,14 @@ async function provisionFirstAdmin(
   }
 
   // The welcome mail carries the portal address: a brand-new church has no other
-  // way to learn it, since nobody can sign in to the console yet.
+  // way to learn it, since nobody can sign in to the console yet. The reviewer
+  // can turn it off when they intend to hand the details over themselves.
+  if (!welcomeEmail) {
+    steps.push(
+      skippedStep("welcome-email", "Welcome email", "skipped — the reviewer turned it off."),
+    );
+    return;
+  }
   const mail = await sendChurchWelcomeEmail({
     churchName: church.name,
     adminName: admin.fullName.trim(),

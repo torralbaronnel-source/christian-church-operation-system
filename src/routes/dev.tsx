@@ -17,6 +17,14 @@ import {
   OverviewSection,
 } from "@/components/dev/DevSections";
 import { DevBrandingStudio } from "@/features/platform-branding/DevBrandingStudio";
+import { PortalRequestsSection } from "@/features/portal-requests/PortalRequestsSection";
+import {
+  approvePortalRequestFn,
+  listPortalRequestsFn,
+  rejectPortalRequestFn,
+  reviewPortalRequestFn,
+} from "@/lib/portal-requests.functions";
+import type { PortalRequestRecord } from "@/lib/portal-requests-directory";
 import { InviteAdminDialog, ProvisionWizard } from "@/components/dev/ProvisionWizard";
 import {
   devSearchSchema,
@@ -98,6 +106,7 @@ function DevConsole() {
   const [churches, setChurches] = useState<ChurchRecord[] | null>(null);
   const [people, setPeople] = useState<PersonRecord[] | null>(null);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[] | null>(null);
+  const [requests, setRequests] = useState<PortalRequestRecord[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [inviteFor, setInviteFor] = useState<ChurchRecord | null>(null);
@@ -126,6 +135,7 @@ function DevConsole() {
     listPeopleFn({ data: { churchId: search.church || undefined } })
       .then((rows) => live && setPeople(rows))
       .catch(() => live && setNotice("Could not load people from the database."));
+    loadRequests(live);
     refreshAudit(live);
     return () => {
       live = false;
@@ -140,6 +150,14 @@ function DevConsole() {
     if (search.section !== "audit") return;
     refreshAudit();
   }, [canLoad, search.section]);
+
+  // Applications from the website. Loaded with the rest of the console so the
+  // Portal Requests badge on the rail is right before the section is opened.
+  function loadRequests(live = true) {
+    listPortalRequestsFn()
+      .then((rows) => live && setRequests(rows))
+      .catch(() => live && setNotice("Could not load portal requests."));
+  }
 
   // The audit trail is refreshed after every write, so the log matches the rows.
   function refreshAudit(live = true) {
@@ -296,6 +314,52 @@ function DevConsole() {
     return { ok: true };
   }
 
+  /* Portal requests. The API owns the rules — reserved addresses, duplicates,
+     WorkOS, the welcome email — so this desk only holds the row it got back. */
+
+  async function reviewRequest(
+    id: string,
+    patch: { status?: "pending" | "under_review" | "approved"; reviewerNotes?: string | null },
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const result = await reviewPortalRequestFn({ data: { id, ...patch } });
+    if (!result.ok) return { ok: false, error: result.error };
+    setRequests((list) => (list ?? []).map((row) => (row.id === id ? result.request : row)));
+    refreshAudit();
+    return { ok: true };
+  }
+
+  /** One click: tenant, modules, finance accounts, admin identity and member roll. */
+  async function approveRequest(
+    id: string,
+    input: { reviewerNotes: string | null; sendWelcomeEmail: boolean },
+  ): Promise<
+    | { ok: true; church: { id: string; name: string; slug: string }; warning?: string }
+    | { ok: false; error: string }
+  > {
+    const result = await approvePortalRequestFn({ data: { id, ...input } });
+    if (!result.ok) return { ok: false, error: result.error };
+    setRequests((list) => (list ?? []).map((row) => (row.id === id ? result.request : row)));
+    // A tenant that did not exist a second ago is on the list now, so the list is
+    // re-read from Turso instead of being patched by hand.
+    await reloadChurches();
+    refreshAudit();
+    if (result.warning) setNotice(result.warning);
+    return result.warning
+      ? { ok: true, church: result.church, warning: result.warning }
+      : { ok: true, church: result.church };
+  }
+
+  async function rejectRequest(
+    id: string,
+    input: { reason: string; notify: boolean },
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const result = await rejectPortalRequestFn({ data: { id, ...input } });
+    if (!result.ok) return { ok: false, error: result.error };
+    setRequests((list) => (list ?? []).map((row) => (row.id === id ? result.request : row)));
+    refreshAudit();
+    return { ok: true };
+  }
+
   if (!access) {
     return (
       <div className="grid min-h-screen place-items-center bg-background">
@@ -312,7 +376,12 @@ function DevConsole() {
   async function signOut() {
     await queryClient.cancelQueries();
     await staffRequest("logout");
-    queryClient.clear(); setChurches(null); setPeople(null); setAuditEntries(null); setUnlocked(false);
+    queryClient.clear();
+    setChurches(null);
+    setPeople(null);
+    setAuditEntries(null);
+    setRequests(null);
+    setUnlocked(false);
     setAccess({ enforced: true, authenticated: false, staff: null });
     void navigate({ search: devSearchSchema.parse({}), replace: true });
   }
@@ -335,6 +404,7 @@ function DevConsole() {
       onSearch={(q) => patchSearch({ q })}
       onNavigate={goTo}
       staff={staff}
+      pendingRequests={(requests ?? []).filter((row) => row.status === "pending").length}
       onSignOut={() => { void signOut().catch(() => setNotice("Could not sign out. Please try again.")); }}
     >
       {notice && (
@@ -372,6 +442,19 @@ function DevConsole() {
             note="The account you sign in to this console with. Changing it ends your other browser sessions."
           />
         </div>
+      )}
+
+      {section === "requests" && (
+        <PortalRequestsSection
+          readOnly={!canWrite}
+          requests={requests}
+          search={search}
+          onSearch={patchSearch}
+          onReview={reviewRequest}
+          onApprove={approveRequest}
+          onReject={rejectRequest}
+          onOpenChurch={(churchId) => patchSearch({ section: "churches", church: churchId, request: "" })}
+        />
       )}
 
       {section === "churches" && (
