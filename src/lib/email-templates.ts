@@ -465,3 +465,36 @@ export function buildPortalRequestDeclinedEmail(params: {
       </p>`,
   });
 }
+export function prayerCrisisAlertSubject(churchName: string): string {
+  return `Urgent prayer need - ${churchName}`;
+}
+
+/**
+ * The alert a pastor gets the moment a crisis need is sent to the pastors' wall.
+ *
+ * It carries only what the person chose to share with the pastoral team, and the
+ * link opens the portal rather than copying the need into an inbox that outlives
+ * it.
+ */
+export function buildPrayerCrisisAlertEmail(params: {
+  churchName: string;
+  title: string;
+  description: string;
+  requesterName: string;
+  requesterPhone: string;
+  portalUrl: string;
+}): string {
+  const church = escapeHtml(params.churchName);
+  return requestEmailShell({
+    heading: "An urgent prayer need was sent",
+    subheading: `${church} &bull; Pastors only`,
+    body: `<p><strong>${escapeHtml(params.title)}</strong></p>
+      <p>${escapeHtml(params.description)}</p>
+      <div class="info">
+        <div class="row"><span class="label">Asked by</span><span class="value">${escapeHtml(params.requesterName)}</span></div>
+        <div class="row"><span class="label">Phone</span><span class="value">${escapeHtml(params.requesterPhone)}</span></div>
+      </div>
+      <p>This need is on the pastors-only wall and is never shown publicly.</p>
+      <p><a href="${escapeHtml(params.portalUrl)}" class="btn">Open the prayer vault</a></p>`,
+  });
+}

@@ -27,7 +27,7 @@ function cleanGrants(def: DefaultRoleDefinition) {
 }
 
 /**
- * Seed the six baseline roles into one church.
+ * Seed the five baseline roles into one church.
  *
  * Idempotent: a role whose slug already exists in that church is left exactly
  * as it is (its grants may have been edited by the church), so running this

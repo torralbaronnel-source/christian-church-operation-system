@@ -1,7 +1,12 @@
-import type { Grant, PermissionAction } from "./permissions-directory";
+import {
+  permissionActions,
+  permissionResources,
+  type Grant,
+  type PermissionAction,
+} from "./permissions-directory";
 
 /**
- * The six baseline roles every new church starts with.
+ * The five baseline roles every church starts with.
  *
  * Grants are written per resource id. The resolver already walks the parent of
  * a dotted id (`finance.tithes` falls back to `finance`), so a parent grant
@@ -33,87 +38,94 @@ function grantsOf(spec: GrantSpec): Grant[] {
   return out;
 }
 
+/**
+ * The pairs nobody holds — not even the tenant root.
+ *
+ * Removing a check-in erases the proof that someone came, so Attendance is the
+ * one resource where "all permissions" deliberately stops short of `delete`.
+ */
+const forbiddenGrants: Grant[] = [{ resource: "attendance", action: "delete" }];
+
+function isForbidden(grant: Grant) {
+  return forbiddenGrants.some((f) => f.resource === grant.resource && f.action === grant.action);
+}
+
+/** Every action on every resource the matrix can show, minus the forbidden pairs. */
+function allGrants(): Grant[] {
+  return permissionResources.flatMap((resource) =>
+    permissionActions
+      .map((action) => ({ resource: resource.id, action }))
+      .filter((grant) => !isForbidden(grant)),
+  );
+}
+
 export const defaultRoleDefinitions: DefaultRoleDefinition[] = [
+  {
+    slug: "church-admin",
+    name: "Church Admin",
+    description: "Runs the church office: every module, every action, every setting.",
+    grants: allGrants(),
+  },
   {
     slug: "senior-pastor",
     name: "Senior Pastor",
-    description: "Tenant root: oversight of every module, pastoral care and approvals.",
+    description: "Tenant root beside the admin: full oversight, pastoral care and approvals.",
+    grants: allGrants(),
+  },
+  {
+    slug: "associate-pastor",
+    name: "Associate Pastor",
+    description: "Shepherds people and services — pastoral care, prayer and events, but no finance or user management.",
     grants: grantsOf({
       dashboard: [],
       membership: ["view-confidential", "create", "edit"],
       "membership.pastoral-notes": ["view-confidential", "create", "edit"],
-      events: ["create", "edit", "publish"],
-      attendance: ["create"],
-      ministries: ["create", "edit", "roster", "delegate"],
-      certificates: ["create", "edit"],
-      finance: ["view-confidential", "create", "edit", "approve"],
       "pastoral-care": ["view-confidential", "create", "edit"],
-      "users-roles": ["edit", "delegate"],
-      support: ["create", "edit"],
-      "landing-page": ["create", "edit"],
-      settings: ["edit"],
-    }),
-  },
-  {
-    slug: "church-admin",
-    name: "Church Administrator",
-    description: "Day-to-day operations: membership, events, certificates and rosters.",
-    grants: grantsOf({
-      dashboard: [],
-      membership: ["create", "edit", "delete", "export"],
-      events: ["create", "edit", "delete"],
+      events: ["create", "edit"],
       attendance: ["create"],
       certificates: ["create", "edit"],
-      ministries: ["create", "edit", "roster"],
-      finance: [],
-      "users-roles": [],
+      ministries: [],
+      prayer: [],
+      "prayer.intercessory": ["create", "edit"],
+      "prayer.pastoral": ["view-confidential", "create", "edit"],
       support: ["create", "edit"],
-      "landing-page": ["create", "edit"],
-      settings: ["edit"],
-    }),
-  },
-  {
-    slug: "finance-officer",
-    name: "Finance Officer",
-    description: "Counts offerings, records expenses and signs off vouchers — never alone.",
-    grants: grantsOf({
-      dashboard: [],
-      finance: ["view-confidential", "create", "edit", "approve", "verify", "export"],
+      "landing-page": [],
     }),
   },
   {
     slug: "ministry-leader",
-    name: "Ministry Leader",
-    description: "Heads one ministry: rosters and delegates within their own team.",
+    name: "Department Head",
+    description: "Runs one department: its roster, volunteers and attendance, without finance or confidential notes.",
     grants: grantsOf({
       dashboard: [],
       membership: [],
       events: [],
       attendance: ["create"],
       ministries: ["create", "edit", "roster", "delegate"],
+      prayer: [],
+      support: [],
     }),
   },
   {
     slug: "usher",
-    name: "Usher / Greeter",
-    description: "Runs the check-in station and scans member passes.",
+    name: "Ushers",
+    description: "Stands at the door: scans member passes, marks attendance and looks up a name.",
     grants: grantsOf({
       dashboard: [],
       membership: [],
       events: [],
       attendance: ["create"],
-    }),
-  },
-  {
-    slug: "member",
-    name: "Member",
-    description: "Directory and event calendar only. Congregation profiles have no login by default.",
-    grants: grantsOf({
-      dashboard: [],
-      membership: [],
+      prayer: [],
     }),
   },
 ];
 
 /** A role definition keyed by its slug, for lookups in tests and the seeder. */
 export const defaultRoleBySlug = new Map(defaultRoleDefinitions.map((role) => [role.slug, role]));
+
+/** True when the role holds every allowed action on every resource. */
+export function holdsFullAccess(role: DefaultRoleDefinition): boolean {
+  return allGrants().every((grant) =>
+    role.grants.some((own) => own.resource === grant.resource && own.action === grant.action),
+  );
+}

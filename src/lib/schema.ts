@@ -1178,7 +1178,104 @@ export const churchPortalRequests = sqliteTable(
   ],
 );
 
+/**
+ * Prayer requests — the public wall, the intercessory team and the pastors-only
+ * vault all read this one table.
+ *
+ * `confidentiality` is the wall a request lives on, and it is never a public
+ * request with a flag on it: a pastors-only need is not in the public rows at
+ * all, so a screen that forgets to check cannot leak it. `personId` is empty for
+ * a guest who typed their name into the church website.
+ */
+export const prayerRequests = sqliteTable(
+  "prayer_requests",
+  {
+    id: text("id").primaryKey(), // prq_...
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    // The member who asked, when they were signed in. Null for a guest.
+    personId: text("person_id").references(() => people.id, { onDelete: "set null" }),
+
+    // Who asked. Kept as typed: a submitted request is a record of what was sent.
+    requesterName: text("requester_name").notNull(),
+    requesterEmail: text("requester_email"),
+    requesterPhone: text("requester_phone"),
+    isAnonymous: integer("is_anonymous", { mode: "boolean" }).notNull().default(false),
+    // landing_page | portal — where the request came from.
+    submissionSource: text("submission_source").notNull().default("portal"),
+
+    // What was asked.
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    category: text("category").notNull().default("general"),
+    // public | intercessory | pastoral
+    confidentiality: text("confidentiality").notNull().default("public"),
+    // normal | urgent | critical
+    urgency: text("urgency").notNull().default("normal"),
+
+    // Lifecycle. A screened public request keeps `is_approved` at 0 until a staff
+    // member reads it, so the wall never has to guess who moderated what.
+    // active | answered | archived
+    status: text("status").notNull().default("active"),
+    isApproved: integer("is_approved", { mode: "boolean" }).notNull().default(true),
+    prayerCount: integer("prayer_count").notNull().default(0),
+
+    praiseReport: text("praise_report"),
+    answeredAt: text("answered_at"),
+
+    // Pastoral follow-up: who is carrying it, and what they wrote down.
+    assignedPastorId: text("assigned_pastor_id").references(() => people.id, { onDelete: "set null" }),
+    pastoralNotes: text("pastoral_notes"),
+
+    // The abuse trail for public submissions: three per address per hour.
+    ipAddress: text("ip_address"),
+    ...timestamps,
+  },
+  (table) => [
+    // Each tab reads one church, one wall, its live requests.
+    index("prayer_requests_church_idx").on(table.churchId, table.confidentiality, table.status),
+    // The public wall asks for one church's approved requests, newest first.
+    index("prayer_requests_wall_idx").on(table.churchId, table.isApproved, table.createdAt),
+    // The hourly limit counts one address's recent submissions.
+    index("prayer_requests_ip_idx").on(table.churchId, table.ipAddress, table.createdAt),
+  ],
+);
+
+/**
+ * One row per person who prayed, so a refresh cannot inflate a count.
+ *
+ * A guest has no `personId`, so they are told apart by a hash of their address
+ * and browser instead — enough to stop a double tap, and nothing a person could
+ * be identified by later.
+ */
+export const prayerInteractions = sqliteTable(
+  "prayer_interactions",
+  {
+    id: text("id").primaryKey(), // pin_...
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    prayerRequestId: text("prayer_request_id")
+      .notNull()
+      .references(() => prayerRequests.id, { onDelete: "cascade" }),
+    personId: text("person_id").references(() => people.id, { onDelete: "set null" }),
+    visitorHash: text("visitor_hash"),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (table) => [
+    // A member counts once per request, however many times they tap.
+    uniqueIndex("prayer_interactions_person_idx").on(table.prayerRequestId, table.personId),
+    // And a guest counts once per browser.
+    uniqueIndex("prayer_interactions_visitor_idx").on(table.prayerRequestId, table.visitorHash),
+  ],
+);
+
 export type Organization = typeof organizations.$inferSelect;
+export type PrayerRequestRow = typeof prayerRequests.$inferSelect;
+export type PrayerInteractionRow = typeof prayerInteractions.$inferSelect;
 export type ChurchPortalRequestRow = typeof churchPortalRequests.$inferSelect;
 export type ChurchRow = typeof churches.$inferSelect;
 export type ChurchAdminRow = typeof churchAdmins.$inferSelect;

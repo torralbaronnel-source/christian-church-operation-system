@@ -23,6 +23,7 @@ import { Route as MembersRouteImport } from './routes/members'
 import { Route as MinistriesRouteImport } from './routes/ministries'
 import { Route as PastoralCareRouteImport } from './routes/pastoral-care'
 import { Route as PlatformRouteImport } from './routes/platform'
+import { Route as PrayerRouteImport } from './routes/prayer'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SupportRouteImport } from './routes/support'
@@ -100,6 +101,11 @@ const PlatformRoute = PlatformRouteImport.update({
   path: '/platform',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrayerRoute = PrayerRouteImport.update({
+  id: '/prayer',
+  path: '/prayer',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
@@ -146,6 +152,7 @@ export interface FileRoutesByFullPath {
   '/ministries': typeof MinistriesRoute
   '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
+  '/prayer': typeof PrayerRoute
   '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
   '/support': typeof SupportRoute
@@ -168,6 +175,7 @@ export interface FileRoutesByTo {
   '/ministries': typeof MinistriesRoute
   '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
+  '/prayer': typeof PrayerRoute
   '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
   '/support': typeof SupportRoute
@@ -191,6 +199,7 @@ export interface FileRoutesById {
   '/ministries': typeof MinistriesRoute
   '/pastoral-care': typeof PastoralCareRoute
   '/platform': typeof PlatformRoute
+  '/prayer': typeof PrayerRoute
   '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
   '/support': typeof SupportRoute
@@ -215,6 +224,7 @@ export interface FileRouteTypes {
     | '/ministries'
     | '/pastoral-care'
     | '/platform'
+    | '/prayer'
     | '/privacy'
     | '/settings'
     | '/support'
@@ -237,6 +247,7 @@ export interface FileRouteTypes {
     | '/ministries'
     | '/pastoral-care'
     | '/platform'
+    | '/prayer'
     | '/privacy'
     | '/settings'
     | '/support'
@@ -259,6 +270,7 @@ export interface FileRouteTypes {
     | '/ministries'
     | '/pastoral-care'
     | '/platform'
+    | '/prayer'
     | '/privacy'
     | '/settings'
     | '/support'
@@ -282,6 +294,7 @@ export interface RootRouteChildren {
   MinistriesRoute: typeof MinistriesRoute
   PastoralCareRoute: typeof PastoralCareRoute
   PlatformRoute: typeof PlatformRoute
+  PrayerRoute: typeof PrayerRoute
   PrivacyRoute: typeof PrivacyRoute
   SettingsRoute: typeof SettingsRoute
   SupportRoute: typeof SupportRoute
@@ -390,6 +403,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/prayer': {
+      id: '/prayer'
+      path: '/prayer'
+      fullPath: '/prayer'
+      preLoaderRoute: typeof PrayerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/privacy': {
       id: '/privacy'
       path: '/privacy'
@@ -450,6 +470,7 @@ const rootRouteChildren: RootRouteChildren = {
   MinistriesRoute: MinistriesRoute,
   PastoralCareRoute: PastoralCareRoute,
   PlatformRoute: PlatformRoute,
+  PrayerRoute: PrayerRoute,
   PrivacyRoute: PrivacyRoute,
   SettingsRoute: SettingsRoute,
   SupportRoute: SupportRoute,

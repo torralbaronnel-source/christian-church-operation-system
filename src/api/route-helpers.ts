@@ -98,6 +98,9 @@ const labelOverrides: Record<string, string> = {
   // A purge asks for the church's own address typed out, so the empty box is
   // named as the address rather than as a database column.
   confirmSlug: "The church address",
+  // A prayer need sent from the church website asks the sender who they are, so
+  // the empty box is named as their name, not as "requester name".
+  requesterName: "Your name",
 };
 
 function labelFor(path: (string | number)[]): string {

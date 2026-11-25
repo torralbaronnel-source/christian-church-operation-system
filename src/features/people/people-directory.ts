@@ -9,9 +9,11 @@ export type PersonStatus = (typeof personStatuses)[number];
 
 export const peopleRoles = [
   { slug: "tenant-owner", label: "Tenant Owner" },
+  { slug: "church-admin", label: "Church Admin" },
   { slug: "senior-pastor", label: "Senior Pastor" },
-  { slug: "church-admin", label: "Church Administrator" },
-  { slug: "ministry-leader", label: "Ministry Leader" },
+  { slug: "associate-pastor", label: "Associate Pastor" },
+  { slug: "ministry-leader", label: "Department Head" },
+  { slug: "usher", label: "Ushers" },
   { slug: "member", label: "Member" },
 ] as const;
 

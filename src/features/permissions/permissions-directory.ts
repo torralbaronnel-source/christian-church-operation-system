@@ -81,6 +81,10 @@ export function customResourceId(name: string) {
 export const permissionResources = [
   ...moduleCatalog,
   { id: "membership.pastoral-notes", name: "Membership · Pastoral notes" },
+  // The two guarded prayer walls name their own resource, so a church can grant
+  // the intercessory team without granting the pastors' vault.
+  { id: "prayer.intercessory", name: "Prayer · Prayer warriors" },
+  { id: "prayer.pastoral", name: "Prayer · Pastors only" },
   ...financeSections.map(s => ({ id: `finance.${s.id}`, name: `Finance · ${s.label}` })),
   ...ministryDirectory.map(m => ({ id: `ministries.${m.id}`, name: m.name })),
 ];

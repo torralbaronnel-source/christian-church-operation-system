@@ -191,11 +191,11 @@ export function eventCounts(events: EventRecord[], today: string = localDateIso(
  * is defined here alongside the rule it belongs to.
  */
 export const actingRoles = [
-  { id: "usher", name: "Usher" },
-  { id: "church-admin", name: "Church Administrator" },
+  { id: "usher", name: "Ushers" },
+  { id: "church-admin", name: "Church Admin" },
   { id: "senior-pastor", name: "Senior Pastor" },
-  { id: "ministry-leader", name: "Ministry Leader" },
-  { id: "finance-officer", name: "Finance Officer" },
+  { id: "associate-pastor", name: "Associate Pastor" },
+  { id: "ministry-leader", name: "Department Head" },
 ] as const;
 
 function permissionOf(roleSlug: string, moduleId: string): PermissionLevel {

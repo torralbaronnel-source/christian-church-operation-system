@@ -21,6 +21,7 @@ import { platformApi } from "./platform.server";
 import { platformBrandingApi } from "./platform-branding.server";
 import { tenantApi } from "./tenant-lifecycle.server";
 import { platformRequestsApi, publicRequestsApi } from "./portal-requests.server";
+import { prayerApi, publicPrayerApi } from "./prayer.server";
 
 // The CCOS API: one modular Hono app that owns all REST endpoints.
 // It runs inside the app (TanStack Start routes hand requests here) and as the
@@ -55,6 +56,8 @@ apiApp.route("/branding", brandingApi);
 // The public application form on the platform website. The only endpoint here a
 // stranger may call, and it answers with nothing but its own confirmation.
 apiApp.route("/public", publicRequestsApi);
+// Prayer needs sent from a church's own website, by somebody with no account.
+apiApp.route("/public/churches", publicPrayerApi);
 apiApp.route("/membership", membershipApi);
 apiApp.route("/households", householdsApi);
 apiApp.route("/people", peopleApi);
@@ -65,6 +68,7 @@ apiApp.route("/transfers", transfersApi);
 apiApp.route("/support", supportApi);
 apiApp.route("/landing-page", landingPageApi);
 apiApp.route("/pastoral-care", pastoralApi);
+apiApp.route("/prayer", prayerApi);
 apiApp.route("/account", accountApi);
 apiApp.route("/roles", rolesApi);
 apiApp.route("/platform/branding", platformBrandingApi);

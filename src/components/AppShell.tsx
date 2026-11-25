@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Church,
   Globe,
+  HeartHandshake,
   LayoutDashboard,
   LifeBuoy,
   Menu,
@@ -35,7 +36,7 @@ import { useChurchTerminology } from "@/lib/terminology";
 import { authRequest, clearSessionToken, useAuth } from "@/lib/auth-query";
 import { useQueryClient } from "@tanstack/react-query";
 
-type FixedRoute = "/" | "/events" | "/attendance" | "/members" | "/certificates" | "/support" | "/landing-page" | "/users-roles" | "/settings" | "/branding";
+type FixedRoute = "/" | "/events" | "/attendance" | "/members" | "/certificates" | "/support" | "/landing-page" | "/users-roles" | "/settings" | "/branding" | "/prayer";
 
 const systemLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
   // The church website is a system-level setting like branding: same module and
@@ -57,6 +58,8 @@ const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[]
   { to: "/events", label: "Schedule an Event", icon: CalendarDays },
   { to: "/attendance", label: "Attendance", icon: UserCheck },
   { to: "/members", label: "Church Membership", icon: Users },
+  // Prayer sits with the people it cares for, not with the money or the diary.
+  { to: "/prayer", label: "Prayer Requests", icon: HeartHandshake },
   { to: "/certificates", label: "Certificates", icon: Award },
   { to: "/support", label: "Support", icon: LifeBuoy },
 ];

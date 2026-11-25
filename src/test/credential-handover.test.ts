@@ -63,7 +63,7 @@ describe("credential rules", () => {
       loginUrl: "https://gnccc.example.church/login",
       email: "brother.john@example.com",
       password: "Faith-8392-Praise!",
-      roleName: "Usher / Greeter",
+      roleName: "Ushers",
       fullName: "John Doe",
     });
     const lines = text.split("\n");
@@ -71,7 +71,7 @@ describe("credential rules", () => {
     expect(text).toContain("Portal link: https://gnccc.example.church/login");
     expect(text).toContain("Email / login: brother.john@example.com");
     expect(text).toContain("Temporary password: Faith-8392-Praise!");
-    expect(text).toContain("Assigned role: Usher / Greeter");
+    expect(text).toContain("Assigned role: Ushers");
     expect(text).toContain("change your password");
     // Never a WorkOS link: the whole point is that the member never sees one.
     expect(text).not.toContain("workos.com");

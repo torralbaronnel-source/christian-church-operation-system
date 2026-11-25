@@ -433,9 +433,10 @@ export function milestoneBadgeOf(member: MemberRecord): string {
  */
 export const actingRoles = [
   { id: "platform-super-admin", name: "Platform Super Admin" },
+  { id: "church-admin", name: "Church Admin" },
   { id: "senior-pastor", name: "Senior Pastor" },
-  { id: "church-admin", name: "Church Administrator" },
-  { id: "ministry-leader", name: "Ministry Leader" },
+  { id: "associate-pastor", name: "Associate Pastor" },
+  { id: "ministry-leader", name: "Department Head" },
   { id: "deacon", name: "Deacon / Pastoral Care" },
   { id: "general-staff", name: "General Staff" },
 ] as const;
@@ -451,8 +452,9 @@ type MembershipAccess = {
 /** The spec's RBAC table, written once so the server and the UI agree. */
 const matrix: Record<string, MembershipAccess> = {
   "platform-super-admin": { read: true, pastoral: true, edit: true, editNotesOnly: false, delete: true },
+  "church-admin": { read: true, pastoral: true, edit: true, editNotesOnly: false, delete: true },
   "senior-pastor": { read: true, pastoral: true, edit: true, editNotesOnly: false, delete: true },
-  "church-admin": { read: true, pastoral: false, edit: true, editNotesOnly: false, delete: true },
+  "associate-pastor": { read: true, pastoral: true, edit: true, editNotesOnly: false, delete: false },
   "ministry-leader": { read: true, pastoral: false, edit: false, editNotesOnly: false, delete: false },
   deacon: { read: true, pastoral: true, edit: false, editNotesOnly: true, delete: false },
   "general-staff": { read: true, pastoral: false, edit: false, editNotesOnly: false, delete: false },

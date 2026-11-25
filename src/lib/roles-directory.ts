@@ -14,6 +14,7 @@ export const moduleCatalog: ModuleDefinition[] = [
   { id: "finance", name: "Finance" },
   { id: "attendance", name: "Attendance" },
   { id: "pastoral-care", name: "Pastoral Care" },
+  { id: "prayer", name: "Prayer Requests" },
   { id: "users-roles", name: "User Management" },
   { id: "branding", name: "Church Branding" },
   { id: "settings", name: "Settings" },
@@ -47,47 +48,78 @@ export function accessibleModuleCount(role: RoleRecord): number {
 
 const full = Object.fromEntries(moduleCatalog.map((m) => [m.id, { read: true, write: true, delete: true }]));
 
+const level = (read: boolean, write = false, del = false): PermissionLevel => ({ read, write, delete: del });
+
+/**
+ * The five baseline roles, written as module level access.
+ *
+ * This is the read/write/delete view the membership and events screens ask
+ * about; the grant-by-grant truth lives in features/permissions/default-roles.
+ * Both are kept in step by a test, so a new module cannot land in one only.
+ */
 export const sampleRoles: RoleRecord[] = [
-  { id: "senior-pastor", name: "Senior Pastor", description: "Full access to every module and setting.", userCount: 1, permissions: { ...full } },
   {
     id: "church-admin",
-    name: "Church Administrator",
-    description: "Manages membership, events, certificates and day-to-day operations.",
-    userCount: 2,
+    name: "Church Admin",
+    description: "Runs the church office: every module, every action, every setting.",
+    userCount: 1,
+    // Everything except removing a check-in, which no role may do.
+    permissions: { ...full, attendance: level(true, true, false) },
+  },
+  {
+    id: "senior-pastor",
+    name: "Senior Pastor",
+    description: "Tenant root beside the admin: full oversight, pastoral care and approvals.",
+    userCount: 1,
+    permissions: { ...full, attendance: level(true, true, false) },
+  },
+  {
+    id: "associate-pastor",
+    name: "Associate Pastor",
+    description: "Shepherds people and services — pastoral care, prayer and events, but no finance or user management.",
+    userCount: 1,
     permissions: {
       ...emptyPermissions(),
-      dashboard: { read: true, write: false, delete: false },
-      membership: { read: true, write: true, delete: true },
-      events: { read: true, write: true, delete: true },
-      certificates: { read: true, write: true, delete: false },
-      ministries: { read: true, write: true, delete: false },
-      support: { read: true, write: true, delete: false },
-      "landing-page": { read: true, write: true, delete: false },
-      attendance: { read: true, write: true, delete: false },
+      dashboard: level(true),
+      membership: level(true, true),
+      "pastoral-care": level(true, true),
+      events: level(true, true),
+      attendance: level(true, true),
+      certificates: level(true, true),
+      ministries: level(true),
+      prayer: level(true),
+      support: level(true, true),
+      "landing-page": level(true),
     },
   },
   {
     id: "ministry-leader",
-    name: "Ministry Leader",
-    description: "Heads a ministry: roster, lineup and schedule of their own team.",
-    userCount: 6,
-    permissions: {
-      ...emptyPermissions(),
-      dashboard: { read: true, write: false, delete: false },
-      membership: { read: true, write: false, delete: false },
-      ministries: { read: true, write: true, delete: false },
-      attendance: { read: true, write: true, delete: false },
-    },
-  },
-  {
-    id: "finance-officer",
-    name: "Finance Officer",
-    description: "Records tithes, donations and expenses. Cannot approve own entries.",
+    name: "Department Head",
+    description: "Runs one department: its roster, volunteers and attendance, without finance or confidential notes.",
     userCount: 1,
     permissions: {
       ...emptyPermissions(),
-      dashboard: { read: true, write: false, delete: false },
-      finance: { read: true, write: true, delete: false },
+      dashboard: level(true),
+      membership: level(true),
+      events: level(true),
+      attendance: level(true, true),
+      ministries: level(true, true),
+      prayer: level(true),
+      support: level(true),
+    },
+  },
+  {
+    id: "usher",
+    name: "Ushers",
+    description: "Stands at the door: scans member passes, marks attendance and looks up a name.",
+    userCount: 1,
+    permissions: {
+      ...emptyPermissions(),
+      dashboard: level(true),
+      membership: level(true),
+      events: level(true),
+      attendance: level(true, true),
+      prayer: level(true),
     },
   },
 ];
