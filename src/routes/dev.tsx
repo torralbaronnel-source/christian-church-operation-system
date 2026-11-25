@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { apiUrl } from "@/lib/api-base";
+import { currentHostResolution, servesDeveloperConsole } from "@/lib/host-resolution";
+import { platformDomain } from "@/lib/platform-domain";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PlatformStaffPanel } from "@/components/dev/PlatformStaffPanel";
@@ -57,8 +59,34 @@ export const Route = createFileRoute("/dev")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  component: DevConsole,
+  component: ConsoleRoute,
 });
+
+/**
+ * The console belongs to the platform's own address.
+ *
+ * A church host — a free subdomain or a church's own domain — serves that
+ * church's portal, so a console address typed there is sent back to the
+ * platform. The console never mounts on a church host, which means it cannot
+ * read console data from one either.
+ */
+function ConsoleRoute() {
+  const allowed = servesDeveloperConsole(currentHostResolution());
+  useEffect(() => {
+    if (allowed) return;
+    window.location.replace(`https://${platformDomain()}/dev${window.location.search}`);
+  }, [allowed]);
+  if (allowed) return <DevConsole />;
+  return (
+    <div className="grid min-h-screen place-items-center bg-background p-6 text-center">
+      <div className="max-w-sm">
+        <TriangleAlert className="mx-auto mb-3 h-5 w-5 text-muted-foreground" />
+        <h1 className="text-base font-semibold">The console opens on the platform address</h1>
+        <p className="mt-2 text-sm text-muted-foreground">Taking you to {platformDomain()}/dev…</p>
+      </div>
+    </div>
+  );
+}
 
 function DevConsole() {
   const search = Route.useSearch();

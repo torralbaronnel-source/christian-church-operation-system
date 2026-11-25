@@ -13,7 +13,7 @@ import { personPermissionSnapshot } from "@/features/permissions/permissions.ser
 import { platformOwnerMatrix } from "@/features/permissions/permissions-directory";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
-import { extractHost } from "@/lib/host-resolution";
+import { extractHost, servesDeveloperConsole } from "@/lib/host-resolution";
 
 // The sign-in endpoints. Identity itself stays in WorkOS: this module only
 // turns a verified WorkOS session into a CCOS profile. A platform operator gets
@@ -227,13 +227,24 @@ authApi.get("/me", async c => {
     const { permissions, roleName } = await personPermissionSnapshot(session.church.id, session.person.id);
     return c.json({ authenticated: true, user: { id: person.id, churchId: church.id, email: person.email, name: person.fullName, title: person.title, role: roleName, roleSlug: person.roleSlug, platformRole: null, ...signedInChurch(church), permissions } } satisfies AuthState);
   }
-  const staff = await getDevStaff(getCookie(c, devCookieName));
-  if (staff) return c.json({ authenticated: true, tier: "platform", platformRole: staff.platformRole, roleSlug: `platform-${staff.platformRole}`, profile: platformProfile(staff) });
+  // The console is a platform property and lives on the platform root. On a
+  // church host — a free subdomain or a church's own domain — a console cookie
+  // must not answer: reporting `tier: "platform"` there is what carried the
+  // church's visitor off to /dev, on the church's own address. A developer who
+  // wants the console opens it at the platform's own address.
+  const host = extractHost({ forwardedHost: c.req.header("x-forwarded-host"), host: c.req.header("host"), url: c.req.url });
+  if (servesDeveloperConsole(host)) {
+    const staff = await getDevStaff(getCookie(c, devCookieName));
+    if (staff) return c.json({ authenticated: true, tier: "platform", platformRole: staff.platformRole, roleSlug: `platform-${staff.platformRole}`, profile: platformProfile(staff) });
+  }
   const claim = await claimsOf(c);
   if (!claim) return c.json({ authenticated: false, developer: false } satisfies AuthState);
   const identity = await resolveIdentity({ workosUserId: claim.workosUserId, email: claim.email, churchId: churchId ?? null });
   if (!identity) return c.json({ error: "No CCOS profile matches this sign-in." }, 403);
   if (identity.tier === "platform") {
+    // Same rule as the console cookie: a platform identity signed in on a church
+    // address is a guest there, never the platform console.
+    if (!servesDeveloperConsole(host)) return c.json({ authenticated: false, developer: false } satisfies AuthState);
     return c.json({ authenticated: true, tier: "platform", platformRole: identity.profile.platformRole, roleSlug: identity.profile.roleSlug, profile: identity.profile });
   }
   return c.json({

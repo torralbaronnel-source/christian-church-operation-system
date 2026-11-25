@@ -7,6 +7,8 @@ import { ShieldCheck, PowerOff } from "lucide-react";
 import { applyChurchTheme } from "@/lib/church-theme";
 import { isModuleActive, PlatformSessionError } from "@/lib/auth-directory";
 import { isDemoMode } from "@/lib/demo-church";
+import { currentHostResolution, servesDeveloperConsole } from "@/lib/host-resolution";
+import { PlatformLanding } from "@/features/platform-landing/PlatformLanding";
 export function PortalSession({ children }: { children: ReactNode }) {
   const { data, isPending, error } = useQuery(authQuery);
   const navigate = useNavigate(); const pathname = useRouterState({ select: s => s.location.pathname });
@@ -15,22 +17,39 @@ export function PortalSession({ children }: { children: ReactNode }) {
   // Demo mode lets a visitor with no account in, and only as far as the bundled demo
   // church: every portal write refuses the demo id, so nothing can reach the database.
   const demo = !data?.authenticated && isDemoMode();
+  // Where this page is running: the platform's own address, or a church's. A
+  // church host is never offered the console, and the platform root never shows
+  // a church's welcome page.
+  const host = currentHostResolution();
+  const platformRoot = servesDeveloperConsole(host);
   // A visitor with no account on a church's own address sees that church's public
   // welcome page. Only the entry path qualifies: any other route still asks them
   // to sign in, so no portal page is reachable without an account.
-  const { data: hostChurch, isPending: hostPending } = useQuery({ ...domainChurchQuery, enabled: !isPending && !data?.authenticated && !demo && pathname === "/" });
+  const { data: hostChurch, isPending: hostPending } = useQuery({ ...domainChurchQuery, enabled: !isPending && !data?.authenticated && !demo && pathname === "/" && !platformRoot });
   useEffect(() => applyChurchTheme(user?.church), [user]);
-  useEffect(() => { if (error instanceof PlatformSessionError) void navigate({ to: "/dev" }); }, [error, navigate]);
+  // The console only exists on the platform's own address. Redirecting from here
+  // regardless of host is what carried a church's visitor to /dev on that
+  // church's own domain, so the console is only offered where it is served.
+  useEffect(() => { if (error instanceof PlatformSessionError && platformRoot) void navigate({ to: "/dev" }); }, [error, navigate, platformRoot]);
   // Signed out: the entry path shows a church's welcome page when the request
   // arrived on that church's own address. Every other case — and the platform's
   // own host — still goes to the sign-in screen, so no portal page opens without
   // an account.
   useEffect(() => {
     if (!data || data.authenticated || data.developer || demo) return;
+    // The platform's own root is the product page, so a signed-out arrival there
+    // is not turned away to a sign-in screen it did not ask for.
+    if (platformRoot && pathname === "/") return;
     if (pathname !== "/" || (!hostPending && !hostChurch)) void navigate({ to: "/login", search: {} });
-  }, [data, demo, hostChurch, hostPending, navigate, pathname]);
+  }, [data, demo, hostChurch, hostPending, navigate, pathname, platformRoot]);
   if (isPending) return <div className="grid min-h-screen place-items-center bg-background text-sm text-muted-foreground">Loading your church…</div>;
   if (error) return <div role="alert" className="grid min-h-screen place-items-center bg-background text-sm text-destructive">Could not verify your session. Please refresh.</div>;
+  // The platform's own address is the shop window: a visitor who is not signed in
+  // sees the product page there, never a church's portal. Each church has its own
+  // address to sign in at, and a signed-in church user keeps the dashboard here.
+  if (platformRoot && pathname === "/" && data && !data.authenticated && !data.developer && !demo) {
+    return <PlatformLanding />;
+  }
   // Signed out on a church address: the public welcome page comes before the portal.
   if (data && !data.authenticated && !data.developer && !demo && pathname === "/" && hostChurch) {
     return <ChurchLanding provided={hostChurch} />;

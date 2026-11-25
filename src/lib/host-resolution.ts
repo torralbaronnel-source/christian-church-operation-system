@@ -12,6 +12,9 @@ import {
   churchSubdomainSuffix,
   platformRootDomains,
 } from "./platform-domain";
+// Reserved labels belong to the platform, and provisioning refuses them as
+// church slugs, so no church can ever own one.
+import { RESERVED_SLUGS } from "./church-directory";
 
 /** Hosts that belong to the platform itself rather than to any one church. */
 export const PLATFORM_ROOT_DOMAINS = platformRootDomains();
@@ -57,6 +60,34 @@ export type HostResolution = {
 };
 
 /**
+ * The developer console is a platform property: it is served from the platform
+ * root only. A church host — a free subdomain or a church's own domain — offers
+ * that church's portal instead, so a console session there must be ignored.
+ *
+ * Both sides of the app read this one rule: the server deciding whether to
+ * answer with a platform staff session, and the browser deciding whether the
+ * console may open. Two separate rules is how a visitor ends up on /dev on a
+ * church's own address.
+ */
+export function servesDeveloperConsole(host: HostResolution): boolean {
+  return host.isPlatformRoot;
+}
+
+/**
+ * Where the page in the browser is running, worked out from its own address.
+ *
+ * Uses `extractHost`, so the browser and the server can never disagree about
+ * what counts as a church address. There is no `window` on the server, so there
+ * the request's own headers are the truth and this reports the platform root.
+ */
+export function currentHostResolution(): HostResolution {
+  if (typeof window === "undefined") {
+    return { rawHost: "", isPlatformRoot: true, subdomainSlug: null, customDomain: null };
+  }
+  return extractHost({ url: window.location.href });
+}
+
+/**
  * Where a proxy may stack several hosts into one header, only the first is the
  * one the visitor actually used; the rest are hops on the way in.
  */
@@ -82,10 +113,16 @@ export function extractHost(input: HostInput): HostResolution {
   }
 
   const isSubdomain = rawHost.endsWith(CHURCH_SUBDOMAIN_SUFFIX) && rawHost !== CHURCH_SUBDOMAIN_SUFFIX.slice(1);
-  const subdomainSlug = isSubdomain ? rawHost.slice(0, -CHURCH_SUBDOMAIN_SUFFIX.length) : null;
+  const candidateSlug = isSubdomain ? rawHost.slice(0, -CHURCH_SUBDOMAIN_SUFFIX.length) : null;
+  // `www`, `api`, `edge` and the rest are the platform's own hosts, not churches
+  // that happen to carry that name: provisioning refuses those slugs, so no
+  // church can own one. Reading `www.coss.life` as a church called "www" hid the
+  // product page there and asked for a portal that does not exist.
+  const subdomainSlug = candidateSlug && !RESERVED_SLUGS.includes(candidateSlug) ? candidateSlug : null;
   // A church subdomain host is also "on the platform's domain", but it names a
-  // church, so it is deliberately not treated as the platform root.
-  const isPlatformRoot = !isSubdomain && isPlatformHost(rawHost);
+  // church, so it is deliberately not treated as the platform root. A reserved
+  // label, by contrast, is the platform's own address.
+  const isPlatformRoot = subdomainSlug ? false : isPlatformHost(rawHost);
   const customDomain = !isSubdomain && !isPlatformRoot ? rawHost : null;
 
   return { rawHost, isPlatformRoot, subdomainSlug, customDomain };
