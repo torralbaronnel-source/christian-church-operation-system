@@ -37,6 +37,9 @@ import { useQueryClient } from "@tanstack/react-query";
 type FixedRoute = "/" | "/events" | "/attendance" | "/members" | "/certificates" | "/support" | "/landing-page" | "/users-roles" | "/settings" | "/branding";
 
 const systemLinks: { to: FixedRoute; label: string; icon: LucideIcon }[] = [
+  // The church website is a system-level setting like branding: same module and
+  // resource name as its path, so the section's own read check already gates it.
+  { to: "/landing-page", label: "Landing Page", icon: Globe },
   { to: "/branding", label: "Church branding", icon: Palette },
   { to: "/users-roles", label: "User Management", icon: ShieldCheck },
   { to: "/settings", label: "Settings", icon: Settings },
@@ -53,7 +56,6 @@ const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[]
   { to: "/events", label: "Schedule an Event", icon: CalendarDays },
   { to: "/attendance", label: "Attendance", icon: UserCheck },
   { to: "/members", label: "Church Membership", icon: Users },
-  { to: "/landing-page", label: "Landing Page", icon: Globe },
   { to: "/certificates", label: "Certificates", icon: Award },
   { to: "/support", label: "Support", icon: LifeBuoy },
 ];
