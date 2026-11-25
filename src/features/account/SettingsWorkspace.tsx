@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
 import {
+  Bell,
+  Building2,
   Check,
+  KeyRound,
   Loader2,
   Lock,
-  Settings as SettingsIcon,
+  SlidersHorizontal,
   ShieldCheck,
+  User,
 } from "lucide-react";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { PageHeader } from "@/components/AppShell";
-import { PrivacySection } from "@/features/privacy/PrivacySection";
 import { useAuth } from "@/lib/auth-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,9 +33,14 @@ import {
 } from "./account-directory";
 import { getAccountPassFn, getAccountProfileFn, saveAccountProfileFn } from "./account.functions";
 import { PasswordSecurityCard } from "@/components/PasswordSecurityCard";
+import { settingsSections, type SettingsSectionId } from "@/lib/section-nav";
 
 const fieldClass =
   "h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
+// Which inputs live in which part, so "Save changes" writes the whole record
+// from any part and nothing is silently dropped because it was off screen.
+const sectionIcons = { profile: User, security: KeyRound, preferences: SlidersHorizontal, notifications: Bell, church: Building2 };
 
 export function SettingsWorkspace() {
   const auth = useAuth();
@@ -43,6 +51,12 @@ export function SettingsWorkspace() {
   const [saved, setSaved] = useState<string | undefined>(undefined);
   // undefined = still asking, null = no member record linked to this login.
   const [pass, setPass] = useState<AccountPass | null | undefined>(undefined);
+
+  // Settings are divided into parts, and the address says which part is open so
+  // a shared link lands on the same screen and a reload keeps its place.
+  const section = useRouterState({
+    select: (state) => ((state.location.search as { section?: string }).section ?? "profile") as SettingsSectionId,
+  });
 
   useEffect(() => {
     let alive = true;
@@ -117,13 +131,17 @@ export function SettingsWorkspace() {
   const roleLabel = user?.role?.trim() || "Member";
   const titleLabel = draft.jobTitle?.trim() || "No title assigned by admin";
   const canManageRoles = Boolean(user?.permissions["users-roles"]?.["write"]);
+  // The church profile is church administration, not a personal preference: an
+  // ordinary member never sees it, whether or not they stumble on the address.
+  const canEditChurch = Boolean(user?.permissions["settings"]?.["write"]);
+  const openSection: SettingsSectionId =
+    section === "church" && !canEditChurch ? "profile" : section;
+  const active = settingsSections.find((entry) => entry.id === openSection) ?? settingsSections[0]!;
+  const ActiveIcon = active.icon;
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Settings"
-        subtitle="Your profile details and how the console behaves for you."
-      />
+      <PageHeader title="Settings" subtitle="Your account, your credentials, and how the console behaves for you." />
 
       {error && (
         <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[11px] text-destructive">
@@ -136,14 +154,56 @@ export function SettingsWorkspace() {
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-        <section className="rounded-lg border border-border bg-card">
-          <div className="border-b border-border px-4 py-2.5">
-            <p className="text-xs font-semibold">Profile</p>
-            <p className="text-[10px] text-muted-foreground">
-              Your name and title appear in the sidebar and page header.
+      <section className="rounded-lg border border-border bg-card">
+        <div className="flex items-center gap-2.5 border-b border-border px-4 py-2.5">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
+            {profileInitials({ fullName: draft.fullName })}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold">{draft.fullName.trim() || "Your account"}</p>
+            <p className="truncate text-[10px] text-muted-foreground">
+              {roleLabel} · {titleLabel}
             </p>
           </div>
+          <span className="ml-auto flex items-center gap-1 rounded-md border border-dashed border-input px-2 py-1 text-[10px] text-muted-foreground">
+            <ShieldCheck className="h-3 w-3 text-primary" />
+            {pass === undefined ? "Checking pass…" : (pass?.memberNo ?? "No member record linked")}
+          </span>
+        </div>
+        <div className="flex gap-1.5 overflow-x-auto px-4 py-2 lg:hidden">
+          {settingsSections
+            .filter((entry) => !entry.adminOnly || canEditChurch)
+            .map((entry) => (
+              <Link
+                key={entry.id}
+                to="/settings"
+                search={(previous: Record<string, unknown>) => ({
+                  ...previous,
+                  section: entry.id === "profile" ? undefined : entry.id,
+                })}
+                className={`flex min-h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium ${
+                  openSection === entry.id
+                    ? "border-primary bg-accent text-accent-foreground"
+                    : "border-border text-muted-foreground"
+                }`}
+              >
+                <entry.icon className="h-3.5 w-3.5" />
+                {entry.label}
+              </Link>
+            ))}
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-border bg-card">
+        <div className="flex items-center gap-2 border-b border-border px-4 py-2.5">
+          <ActiveIcon className="h-3.5 w-3.5 text-muted-foreground" />
+          <div>
+            <p className="text-xs font-semibold">{active.label}</p>
+            <p className="text-[10px] text-muted-foreground">{sectionBlurb(openSection)}</p>
+          </div>
+        </div>
+
+        {openSection === "profile" && (
           <div className="grid gap-3 px-4 py-3 sm:grid-cols-2">
             <Field label="Full name" id="account-name">
               <Input
@@ -155,10 +215,7 @@ export function SettingsWorkspace() {
               />
             </Field>
             <Field label="Assigned church role" id="account-role">
-              <LockedField
-                icon={<ShieldCheck className="h-3 w-3 text-primary" />}
-                value={roleLabel}
-              />
+              <LockedField icon={<ShieldCheck className="h-3 w-3 text-primary" />} value={roleLabel} />
             </Field>
             <Field label="Official title" id="account-title">
               <LockedField icon={<Lock className="h-3 w-3" />} value={titleLabel} />
@@ -214,38 +271,44 @@ export function SettingsWorkspace() {
                 className={fieldClass}
               />
             </Field>
-            <Field
-              label="Church name"
-              id="account-church"
-              hint="Shown on printed passes and reports."
-            >
-              <Input
-                id="account-church"
-                value={draft.churchName ?? ""}
-                onChange={(event) => patch({ churchName: event.target.value })}
-                placeholder="Grace Community Church"
-                className={fieldClass}
-              />
-            </Field>
-          </div>
-          <p className="flex flex-wrap items-center gap-1 border-t border-border px-4 py-2 text-[10px] text-muted-foreground">
-            Roles and official titles are assigned by church administrators.
-            {canManageRoles && (
-              <Link to="/users-roles" className="font-medium text-primary hover:underline">
-                Manage permissions →
-              </Link>
-            )}
-          </p>
-        </section>
-
-        <section className="rounded-lg border border-border bg-card">
-          <div className="border-b border-border px-4 py-2.5">
-            <p className="text-xs font-semibold">Preferences</p>
-            <p className="text-[10px] text-muted-foreground">
-              How the console opens and reads for you.
+            <p className="col-span-full flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+              Roles and official titles are assigned by church administrators.
+              {canManageRoles && (
+                <Link to="/users-roles" className="font-medium text-primary hover:underline">
+                  Manage permissions →
+                </Link>
+              )}
             </p>
           </div>
-          <div className="space-y-3 px-4 py-3">
+        )}
+
+        {openSection === "security" && (
+          <div className="space-y-2 px-4 py-3">
+            <PasswordSecurityCard />
+            <p className="text-[10px] text-muted-foreground">
+              Your sign-in is held by the identity provider, not by this page, so a password change here
+              applies everywhere you sign in.
+            </p>
+          </div>
+        )}
+
+        {openSection === "preferences" && (
+          <div className="grid gap-3 px-4 py-3 sm:grid-cols-2">
+            <Field label="Theme" id="account-theme">
+              <select
+                id="account-theme"
+                value={draft.themeMode}
+                onChange={(event) => patch({ themeMode: event.target.value as ThemeMode })}
+                className={`${fieldClass} w-full`}
+              >
+                {themeModes.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {themeModeLabels[mode]}
+                    {mode === "dark" ? " (tech booth)" : ""}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label="Table density" id="account-density">
               <select
                 id="account-density"
@@ -274,135 +337,124 @@ export function SettingsWorkspace() {
                 ))}
               </select>
             </Field>
-            <Toggle
-              id="account-collapsed"
-              label="Start with the sidebar collapsed"
-              text="The menu opens to icons only; the toggle stays at the top."
-              checked={draft.sidebarCollapsed}
-              onChange={(next) => patch({ sidebarCollapsed: next })}
-            />
-            <Toggle
-              id="account-clock"
-              label="Use 24-hour times"
-              text="Attendance and finance timestamps show 14:05 instead of 2:05 PM."
-              checked={draft.clock24h}
-              onChange={(next) => patch({ clock24h: next })}
-            />
-            <Field label="Theme" id="account-theme">
-              <select
-                id="account-theme"
-                value={draft.themeMode}
-                onChange={(event) => patch({ themeMode: event.target.value as ThemeMode })}
-                className={`${fieldClass} w-full`}
-              >
-                {themeModes.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {themeModeLabels[mode]}
-                    {mode === "dark" ? " (tech booth)" : ""}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Toggle
-              id="account-scanner-beep"
-              label="Sound a chime on a good scan"
-              text="The attendance desk beeps when a member's pass is read."
-              checked={draft.scannerBeep}
-              onChange={(next) => patch({ scannerBeep: next })}
-            />
+            <div className="space-y-2 sm:col-span-2">
+              <Toggle
+                id="account-collapsed"
+                label="Start with the sidebar collapsed"
+                text="The menu opens to icons only; the toggle stays at the top."
+                checked={draft.sidebarCollapsed}
+                onChange={(next) => patch({ sidebarCollapsed: next })}
+              />
+              <Toggle
+                id="account-clock"
+                label="Use 24-hour times"
+                text="Attendance and finance timestamps show 14:05 instead of 2:05 PM."
+                checked={draft.clock24h}
+                onChange={(next) => patch({ clock24h: next })}
+              />
+              <Toggle
+                id="account-scanner-beep"
+                label="Sound a chime on a good scan"
+                text="The attendance desk beeps when a member's pass is read."
+                checked={draft.scannerBeep}
+                onChange={(next) => patch({ scannerBeep: next })}
+              />
+            </div>
           </div>
-        </section>
-      </div>
-
-      <section className="rounded-lg border border-border bg-card">
-        <div className="border-b border-border px-4 py-2.5">
-          <p className="text-xs font-semibold">Notifications</p>
-          <p className="text-[10px] text-muted-foreground">
-            Which ministry messages reach you. Church-wide announcements are always sent.
-          </p>
-        </div>
-        <div className="space-y-3 px-4 py-3">
-          <Toggle
-            id="account-lineup-alerts"
-            label="Sunday lineup alerts"
-            text="A heads-up three days before a service you are scheduled for."
-            checked={draft.lineupAlerts}
-            onChange={(next) => patch({ lineupAlerts: next })}
-          />
-          <Toggle
-            id="account-event-reminders"
-            label="Event and rehearsal reminders"
-            text="Reminders for ministry meetings and rehearsals you are part of."
-            checked={draft.eventReminders}
-            onChange={(next) => patch({ eventReminders: next })}
-          />
-          <Toggle
-            id="account-giving-receipts"
-            label="Giving receipts"
-            text="An email acknowledgement after a tithe or offering you recorded."
-            checked={draft.givingReceipts}
-            onChange={(next) => patch({ givingReceipts: next })}
-          />
-        </div>
-      </section>
-
-      <section className="rounded-lg border border-border bg-card">
-        <div className="border-b border-border px-4 py-2.5">
-          <p className="text-xs font-semibold">Account card preview</p>
-          <p className="text-[10px] text-muted-foreground">
-            This is what the bottom-left of the sidebar shows.
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5 px-4 py-3">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
-            {profileInitials({ fullName: draft.fullName })}
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-xs font-medium">
-              {draft.fullName.trim() || "Your account"}
-            </p>
-            <p className="truncate text-[10px] text-muted-foreground">
-              {displayTitle({ jobTitle: draft.jobTitle ?? null, email: draft.email ?? null })}
-            </p>
-          </div>
-          <SettingsIcon className="ml-auto h-3.5 w-3.5 text-muted-foreground" />
-        </div>
-      </section>
-
-      <PasswordSecurityCard />
-
-      <PrivacySection />
-
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          className="text-xs"
-          disabled={status === "saving"}
-          onClick={() => void save()}
-        >
-          {status === "saving" ? "Saving…" : "Save changes"}
-        </Button>
-        {profile && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="text-xs"
-            disabled={status === "saving"}
-            onClick={() => {
-              setDraft(toDraft(profile));
-              setSaved(undefined);
-              setError(undefined);
-            }}
-          >
-            Reset
-          </Button>
         )}
-        <span className="text-[10px] text-muted-foreground">
-          Saved on the server, so it survives a reload and other devices.
-        </span>
-      </div>
+
+        {openSection === "notifications" && (
+          <div className="space-y-2 px-4 py-3">
+            <Toggle
+              id="account-lineup-alerts"
+              label="Sunday lineup alerts"
+              text="A heads-up three days before a service you are scheduled for."
+              checked={draft.lineupAlerts}
+              onChange={(next) => patch({ lineupAlerts: next })}
+            />
+            <Toggle
+              id="account-event-reminders"
+              label="Event and rehearsal reminders"
+              text="Reminders for ministry meetings and rehearsals you are part of."
+              checked={draft.eventReminders}
+              onChange={(next) => patch({ eventReminders: next })}
+            />
+            <Toggle
+              id="account-giving-receipts"
+              label="Giving receipts"
+              text="An email acknowledgement after a tithe or offering you recorded."
+              checked={draft.givingReceipts}
+              onChange={(next) => patch({ givingReceipts: next })}
+            />
+            <p className="text-[10px] text-muted-foreground">
+              Church-wide announcements are always sent, because they carry service changes and
+              emergencies.
+            </p>
+          </div>
+        )}
+
+        {openSection === "church" && (
+          <div className="space-y-3 px-4 py-3">
+            <Field label="Church name" id="account-church" hint="Shown on printed passes, certificates and reports.">
+              <LockedField icon={<Building2 className="h-3 w-3" />} value={draft.churchName ?? "Not set"} />
+            </Field>
+            {/* The church's own name comes from the church record, not from this
+                form, so it is shown as a fact rather than a box that would save
+                nothing. The place to change it is Church branding. */}
+            <p className="text-[10px] text-muted-foreground">
+              This is the church the console is signed in to. The address, campus city, logo and custom
+              domain are all edited in Church branding.
+            </p>
+            <Link to="/branding" className="inline-flex text-[11px] font-medium text-primary hover:underline">
+              Open Church branding →
+            </Link>
+          </div>
+        )}
+      </section>
+
+      {(openSection === "profile" || openSection === "preferences" || openSection === "notifications") && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" className="text-xs" disabled={status === "saving"} onClick={() => void save()}>
+            {status === "saving" ? "Saving…" : "Save changes"}
+          </Button>
+          {profile && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-xs"
+              disabled={status === "saving"}
+              onClick={() => {
+                setDraft(toDraft(profile));
+                setSaved(undefined);
+                setError(undefined);
+              }}
+            >
+              Reset
+            </Button>
+          )}
+          <span className="text-[10px] text-muted-foreground">
+            Saved on the server, so it survives a reload and other devices.
+          </span>
+        </div>
+      )}
     </div>
   );
+}
+
+/** One line saying what a part is for, shown beside its title. */
+function sectionBlurb(section: SettingsSectionId): string {
+  switch (section) {
+    case "security":
+      return "Your password, and every device that is still signed in.";
+    case "preferences":
+      return "How the console looks and where it opens for you.";
+    case "notifications":
+      return "Which ministry messages reach you.";
+    case "church":
+      return "The church details printed on passes and certificates.";
+    default:
+      return "Who you are in this church, and how leaders may reach you.";
+  }
 }
 
 function toDraft(profile: AccountProfile): AccountDraft {
@@ -476,10 +528,7 @@ function Toggle({
   onChange: (next: boolean) => void;
 }) {
   return (
-    <label
-      htmlFor={id}
-      className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-2"
-    >
+    <label htmlFor={id} className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-2">
       <input
         id={id}
         type="checkbox"

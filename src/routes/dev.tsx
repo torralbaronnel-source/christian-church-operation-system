@@ -18,6 +18,7 @@ import {
 } from "@/components/dev/DevSections";
 import { DevBrandingStudio } from "@/features/platform-branding/DevBrandingStudio";
 import { PortalRequestsSection } from "@/features/portal-requests/PortalRequestsSection";
+import { PrivacySection } from "@/features/privacy/PrivacySection";
 import {
   approvePortalRequestFn,
   listPortalRequestsFn,
@@ -511,6 +512,45 @@ function DevConsole() {
 
       {section === "themes" && (
         <DevBrandingStudio readOnly={!canWrite} churches={churches} />
+      )}
+
+      {/* The privacy desk belongs here, not in a staff member's own settings:
+          an officer filing, an erasure queue and the incident button are church
+          administration. It opens on one church at a time (the one selected in
+          the Churches list), because every action below acts on that tenant. */}
+      {section === "privacy" && (
+        <div className="space-y-3">
+          <section className="rounded-lg border border-border bg-card px-3 py-2.5 text-[11px]">
+            <label className="block font-medium">
+              Church this desk acts on
+              <select
+                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+                value={search.church}
+                onChange={(event) => patchSearch({ church: event.target.value })}
+              >
+                <option value="">Choose a church…</option>
+                {churches.map((church) => (
+                  <option key={church.id} value={church.id}>
+                    {church.name} · {church.slug}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="mt-1.5 text-[10px] text-muted-foreground">
+              {selected
+                ? `Every action below runs against ${selected.name}. Nothing here can reach another church.`
+                : "A privacy matter is always one church's. Pick the church before opening its desk."}
+            </p>
+          </section>
+          {selected ? (
+            <PrivacySection churchId={selected.id} />
+          ) : (
+            <p className="rounded-lg border border-border bg-card px-3 py-3 text-[11px] text-muted-foreground">
+              Pick a church above to see its Data Protection Officer, consent choices, erasure requests and
+              the incident history.
+            </p>
+          )}
+        </div>
       )}
 
       <ChurchDetail

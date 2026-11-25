@@ -1,5 +1,7 @@
 import {
   Baby,
+  Bell,
+  Building2,
   Clock,
   Droplets,
   Globe,
@@ -8,6 +10,7 @@ import {
   Heart,
   HeartHandshake,
   Image as ImageIcon,
+  KeyRound,
   Lock,
   MapPin,
   Megaphone,
@@ -16,6 +19,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Type,
+  User,
   type LucideIcon,
 } from "lucide-react";
 import { certifiableKinds, milestoneLabels } from "@/features/certificates/certificates-directory";
@@ -32,6 +36,8 @@ export type SectionNavItem<Id extends string> = {
   id: Id;
   label: string;
   icon: LucideIcon;
+  /** A part only church administrators and pastors may open. */
+  adminOnly?: boolean;
 };
 
 /** The address-bar key each page uses for its open section. */
@@ -40,6 +46,7 @@ export const sectionSearchKeys = {
   certificates: "kind",
   branding: "tab",
   prayer: "tab",
+  settings: "section",
 } as const;
 
 /* -- The church website ---------------------------------------------------- */
@@ -115,6 +122,27 @@ export const prayerSections: SectionNavItem<PrayerSectionId>[] = [
 
 export const prayerSectionIds = prayerTabs;
 
+/* -- Settings -------------------------------------------------------------- */
+//
+// Personal settings are about the person: who they are, their credentials,
+// how the console looks, and which messages reach them. Church administration
+// sits apart in its own part, and only seats that may edit it see that part.
+
+export type SettingsSectionId = "profile" | "security" | "preferences" | "notifications" | "church";
+
+export const settingsSections: SectionNavItem<SettingsSectionId>[] = [
+  { id: "profile", label: "Profile & account", icon: User },
+  { id: "security", label: "Security & password", icon: KeyRound },
+  { id: "preferences", label: "Appearance & preferences", icon: SlidersHorizontal },
+  { id: "notifications", label: "Notifications", icon: Bell },
+  { id: "church", label: "Church profile", icon: Building2, adminOnly: true },
+];
+
+export const settingsSectionIds = settingsSections.map((entry) => entry.id) as [
+  SettingsSectionId,
+  ...SettingsSectionId[],
+];
+
 /**
  * The section a page shows when the address says nothing.
  *
@@ -126,4 +154,5 @@ export const sectionDefaults = {
   certificates: "baptism",
   branding: "assets",
   prayer: "public",
+  settings: "profile",
 } as const;

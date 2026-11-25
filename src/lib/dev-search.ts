@@ -17,6 +17,7 @@ export const devSections = [
   "domains",
   "themes",
   "audit",
+  "privacy",
 ] as const;
 export type DevSection = (typeof devSections)[number];
 
@@ -56,6 +57,7 @@ export const sectionTitles: Record<DevSection, string> = {
   domains: "Domains & DNS",
   themes: "Branding",
   audit: "Audit log",
+  privacy: "Privacy desk",
 };
 
 export const sectionBlurbs: Record<DevSection, string> = {
@@ -69,6 +71,8 @@ export const sectionBlurbs: Record<DevSection, string> = {
   domains: "Free subdomains, custom domains and the DNS records each church must publish.",
   themes: "White-label each church, audit every brand, and manage the platform's own identity.",
   audit: "Every change made in this console, with before and after snapshots.",
+  privacy:
+    "One church's data protection officer, consent choices, erasure requests and the incident button — kept out of personal settings.",
 };
 
 /** Filter the tenant list by the search box and the status chip row. */

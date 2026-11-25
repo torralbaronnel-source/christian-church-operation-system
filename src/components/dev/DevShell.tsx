@@ -12,6 +12,7 @@ import {
   LifeBuoy,
   Palette,
   Search,
+  ShieldCheck,
   UsersRound,
   X,
   type LucideIcon,
@@ -35,11 +36,12 @@ const icons: Record<DevSection, LucideIcon> = {
   domains: Globe,
   themes: Palette,
   audit: History,
+  privacy: ShieldCheck,
 };
 
 const navGroups: { label: string; items: DevSection[] }[] = [
   { label: "Platform", items: ["overview", "requests", "churches", "admins"] },
-  { label: "Team", items: ["people", "tickets", "audit"] },
+  { label: "Team", items: ["people", "tickets", "audit", "privacy"] },
   { label: "White-label", items: ["domains", "themes"] },
 ];
 

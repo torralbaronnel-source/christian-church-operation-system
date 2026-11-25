@@ -33,6 +33,7 @@ import {
   certificateSections,
   landingPageSections,
   prayerSections,
+  settingsSections,
 } from "@/lib/section-nav";
 import { visibleMemberViewLinks } from "@/features/membership/membership-directory";
 import { profileInitials, themePrefersDark, type AccountProfile } from "@/features/account/account-directory";
@@ -136,7 +137,7 @@ function Navigation({
   // side bar instead of a strip inside the page, so the address says which one
   // is showing. A page folds open on its own when it is the one being read.
   const openPart = useRouterState({
-    select: (state) => state.location.search as { tab?: string; kind?: string },
+    select: (state) => state.location.search as { tab?: string; kind?: string; section?: string },
   });
   const partOpen = (page: string) => openSections[page] ?? activePath === `/${page}`;
   // The church's own words for the menu: a parish reading "Ministries" is not
@@ -371,12 +372,18 @@ function Navigation({
         )}
         <div className="space-y-0.5">
           {systemLinks.filter(item => canSee(item.to.slice(1), item.to.slice(1))).map(({ to, label, icon: Icon }) => {
-            // The church website, its appearance and User Management all hold a few
-            // parts of their own, so they fold like Church Membership does.
-            const folds = to === "/users-roles" || to === "/landing-page" || to === "/branding";
+            // The church website, its appearance, User Management and Settings all
+            // hold a few parts of their own, so they fold like Church Membership does.
+            const folds =
+              to === "/users-roles" || to === "/landing-page" || to === "/branding" || to === "/settings";
             const open = to === "/users-roles" ? userManagementOpen : partOpen(to.slice(1));
             const toggle = to === "/users-roles" ? onToggleUserManagement : () => onToggleSection(to.slice(1), !open);
-            const part = to === "/landing-page" ? (openPart.tab ?? "hero") : (openPart.tab ?? "assets");
+            const part =
+              to === "/landing-page"
+                ? (openPart.tab ?? "hero")
+                : to === "/settings"
+                  ? (openPart.section ?? "profile")
+                  : (openPart.tab ?? "assets");
             // The part carries the selection while the list is open (see above).
             const atFirstPart = !folds || !open;
             return (
@@ -452,6 +459,37 @@ function Navigation({
                         <span className="truncate">{entry.label}</span>
                       </Link>
                     ))}
+                  </div>
+                )}
+                {to === "/settings" && open && !collapsed && (
+                  <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                    {settingsSections
+                      .filter(
+                        (entry) =>
+                          !entry.adminOnly ||
+                          !auth.authenticated ||
+                          Boolean(auth.user.permissions["settings"]?.["write"]),
+                      )
+                      .map((entry) => (
+                        <Link
+                          key={entry.id}
+                          to="/settings"
+                          search={(previous: Record<string, unknown>) => ({
+                            ...previous,
+                            section: entry.id === "profile" ? undefined : entry.id,
+                          })}
+                          onClick={onNavigate}
+                          title={entry.label}
+                          className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                            activePath === "/settings" && part === entry.id
+                              ? "bg-accent text-accent-foreground"
+                              : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                          }`}
+                        >
+                          <entry.icon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{entry.label}</span>
+                        </Link>
+                      ))}
                   </div>
                 )}
                 {to === "/users-roles" && open && !collapsed && (

@@ -26,7 +26,7 @@ import type {
 // Every action here is refused by the API unless the signed-in person holds the
 // grant for it, so this screen is a convenience, not the gate.
 
-export function PrivacySection() {
+export function PrivacySection({ churchId }: { churchId?: string | undefined }) {
   const [officer, setOfficer] = useState<PrivacyOfficer | undefined>(undefined);
   const [requests, setRequests] = useState<DataRequestEntry[]>([]);
   const [log, setLog] = useState<AccessLogEntry[]>([]);
@@ -42,7 +42,10 @@ export function PrivacySection() {
     let alive = true;
     void (async () => {
       try {
-        const [officerResult, queue] = await Promise.all([privacyOfficerFn(), dataRequestQueueFn()]);
+        const [officerResult, queue] = await Promise.all([
+          privacyOfficerFn({ data: { churchId } }),
+          dataRequestQueueFn({ data: { churchId } }),
+        ]);
         if (!alive) return;
         setOfficer(officerResult.data);
         setDraft({
@@ -66,7 +69,7 @@ export function PrivacySection() {
     setError(undefined);
     setSaved(undefined);
     try {
-      const result = await savePrivacyOfficerFn({ data: draft });
+      const result = await savePrivacyOfficerFn({ data: { ...draft, churchId } });
       if (!result.ok) setError(result.error);
       else {
         setOfficer(result.data);
@@ -83,7 +86,7 @@ export function PrivacySection() {
     setBusy("log");
     setError(undefined);
     try {
-      const result = await accessLogFn();
+      const result = await accessLogFn({ data: { churchId } });
       setLog(result.data);
     } catch {
       setError("You may not read the access log with your current access.");
@@ -96,7 +99,7 @@ export function PrivacySection() {
     setBusy(id);
     setError(undefined);
     try {
-      const done = await decideDataRequestFn({ data: { requestId: id, status } });
+      const done = await decideDataRequestFn({ data: { requestId: id, status, churchId } });
       if (!done.ok) setError(done.error);
       else {
         setRequests((current) => current.filter((row) => row.id !== id));
@@ -117,7 +120,7 @@ export function PrivacySection() {
     setBusy("retention");
     setError(undefined);
     try {
-      const result = await runRetentionFn();
+      const result = await runRetentionFn({ data: { churchId } });
       setReport(result.data);
     } catch {
       setError("Could not run the retention check.");
@@ -136,7 +139,7 @@ export function PrivacySection() {
     setBusy("breach");
     setError(undefined);
     try {
-      const result = await declareBreachFn({ data: { note: breachNote.trim() } });
+      const result = await declareBreachFn({ data: { note: breachNote.trim(), churchId } });
       if (!result.ok) setError(result.error);
       else {
         setOfficer(result.data.officer);
@@ -156,7 +159,7 @@ export function PrivacySection() {
 
   return (
     <>
-      <MyConsentCard />
+      <MyConsentCard churchId={churchId} />
       <section className="rounded-lg border border-border bg-card">
         <div className="border-b border-border px-4 py-2.5">
           <p className="text-xs font-semibold">Data privacy (RA 10173)</p>
@@ -385,7 +388,7 @@ export function PrivacySection() {
  * the one before it, so the history still shows what was true on the day it was
  * true. The member is found from the session - nothing here names a person.
  */
-function MyConsentCard() {
+function MyConsentCard({ churchId }: { churchId?: string | undefined }) {
   const [memberId, setMemberId] = useState<string | null>(null);
   const [state, setState] = useState<ConsentState | undefined>(undefined);
   const [busy, setBusy] = useState<string | undefined>(undefined);
@@ -394,7 +397,7 @@ function MyConsentCard() {
 
   async function load() {
     try {
-      const result = await myConsentFn();
+      const result = await myConsentFn({ data: { churchId } });
       setMemberId(result.data.memberId);
       setState(result.data.state);
     } catch {
@@ -415,6 +418,7 @@ function MyConsentCard() {
     try {
       const result = await recordConsentFn({
         data: {
+          churchId,
           memberId,
           consentType,
           capturedVia: "web_portal",
