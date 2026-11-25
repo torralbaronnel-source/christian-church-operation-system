@@ -5,6 +5,7 @@ import { effectivePersonAccess } from "@/features/permissions/permissions.server
 import { memberStatuses } from "@/features/membership/membership-directory";
 import {
   mayReadUnmaskedContacts,
+  platformCapabilities,
   redactMemberForViewer,
   type RedactCapabilities,
   type RedactableMember,
@@ -84,6 +85,12 @@ async function redactCapabilities(churchId: string): Promise<RedactCapabilities>
   if (identity.developer) return { contacts: true, demographics: true, pastoral: true };
   const person = identity.session?.person;
   if (!person) return { contacts: false, demographics: false, pastoral: false };
+  // A platform session is the console's own sign-in. `developer` is false while a
+  // session exists, and its role slug is a platform tier (`platform-owner`) rather
+  // than a church seat, so it has to be answered by tier here — otherwise it fell
+  // through to church permissions a platform operator was never granted, and the
+  // owner saw masked numbers in the churches they own.
+  if (identity.session?.isPlatform) return platformCapabilities(person.platformRole);
   // A pastoral seat already holds all three tiers, so asking for the two
   // permissions cannot change the answer — it only adds queries that can fail.
   // A failed permission read used to take the whole member record down with it.

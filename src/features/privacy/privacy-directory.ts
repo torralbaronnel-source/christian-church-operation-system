@@ -120,6 +120,23 @@ export function mayReadUnmaskedContacts(roleSlug: string | null | undefined): bo
   return unmaskedContactRoles.has((roleSlug ?? "").trim().toLowerCase());
 }
 
+/**
+ * What a platform operator may see in a church's member directory.
+ *
+ * A platform session carries a platform role slug (`platform-owner`), which is not
+ * one of the church seats above — so an owner who signed in through the console
+ * and then opened a church portal was shown masked numbers on their own platform.
+ * The owner outranks every tenant and holds all three tiers; a platform admin or
+ * moderator holds none of them, because they are platform staff rather than that
+ * church's pastor, and the roll is not theirs to read.
+ */
+export function platformCapabilities(platformRole: string | null | undefined): RedactCapabilities {
+  if ((platformRole ?? "").trim().toLowerCase() === "owner") {
+    return { contacts: true, demographics: true, pastoral: true };
+  }
+  return { contacts: false, demographics: false, pastoral: false };
+}
+
 /** Money a viewer may not read, in the currency sign the church already prints. */
 export function maskAmount(): string {
   return "₱ ***.**";

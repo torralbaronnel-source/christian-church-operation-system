@@ -11,6 +11,7 @@ import {
   maskPhone,
   mayReadUnmaskedContacts,
   needsExportAlert,
+  platformCapabilities,
   privacyNotice,
   redactMemberForViewer,
   retentionRules,
@@ -257,5 +258,40 @@ describe("every privacy endpoint turns a stranger away", () => {
     expect(response.status).toBe(401);
     const body = (await response.json()) as { error: string };
     expect(body.error).not.toMatch(/consent type/i);
+  });
+});
+
+// A platform session carries a platform tier slug rather than a church seat, so it
+// used to fall through to church permissions and the owner saw masked numbers in
+// the churches they own. These lock the answer to the tier itself.
+describe("what a platform session may see", () => {
+  const full: RedactCapabilities = { contacts: true, demographics: true, pastoral: true };
+  const nothing: RedactCapabilities = { contacts: false, demographics: false, pastoral: false };
+
+  it("gives the platform owner every tier", () => {
+    expect(platformCapabilities("owner")).toEqual(full);
+  });
+
+  it("accepts the owner however it is written", () => {
+    expect(platformCapabilities(" OWNER ")).toEqual(full);
+  });
+
+  it("keeps platform staff masked: the roll is not theirs to read", () => {
+    expect(platformCapabilities("admin")).toEqual(nothing);
+    expect(platformCapabilities("moderator")).toEqual(nothing);
+  });
+
+  it("sends nothing raw when no tier is given", () => {
+    expect(platformCapabilities(null)).toEqual(nothing);
+    expect(platformCapabilities("")).toEqual(nothing);
+  });
+
+  it("hands the owner a real record, not a masked one", () => {
+    const seen = redactMemberForViewer(
+      { phone: "09751530359", email: "papillajoyful@gmail.com" },
+      platformCapabilities("owner"),
+    );
+    expect(seen.phone).toBe("09751530359");
+    expect(seen.email).toBe("papillajoyful@gmail.com");
   });
 });
