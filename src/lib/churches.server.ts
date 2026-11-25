@@ -22,6 +22,7 @@ import {
   createWorkosOrganization,
   findWorkosStaff,
   inviteAdmin,
+  revokeInvitation,
   updateHeadlessWorkosPassword,
   updateWorkosUserProfile,
 } from "./workos.server";
@@ -941,6 +942,55 @@ export async function setTenantAdminPassword(
       status: "ok",
       detail: `${how} for ${email}.`,
     });
+
+    // A password is the access itself, so an admin still filed as "invited" or
+    // "pending" is now simply active. A suspended or revoked admin is left alone:
+    // setting a password must never quietly reopen access someone closed.
+    if (admin.status === "invited" || admin.status === "pending") {
+      await db.update(churchAdmins).set({ status: "active" }).where(eq(churchAdmins.id, adminId));
+    }
+
+    // The name goes on the identity too. An admin created by an invitation has
+    // no first or last name in WorkOS, so WorkOS showed a nameless account
+    // beside a full name in CCOS. A failure here never hides a set password.
+    if (workosUserId) {
+      const named = await updateWorkosUserProfile(workosUserId, { firstName, lastName });
+      if (!named.ok) {
+        steps.push({
+          id: "workos-identity",
+          label: "Identity name",
+          status: "warning",
+          detail: `the password was set, but the name on the identity did not update: ${named.error}`,
+        });
+      }
+    }
+
+    // A working password and an open invitation cannot both be right. WorkOS kept
+    // the unaccepted invitation pending, and the console read that as "invited" —
+    // the state that made an admin who could sign in look like she had no account
+    // at all. Withdrawing it leaves one truth: this admin signs in with a password.
+    if (admin.workosInvitationId) {
+      const revoked = await revokeInvitation(admin.workosInvitationId);
+      if (revoked.ok) {
+        await db
+          .update(churchAdmins)
+          .set({ workosInvitationId: null })
+          .where(eq(churchAdmins.id, adminId));
+        steps.push({
+          id: "workos-invitation",
+          label: "Invitation",
+          status: "ok",
+          detail: "the unaccepted invitation was withdrawn — the password replaces it.",
+        });
+      } else {
+        steps.push({
+          id: "workos-invitation",
+          label: "Invitation",
+          status: "warning",
+          detail: `the old invitation is still open (${revoked.error}); the password works regardless.`,
+        });
+      }
+    }
 
     const admins = await listChurchAdmins(churchId);
     return { ok: true, church: toRecord(church, admins), steps };
