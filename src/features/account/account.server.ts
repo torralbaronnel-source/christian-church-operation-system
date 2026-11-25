@@ -328,7 +328,7 @@ export async function setDutyStatus(status: string): Promise<AccountResult<Accou
  */
 export async function getAccountPass(): Promise<AccountPass | null> {
   const identity = await requestIdentity();
-  if (!identity.session) return null;
+  if (!identity.session) throw new Error("Sign in required.");
   const person = identity.session.person;
   if (!person.email) return null;
   const db = await getDb();
