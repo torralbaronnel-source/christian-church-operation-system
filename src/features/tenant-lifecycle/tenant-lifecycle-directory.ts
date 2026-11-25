@@ -35,11 +35,51 @@ export const tenantTierLabels: Record<TenantTier, string> = {
 };
 
 /**
+ * Tables that deliberately hold no tenant rows.
+ *
+ * A purge must leave these alone, and the console says why, so an omission from
+ * the bundle is a decision on the record rather than a forgotten table.
+ */
+export type SharedTable = { table: string; reason: string };
+
+export const tenantSharedTables: SharedTable[] = [
+  {
+    table: "platform_settings",
+    reason: "One platform-wide row every church shares, so a purge must never delete it.",
+  },
+  {
+    table: "platform_users",
+    reason: "Platform staff, who hold no tenant row by design.",
+  },
+  {
+    table: "users",
+    reason:
+      "A legacy application-identity table keyed by org_id, not church_id. Nothing in the app reads or writes it, and a church has no route to it, so a purge must leave it alone.",
+  },
+  {
+    table: "user_roles",
+    reason:
+      "Legacy role links that hang off users and ministries, never off a church. Nothing reads or writes it, so it is not part of a tenant.",
+  },
+  {
+    table: "ministries",
+    reason:
+      "A legacy ministry list keyed by org_id. Real ministry names live on the member record and in the shared front-end catalog, so no church owns a row here.",
+  },
+  {
+    table: "organizations",
+    reason:
+      "An older layer above churches that no church row links to. A church has no org_id, so there is nothing here to purge.",
+  },
+];
+
+/**
  * The purge order. Children before parents, sessions before people, and the
  * church row last — the reverse of how the records were created.
  */
 export const tenantTables: TenantTable[] = [
   { table: "church_auth_sessions", key: "churchId", tier: "identity", label: "live sign-ins" },
+  { table: "church_auth_throttle", key: "churchId", tier: "identity", label: "sign-in attempt counters" },
   { table: "support_ticket_messages", key: "churchId", tier: "web", label: "support replies" },
   { table: "support_tickets", key: "churchId", tier: "web", label: "support tickets" },
   { table: "church_landing_pages", key: "churchId", tier: "web", label: "landing pages" },
@@ -68,7 +108,6 @@ export const tenantTables: TenantTable[] = [
   { table: "account_profiles", key: "profileId", tier: "identity", label: "account profiles" },
   { table: "people", key: "churchId", tier: "identity", label: "staff and leaders" },
   { table: "church_admins", key: "churchId", tier: "identity", label: "administrators" },
-  { table: "users", key: "churchId", tier: "identity", label: "user references" },
   { table: "audit_logs", key: "churchId", tier: "web", label: "audit entries" },
 ];
 

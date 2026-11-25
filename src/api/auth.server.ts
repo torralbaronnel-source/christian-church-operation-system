@@ -68,9 +68,9 @@ async function limited(id: string) {
   const [row] = await db.select().from(churchAuthThrottle).where(eq(churchAuthThrottle.id, id));
   return Boolean(row && loginBlocked(row.attempts, row.expiresAt, now));
 }
-async function failed(id: string) {
+async function failed(id: string, churchId: string | null) {
   const db = await getDb(); const now = Math.floor(Date.now() / 1000);
-  await db.insert(churchAuthThrottle).values({ id, attempts: 1, expiresAt: now + LOGIN_WINDOW_SECONDS }).onConflictDoUpdate({ target: churchAuthThrottle.id, set: { attempts: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.attempts} + 1 else 1 end`, expiresAt: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.expiresAt} else ${now + LOGIN_WINDOW_SECONDS} end` } });
+  await db.insert(churchAuthThrottle).values({ id, churchId, attempts: 1, expiresAt: now + LOGIN_WINDOW_SECONDS }).onConflictDoUpdate({ target: churchAuthThrottle.id, set: { attempts: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.attempts} + 1 else 1 end`, expiresAt: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.expiresAt} else ${now + LOGIN_WINDOW_SECONDS} end` } });
 }
 
 // Public: the platform tier labels, so a page can name them before signing in.
@@ -117,7 +117,9 @@ authApi.post("/login", async c => {
   const throttleId = await digest(`${churchId}|${email}`);
   const ipId = await digest(`ip|${c.req.header("CF-Connecting-IP") ?? "local"}`);
   if (await limited(throttleId) || await limited(ipId)) return c.json({ error: "Too many attempts. Try again in 15 minutes." }, 429);
-  await failed(throttleId); await failed(ipId);
+  // The per-church counter names its church; the IP counter is platform-wide, so
+  // it stays unowned and no tenant purge ever removes it.
+  await failed(throttleId, churchId); await failed(ipId, null);
   const db = await getDb();
   const [church] = await db.select().from(churches).where(eq(churches.id, churchId));
   if (!church) return c.json({ error: generic }, 401);

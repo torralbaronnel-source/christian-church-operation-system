@@ -902,7 +902,11 @@ export const churchAuthSessions = sqliteTable("church_auth_sessions", {
   createdAt: text("created_at").notNull().default(sql`(current_timestamp)`),
 });
 export const churchAuthThrottle = sqliteTable("church_auth_throttle", {
+  // A digest of `<churchId>|<email>`, or `ip|<address>` for the platform-wide
+  // counter. The digest alone cannot be read back, so the owner is stored too.
   id: text("id").primaryKey(),
+  /** The church this counter belongs to. Null for the platform-wide IP counter. */
+  churchId: text("church_id"),
   attempts: integer("attempts").notNull().default(0),
   expiresAt: integer("expires_at").notNull(),
 });

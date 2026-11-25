@@ -9,6 +9,7 @@ import {
   lifecycleRefusal,
   purgeConfirmationPhrase,
   purgeConfirmed,
+  tenantSharedTables,
   tenantTierLabels,
   type TenantTier,
 } from "@/features/tenant-lifecycle/tenant-lifecycle-directory";
@@ -63,7 +64,7 @@ export function TenantLifecyclePanel({
     const rows = manifest?.database.rows ?? [];
     return tierOrder
       .map((tier) => ({ tier, label: tenantTierLabels[tier], rows: rows.filter((row) => row.tier === tier) }))
-      .filter((group) => group.rows.some((row) => row.count > 0));
+      .filter((group) => group.rows.some((row) => row.count > 0 || row.uncounted));
   }, [manifest]);
 
   async function changeStatus(action: "suspend" | "archive" | "reactivate") {
@@ -99,9 +100,14 @@ export function TenantLifecyclePanel({
         [
           result.message,
           result.leftovers.length
-            ? `Still found: ${result.leftovers.map((row) => `${row.table} ${row.count}`).join(", ")}.`
+            ? `Still found: ${result.leftovers
+                .map((row) => (row.uncounted ? `${row.table} could not be counted` : `${row.table} ${row.count}`))
+                .join(", ")}.`
             : "Checked afterwards: no rows left behind.",
           result.leftoverFiles.length ? `Files not removed: ${result.leftoverFiles.length}.` : "",
+          result.sharedIntact
+            ? "Platform settings untouched."
+            : "Warning: the platform's shared settings row changed.",
         ]
           .filter(Boolean)
           .join(" "),
@@ -169,7 +175,9 @@ export function TenantLifecyclePanel({
                 {group.rows.map((row) => (
                   <li key={row.table} className="flex items-baseline justify-between gap-2 text-[10px] text-muted-foreground">
                     <span className="truncate">{row.label}</span>
-                    <span className="font-mono tabular-nums">{row.count.toLocaleString()}</span>
+                    <span className="font-mono tabular-nums">
+                      {row.uncounted ? "—" : row.count.toLocaleString()}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -178,6 +186,22 @@ export function TenantLifecyclePanel({
         </div>
       ) : (
         <p className="text-[10px] text-muted-foreground">This church owns no records yet.</p>
+      )}
+
+      {manifest && (
+        <p className="text-[10px] leading-snug text-muted-foreground">
+          Shared platform settings: {manifest.platform.rows} row{manifest.platform.rows === 1 ? "" : "s"} kept
+          {manifest.platform.references > 0
+            ? ` · ${manifest.platform.references} name this church, so a purge will report them`
+            : " — one platform-wide row every church shares."}
+        </p>
+      )}
+
+      {manifest && (
+        <p className="text-[10px] leading-snug text-muted-foreground">
+          Kept out of the bundle on purpose: {tenantSharedTables.map((entry) => entry.table).join(", ")}. None
+          of them can hold a row for one church.
+        </p>
       )}
 
       <div className="flex flex-wrap gap-1.5">

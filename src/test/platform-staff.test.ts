@@ -22,7 +22,7 @@ beforeEach(async () => {
   client = createClient({ url: ':memory:' });
   await client.executeMultiple(`CREATE TABLE platform_users (id TEXT PRIMARY KEY, workos_user_id TEXT NOT NULL, email TEXT NOT NULL, full_name TEXT NOT NULL, platform_role TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE platform_auth_sessions (id TEXT PRIMARY KEY, staff_id TEXT NOT NULL, workos_user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
-    CREATE TABLE church_auth_throttle (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+    CREATE TABLE church_auth_throttle (id TEXT PRIMARY KEY, church_id TEXT, attempts INTEGER NOT NULL, expires_at INTEGER NOT NULL);
     INSERT INTO platform_users(id,workos_user_id,email,full_name,platform_role,status) VALUES ('staff','user_staff','staff@example.test','Test Staff','owner','active');`);
   vi.mocked(getDb).mockResolvedValue(drizzle(client, { schema }));
   vi.mocked(writeAudit).mockResolvedValue(undefined);

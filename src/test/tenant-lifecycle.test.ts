@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { apiApp } from "@/api/app";
 import { runWithRequest } from "../../worker/runtime-shim";
@@ -7,6 +9,7 @@ import {
   lifecycleSummary,
   purgeConfirmationPhrase,
   purgeConfirmed,
+  tenantSharedTables,
   tenantStoragePrefixes,
   tenantTables,
   tenantTierLabels,
@@ -54,6 +57,26 @@ describe("tenant bundle inventory", () => {
   it("looks for a member transfer on both sides of the move", () => {
     const transfers = tenantTables.find((entry) => entry.table === "member_transfers");
     expect(transfers?.key).toBe("churchOrTarget");
+  });
+
+  it("counts the sign-in attempt counters, which now name their church", () => {
+    const throttle = tenantTables.find((entry) => entry.table === "church_auth_throttle");
+    expect(throttle?.key).toBe("churchId");
+    expect(throttle?.tier).toBe("identity");
+    // Before the people who sign in, so nothing is left holding a counter.
+    const names = tenantTables.map((entry) => entry.table);
+    expect(names.indexOf("church_auth_throttle")).toBeLessThan(names.indexOf("people"));
+  });
+
+  it("leaves the platform's own shared tables out of the bundle, and says why", () => {
+    const names = tenantTables.map((entry) => entry.table);
+    const shared = tenantSharedTables.map((entry) => entry.table);
+    expect(shared).toContain("platform_settings");
+    for (const entry of tenantSharedTables) {
+      // A shared table in the purge list would delete platform-wide data.
+      expect(names).not.toContain(entry.table);
+      expect(entry.reason.length).toBeGreaterThan(20);
+    }
   });
 
   it("keeps every tenant folder under the church's own id or address", () => {
@@ -201,5 +224,50 @@ describe("lifecycle endpoints", () => {
     expect(response.status).toBe(401);
     const body = (await response.json()) as { error?: string };
     expect(body.error).toBe("Sign in to the developer console first.");
+  });
+});
+
+// The inventory is checked against the project's own schema, because a table
+// that a purge names but the database does not key by church would break the
+// footprint read. This is the guard against that class of mistake.
+describe("tenant bundle against the real schema", () => {
+  const schema = readFileSync(resolve(process.cwd(), "src/lib/schema.ts"), "utf8");
+
+  /** The column text of one table's definition, or null when it is absent. */
+  function columnsOf(table: string): string | null {
+    const start = schema.indexOf(`sqliteTable(\n  "${table}"`) >= 0 ? schema.indexOf(`sqliteTable(\n  "${table}"`) : schema.indexOf(`"${table}"`);
+    if (start < 0) return null;
+    const open = schema.indexOf("{", start);
+    const close = schema.indexOf("sqliteTable(", open);
+    return schema.slice(open, close > 0 ? close : schema.length);
+  }
+
+  it("names only tables the schema actually defines", () => {
+    const missing = tenantTables.filter((entry) => columnsOf(entry.table) === null).map((entry) => entry.table);
+    expect(missing).toEqual([]);
+  });
+
+  it("stores the column every count and delete depends on", () => {
+    const wrong: string[] = [];
+    for (const entry of tenantTables) {
+      const block = columnsOf(entry.table) ?? "";
+      if (entry.key === "profileId") {
+        if (!block.includes('id: text("id")')) wrong.push(`${entry.table}: id`);
+        continue;
+      }
+      if (!block.includes('text("church_id")')) wrong.push(`${entry.table}: church_id`);
+      if (entry.key === "churchOrTarget" && !block.includes('text("to_church_id")')) {
+        wrong.push(`${entry.table}: to_church_id`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("keeps an org-keyed or platform-wide table out of the bundle", () => {
+    const names = tenantTables.map((entry) => entry.table);
+    for (const shared of tenantSharedTables) expect(names).not.toContain(shared.table);
+    expect(names).not.toContain("churches");
+    expect(names).not.toContain("ministries");
+    expect(names).not.toContain("users");
   });
 });

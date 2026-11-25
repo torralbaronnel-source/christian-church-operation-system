@@ -36,14 +36,75 @@ function tenantWhere(table: string, key: TenantTableKey, churchId: string): SQL 
 }
 
 /** Rows owned by one church in one table, counted in place. */
-async function countOne(table: string, key: TenantTableKey, churchId: string): Promise<number> {
+async function countOne(
+  table: string,
+  key: TenantTableKey,
+  churchId: string,
+): Promise<{ count: number; failed: boolean }> {
   const db = await getDb();
   const statement = sql`SELECT count(*) AS n FROM ${sql.raw(`"${table}"`)} WHERE ${tenantWhere(table, key, churchId)}`;
-  const rows = await db.all<{ n: number | bigint }>(statement);
-  return Number(rows[0]?.n ?? 0);
+  try {
+    const rows = await db.all<{ n: number | bigint }>(statement);
+    return { count: Number(rows[0]?.n ?? 0), failed: false };
+  } catch {
+    // A table that cannot be counted must not blank the whole footprint: the
+    // row is marked uncounted so the console shows a dash and the total skips it.
+    return { count: 0, failed: true };
+  }
 }
 
-export type TenantFootprintRow = { table: string; label: string; tier: string; count: number };
+/**
+ * The text columns of `platform_settings`, scanned for a church reference.
+ *
+ * `platform_settings` is one row every church shares, so no tenant owns it and a
+ * purge must never delete it. The scan is what makes that a checked fact instead
+ * of an assumption: if a future change ever stores a church address there, the
+ * purge reports the row rather than leaving a silent trace behind.
+ */
+const platformSettingsTextColumns = [
+  "id",
+  "platform_name",
+  "tagline",
+  "company_name",
+  "support_email",
+  "public_url",
+  "logo_light_url",
+  "logo_dark_url",
+  "logo_icon_url",
+  "favicon_url",
+  "og_image_url",
+  "watermark_policy",
+  "watermark_custom_text",
+  "watermark_link_url",
+  "admin_console_theme",
+  "admin_density",
+] as const;
+
+export type PlatformSettingsReport = {
+  /** How many shared rows exist. One today, and a purge must not change it. */
+  rows: number;
+  /** Shared rows that name this church, which would be residue worth clearing. */
+  references: number;
+};
+
+export async function platformSettingsReport(churchId: string, slug: string): Promise<PlatformSettingsReport> {
+  const db = await getDb();
+  const haystack = sql.raw(platformSettingsTextColumns.map((column) => `coalesce("${column}", '')`).join(" || ' ' || "));
+  const rows = await db.all<{ n: number | bigint }>(sql`SELECT count(*) AS n FROM "platform_settings"`);
+  const hits = await db.all<{ n: number | bigint }>(
+    sql`SELECT count(*) AS n FROM "platform_settings" WHERE instr(lower(${haystack}), lower(${churchId})) > 0 OR instr(lower(${haystack}), lower(${slug})) > 0`,
+  );
+  return { rows: Number(rows[0]?.n ?? 0), references: Number(hits[0]?.n ?? 0) };
+}
+
+export type TenantFootprintRow = {
+  table: string;
+  label: string;
+  tier: string;
+  count: number;
+  /** True when the table could not be counted, so the console never shows a false zero. */
+  uncounted?: boolean;
+};
 
 export type TenantManifest = {
   church: { id: string; name: string; slug: string; status: string; customDomain: string | null };
@@ -58,17 +119,21 @@ export type TenantManifest = {
     activeSessions: number;
   };
   storage: { fileCount: number; totalBytes: number; formattedSize: string; available: boolean; note?: string };
+  /** The platform-wide row this church shares, and whether it names the church. */
+  platform: PlatformSettingsReport;
 };
 
 /** A count for every table the bundle names, in the document's order. */
 export async function tenantCounts(churchId: string): Promise<TenantFootprintRow[]> {
   const rows: TenantFootprintRow[] = [];
   for (const entry of tenantTables) {
+    const { count, failed } = await countOne(entry.table, entry.key, churchId);
     rows.push({
       table: entry.table,
       label: entry.label,
       tier: entry.tier,
-      count: await countOne(entry.table, entry.key, churchId),
+      count,
+      ...(failed ? { uncounted: true } : {}),
     });
   }
   return rows;
@@ -81,7 +146,7 @@ export async function tenantManifest(churchId: string): Promise<TenantManifest> 
   if (!church) throw new Error("Church not found. Refresh the list and try again.");
 
   const rows = await tenantCounts(churchId);
-  const totalRecords = rows.reduce((sum, row) => sum + row.count, 0);
+  const totalRecords = rows.reduce((sum, row) => sum + (row.uncounted ? 0 : row.count), 0);
   const countOf = (table: string) => rows.find((row) => row.table === table)?.count ?? 0;
 
   let fileCount = 0;
@@ -130,6 +195,7 @@ export async function tenantManifest(churchId: string): Promise<TenantManifest> 
       available,
       ...(note ? { note } : {}),
     },
+    platform: await platformSettingsReport(churchId, church.slug),
   };
 }
 
@@ -201,8 +267,12 @@ export type TenantPurgeResult = {
   message: string;
   removed: { rows: number; files: number; bytes: number; formattedSize: string };
   /** Rows and files still found afterwards. Empty means a true zero-residue purge. */
-  leftovers: { table: string; count: number }[];
+  leftovers: { table: string; count: number; uncounted?: boolean }[];
   leftoverFiles: string[];
+  /** False only if a purge wrongly changed the platform's own shared row. */
+  sharedIntact: boolean;
+  /** What the shared platform settings looked like after the purge. */
+  platform: PlatformSettingsReport;
 };
 
 /** Remove every file the tenant owns, returning what was deleted and what was not. */
@@ -255,7 +325,8 @@ export async function purgeTenant(
   }
 
   const before = await tenantCounts(churchId);
-  const removedRows = before.reduce((sum, row) => sum + row.count, 0);
+  const removedRows = before.reduce((sum, row) => sum + (row.uncounted ? 0 : row.count), 0);
+  const platformBefore = await platformSettingsReport(churchId, church.slug);
 
   // Children first, then the tenant row: the reverse of how they were created.
   await db.transaction(async (tx) => {
@@ -268,7 +339,18 @@ export async function purgeTenant(
   const storage = await purgeTenantStorage(churchId, church.slug);
 
   const after = await tenantCounts(churchId);
-  const leftovers = after.filter((row) => row.count > 0).map((row) => ({ table: row.table, count: row.count }));
+  const leftovers = after
+    .filter((row) => row.count > 0 || row.uncounted)
+    .map((row) => ({ table: row.table, count: row.count, ...(row.uncounted ? { uncounted: true } : {}) }));
+
+  // The shared platform row is checked last: a reference to the church that was
+  // left there is residue, and a changed row count means a purge reached into
+  // platform-wide data it must never touch. Both are reported, never smoothed over.
+  const platform = await platformSettingsReport(churchId, church.slug);
+  const sharedIntact = platform.rows === platformBefore.rows;
+  if (platform.references > 0) {
+    leftovers.push({ table: "platform_settings (shared)", count: platform.references });
+  }
 
   const message = lifecycleSummary("purge", church.name, church.slug, {
     rows: removedRows,
@@ -297,5 +379,7 @@ export async function purgeTenant(
     },
     leftovers,
     leftoverFiles: storage.failures,
+    sharedIntact,
+    platform,
   };
 }
