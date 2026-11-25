@@ -32,6 +32,100 @@ export function philippineTimestamp(when: Date): string {
   return `${at("year")}-${at("month")}-${at("day")} ${at("hour")}:${at("minute")} PHT`;
 }
 
+export type PasswordResetEmailInput = {
+  memberName: string;
+  churchName: string;
+  resetUrl: string;
+  expiresMinutes: number;
+  ipAddress: string;
+  timestamp: string;
+};
+
+export function passwordResetSubject(churchName: string): string {
+  return `Reset your ${churchName} portal password`;
+}
+
+export function passwordResetText(input: PasswordResetEmailInput): string {
+  return [
+    `Hello ${input.memberName},`,
+    "",
+    `Somebody asked to reset the portal password for your ${input.churchName} account.`,
+    `If it was you, open this link within ${input.expiresMinutes} minutes:`,
+    "",
+    input.resetUrl,
+    "",
+    `Requested: ${input.timestamp} from ${input.ipAddress || "an unknown address"}.`,
+    "",
+    "The link works once and then stops working.",
+    "If you did not ask for this, you can ignore this message — your password has not changed.",
+    "",
+    "Christian Church Operation System — security notice",
+  ].join("\n");
+}
+
+/**
+ * The reset link email.
+ *
+ * Deliberately quiet about who the account is: this message can be forwarded or
+ * land in a shared inbox, so it names the church and the person but never the
+ * role, the ministries or anything else the CRM holds.
+ */
+export function buildPasswordResetEmail(input: PasswordResetEmailInput): string {
+  const name = escapeHtml(input.memberName);
+  const church = escapeHtml(input.churchName);
+  const link = escapeHtml(input.resetUrl);
+  const ip = escapeHtml(input.ipAddress || "not recorded");
+  const when = escapeHtml(input.timestamp);
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(passwordResetSubject(input.churchName))}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f7f8fa; margin: 0; padding: 24px; color: #172b4d; }
+    .card { max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0; overflow: hidden; }
+    .header { background: #172b4d; padding: 24px; color: #ffffff; }
+    .header h1 { margin: 0; font-size: 17px; font-weight: 600; }
+    .content { padding: 28px; line-height: 1.55; font-size: 14px; }
+    .badge { display: inline-block; background: #ebf3ff; color: #315eab; padding: 4px 10px; border-radius: 4px; font-weight: 600; font-size: 12px; margin-bottom: 16px; }
+    .info { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px; margin: 20px 0; font-size: 13px; }
+    .row { margin-bottom: 8px; }
+    .row:last-child { margin-bottom: 0; }
+    .label { color: #64748b; display: inline-block; min-width: 120px; }
+    .value { font-weight: 500; color: #0f172a; word-break: break-word; }
+    .btn { display: inline-block; background: #315eab; color: #ffffff; text-decoration: none; padding: 11px 20px; border-radius: 6px; font-weight: 600; font-size: 14px; margin: 6px 0 4px; }
+    .fallback { font-size: 11px; color: #64748b; word-break: break-all; margin-top: 14px; }
+    .footer { padding: 18px 28px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header"><h1>${church}</h1></div>
+    <div class="content">
+      <div class="badge">Password reset</div>
+      <p>Hello <strong>${name}</strong>,</p>
+      <p>Somebody asked to reset the portal password for your <strong>${church}</strong> account. If that was you, choose a new password now.</p>
+      <p><a href="${link}" class="btn">Choose a new password</a></p>
+      <p>The link works once, and stops working after ${input.expiresMinutes} minutes.</p>
+
+      <div class="info">
+        <div class="row"><span class="label">Requested</span><span class="value">${when}</span></div>
+        <div class="row"><span class="label">From address</span><span class="value">${ip}</span></div>
+      </div>
+
+      <p>If you did not ask for this, you can ignore this message — your password has not changed.</p>
+      <div class="fallback">If the button does not work, copy this address into your browser:<br>${link}</div>
+    </div>
+    <div class="footer">
+      Christian Church Operation System &bull; Security &amp; Identity
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 export type PasswordChangedEmailInput = {
   memberName: string;
   churchName: string;

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createRemoteJWKSet, jwtVerify } from "jose";
@@ -233,6 +234,49 @@ authApi.get("/me", async c => {
     roleSlug: identity.roleSlug,
     profile: { id: identity.personId, churchId: identity.churchId, fullName: identity.fullName, email: claim.email, tenant: true, synthetic: false },
   });
+});
+
+/**
+ * POST /api/auth/forgot-password — ask for a reset link.
+ *
+ * Public by design: the whole point is that the person cannot sign in. The
+ * answer is the same sentence whether or not the address belongs to an account,
+ * so this endpoint cannot be used to learn who works at a church.
+ */
+const forgotPasswordSchema = z.object({ churchId: z.string().min(1), email: z.string().min(1) });
+const resetPasswordSchema = z.object({ token: z.string().min(1), newPassword: z.string().min(1) });
+
+authApi.post("/forgot-password", async c => {
+  if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
+  const parsed = forgotPasswordSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Enter your email address." }, 400);
+  const { requestPasswordReset } = await import("@/features/password-reset/password-reset.server");
+  const answer = await requestPasswordReset({
+    churchId: parsed.data.churchId,
+    email: parsed.data.email,
+    ip: c.req.header("CF-Connecting-IP") ?? c.req.header("X-Forwarded-For") ?? "",
+    userAgent: c.req.header("User-Agent") ?? "",
+  });
+  return c.json(answer.body, answer.status);
+});
+
+/**
+ * POST /api/auth/reset-password — redeem the emailed link for a new password.
+ * The token is single-use and short-lived; every device of that person is then
+ * signed out, which is the whole reason this flow exists.
+ */
+authApi.post("/reset-password", async c => {
+  if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
+  const parsed = resetPasswordSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Enter your new password." }, 400);
+  const { resetForgottenPassword } = await import("@/features/password-reset/password-reset.server");
+  const answer = await resetForgottenPassword({
+    token: parsed.data.token,
+    newPassword: parsed.data.newPassword,
+    ip: c.req.header("CF-Connecting-IP") ?? c.req.header("X-Forwarded-For") ?? "",
+    userAgent: c.req.header("User-Agent") ?? "",
+  });
+  return c.json(answer.body, answer.status);
 });
 
 authApi.post("/logout", async c => {

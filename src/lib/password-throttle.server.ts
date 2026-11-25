@@ -20,6 +20,55 @@ async function digest(value: string): Promise<string> {
     .join("");
 }
 
+/**
+ * A counter for any other credential flow, keyed the same digest-safe way.
+ *
+ * The reset screens reuse this table rather than growing a second one: one place
+ * that knows how to add an attempt, and one place a tenant purge already clears.
+ */
+export async function attemptKeys(namespace: string, values: string[]): Promise<string[]> {
+  return Promise.all(values.map((value) => digest(`${namespace}|${value || "local"}`)));
+}
+
+export async function attemptBlocked(
+  keys: string[],
+  limit: number = PASSWORD_ATTEMPT_LIMIT,
+): Promise<boolean> {
+  const db = await getDb();
+  const now = Math.floor(Date.now() / 1000);
+  for (const id of keys) {
+    const [row] = await db
+      .select({ attempts: churchAuthThrottle.attempts, expiresAt: churchAuthThrottle.expiresAt })
+      .from(churchAuthThrottle)
+      .where(eq(churchAuthThrottle.id, id));
+    if (row && row.attempts >= limit && row.expiresAt > now) return true;
+  }
+  return false;
+}
+
+/** Records one attempt against each key. `churchId` lets a tenant purge find it. */
+export async function recordAttempt(keys: string[], churchId: string | null): Promise<void> {
+  const db = await getDb();
+  const now = Math.floor(Date.now() / 1000);
+  for (const id of keys) {
+    await db
+      .insert(churchAuthThrottle)
+      .values({ id, churchId, attempts: 1, expiresAt: now + PASSWORD_ATTEMPT_WINDOW_SECONDS })
+      .onConflictDoUpdate({
+        target: churchAuthThrottle.id,
+        set: {
+          attempts: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.attempts} + 1 else 1 end`,
+          expiresAt: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.expiresAt} else ${now + PASSWORD_ATTEMPT_WINDOW_SECONDS} end`,
+        },
+      });
+  }
+}
+
+export async function clearAttempts(keys: string[]): Promise<void> {
+  const db = await getDb();
+  for (const id of keys) await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, id));
+}
+
 /** One counter per person and one per address, so neither can be dodged alone. */
 export async function passwordAttemptKeys(personId: string, ip: string): Promise<string[]> {
   return [await digest(`password|${personId}`), await digest(`password-ip|${ip || "local"}`)];
