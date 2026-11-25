@@ -19,6 +19,7 @@ import { pastoralApi } from "./pastoral-care.server";
 import { accountApi, rolesApi } from "./account.server";
 import { platformApi } from "./platform.server";
 import { platformBrandingApi } from "./platform-branding.server";
+import { tenantApi } from "./tenant-lifecycle.server";
 
 // The CCOS API: one modular Hono app that owns all REST endpoints.
 // It runs inside the app (TanStack Start routes hand requests here) and as the
@@ -63,6 +64,7 @@ apiApp.route("/pastoral-care", pastoralApi);
 apiApp.route("/account", accountApi);
 apiApp.route("/roles", rolesApi);
 apiApp.route("/platform/branding", platformBrandingApi);
+apiApp.route("/platform/tenants", tenantApi);
 apiApp.route("/platform", platformApi);
 
 // GET /api/health â€” reports the API and database status.

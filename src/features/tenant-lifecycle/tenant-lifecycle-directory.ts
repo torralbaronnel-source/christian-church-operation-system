@@ -1,0 +1,151 @@
+import type { ChurchStatus } from "@/lib/church-directory";
+
+// The tenant lifecycle rules, kept free of the database so the console, the API
+// and the tests all read one copy.
+//
+// A church is not one row: it owns records in many tables plus files in the
+// bucket. Everything below describes that bundle, in the order a purge must
+// follow, so nothing is left floating and no foreign key blocks the delete.
+
+export type TenantTableKey =
+  /** Every row has its own `church_id`. */
+  | "churchId"
+  /** The row is keyed by `<churchId>:<personId>` in `id`. */
+  | "profileId"
+  /** The row names the church in either `church_id` or `to_church_id`. */
+  | "churchOrTarget";
+
+export type TenantTable = {
+  table: string;
+  key: TenantTableKey;
+  /** The group the console shows this table under. */
+  tier: TenantTier;
+  /** What the rows are, in plain words. */
+  label: string;
+};
+
+export type TenantTier = "identity" | "congregation" | "operations" | "finance" | "web";
+
+export const tenantTierLabels: Record<TenantTier, string> = {
+  identity: "Identity and access",
+  congregation: "Congregation and pastoral care",
+  operations: "Services and attendance",
+  finance: "Finance",
+  web: "Web, support and audit",
+};
+
+/**
+ * The purge order. Children before parents, sessions before people, and the
+ * church row last — the reverse of how the records were created.
+ */
+export const tenantTables: TenantTable[] = [
+  { table: "church_auth_sessions", key: "churchId", tier: "identity", label: "live sign-ins" },
+  { table: "support_ticket_messages", key: "churchId", tier: "web", label: "support replies" },
+  { table: "support_tickets", key: "churchId", tier: "web", label: "support tickets" },
+  { table: "church_landing_pages", key: "churchId", tier: "web", label: "landing pages" },
+  { table: "event_checkins", key: "churchId", tier: "operations", label: "attendance records" },
+  { table: "church_events", key: "churchId", tier: "operations", label: "events" },
+  { table: "finance_transactions", key: "churchId", tier: "finance", label: "ledger entries" },
+  { table: "member_giving_records", key: "churchId", tier: "finance", label: "member giving" },
+  { table: "donations", key: "churchId", tier: "finance", label: "donations" },
+  { table: "expenses", key: "churchId", tier: "finance", label: "expenses" },
+  { table: "offering_batches", key: "churchId", tier: "finance", label: "offering batches" },
+  { table: "budgets", key: "churchId", tier: "finance", label: "budgets" },
+  { table: "finance_assignments", key: "churchId", tier: "finance", label: "custody assignments" },
+  { table: "finance_accounts", key: "churchId", tier: "finance", label: "accounts" },
+  { table: "funds", key: "churchId", tier: "finance", label: "funds" },
+  { table: "member_milestones", key: "churchId", tier: "congregation", label: "milestones" },
+  { table: "member_transfers", key: "churchOrTarget", tier: "congregation", label: "transfers" },
+  { table: "member_number_counters", key: "churchId", tier: "congregation", label: "number counters" },
+  { table: "church_members", key: "churchId", tier: "congregation", label: "members" },
+  { table: "households", key: "churchId", tier: "congregation", label: "households" },
+  { table: "user_permission_overrides", key: "churchId", tier: "identity", label: "permission overrides" },
+  { table: "person_role_assignments", key: "churchId", tier: "identity", label: "role assignments" },
+  { table: "module_heads", key: "churchId", tier: "identity", label: "module heads" },
+  { table: "role_permissions", key: "churchId", tier: "identity", label: "role grants" },
+  { table: "custom_permissions", key: "churchId", tier: "identity", label: "custom permissions" },
+  { table: "roles", key: "churchId", tier: "identity", label: "roles" },
+  { table: "account_profiles", key: "profileId", tier: "identity", label: "account profiles" },
+  { table: "people", key: "churchId", tier: "identity", label: "staff and leaders" },
+  { table: "church_admins", key: "churchId", tier: "identity", label: "administrators" },
+  { table: "users", key: "churchId", tier: "identity", label: "user references" },
+  { table: "audit_logs", key: "churchId", tier: "web", label: "audit entries" },
+];
+
+/** The folders a tenant's files live in. Empty folders simply return nothing. */
+export function tenantStoragePrefixes(churchId: string, slug: string): string[] {
+  return [
+    `branding/${churchId}/`,
+    `logo/${churchId}/`,
+    `COSS profile picture/${slug}/`,
+    `receipts/${churchId}/`,
+    `attachments/${churchId}/`,
+    `certificates/${churchId}/`,
+  ];
+}
+
+/** The phrase an operator must type before a permanent purge is allowed. */
+export function purgeConfirmationPhrase(slug: string): string {
+  return `DELETE ${slug}`;
+}
+
+/** True only when the typed phrase matches the church's own address exactly. */
+export function purgeConfirmed(typed: string, slug: string): boolean {
+  return typed.trim() === purgeConfirmationPhrase(slug);
+}
+
+/** A byte count a person can read. */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? `${Math.round(value)} B` : `${value.toFixed(1)} ${units[unit]}`;
+}
+
+export type TenantLifecycleAction = "suspend" | "archive" | "reactivate" | "purge";
+
+export type TenantLifecycleResult = {
+  ok: boolean;
+  status?: ChurchStatus | "purged";
+  message: string;
+  warning?: string;
+};
+
+/**
+ * Whether an action is allowed from the current status, and the message that
+ * explains a refusal. Kept here so the endpoint and the console agree.
+ */
+export function lifecycleRefusal(status: ChurchStatus, action: TenantLifecycleAction): string | null {
+  if (action === "purge") return null; // always offered: a delete is decided by the typed phrase
+  if (action === "suspend" && status !== "active") {
+    return "Only an active church can be suspended.";
+  }
+  if (action === "archive" && status === "archived") {
+    return "This church is already archived.";
+  }
+  if (action === "reactivate" && status === "active") {
+    return "This church is already active.";
+  }
+  return null;
+}
+
+/** The one-line summary written to the platform audit log for each action. */
+export function lifecycleSummary(
+  action: TenantLifecycleAction,
+  name: string,
+  slug: string,
+  extra?: { rows?: number; files?: number; bytes?: number },
+): string {
+  if (action === "suspend") return `Suspended church ${name} (${slug}); every sign-in was revoked. No records were deleted.`;
+  if (action === "archive") return `Archived church ${name} (${slug}); it is read-only until reactivated.`;
+  if (action === "reactivate") return `Reactivated church ${name} (${slug}).`;
+  const rows = extra?.rows ?? 0;
+  const files = extra?.files ?? 0;
+  const bytes = formatBytes(extra?.bytes ?? 0);
+  return `Deep-purged church ${name} (${slug}). Removed ${rows.toLocaleString()} database rows and ${files} files (${bytes}). This cannot be undone.`;
+}

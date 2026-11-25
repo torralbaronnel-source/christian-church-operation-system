@@ -5,6 +5,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churchAuthSessions, churchAuthThrottle, churches, people, platformUsers } from "@/lib/schema";
 import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, parseTerminology, sameOrigin, sameSiteRequest, type AuthState, type ChurchBrand, type ChurchTerminology } from "@/lib/auth-directory";
+import { churchClosedMessage, type ChurchStatus } from "@/lib/church-directory";
 import { authenticatePassword } from "@/lib/workos.server";
 import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles, resolveIdentity, sessionCookieName, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
@@ -118,8 +119,13 @@ authApi.post("/login", async c => {
   if (await limited(throttleId) || await limited(ipId)) return c.json({ error: "Too many attempts. Try again in 15 minutes." }, 429);
   await failed(throttleId); await failed(ipId);
   const db = await getDb();
-  const [church] = await db.select().from(churches).where(and(eq(churches.id, churchId), eq(churches.status, "active")));
+  const [church] = await db.select().from(churches).where(eq(churches.id, churchId));
   if (!church) return c.json({ error: generic }, 401);
+  // A suspended or archived church is shut on purpose, so it says why instead of
+  // pretending the password was wrong.
+  const closed = churchClosedMessage(church.status as ChurchStatus);
+  if (closed) return c.json({ error: closed }, 403);
+  if (church.status !== "active") return c.json({ error: generic }, 401);
   // Check 1: a church staff person for this tenant.
   const [person] = await db.select().from(people).where(and(eq(people.churchId, churchId), eq(people.email, email), eq(people.status, "active")));
   // Check 2: a platform operator. They hold no tenant row by design, so the

@@ -59,6 +59,12 @@ export type ObjectBucket = {
     httpMetadata?: { contentType?: string };
     httpEtag?: string;
   } | null>;
+  delete?: (key: string) => Promise<unknown>;
+  list?: (options?: { prefix?: string; cursor?: string; limit?: number }) => Promise<{
+    objects: { key: string; size?: number }[];
+    truncated?: boolean;
+    cursor?: string;
+  }>;
 };
 
 let boundBucket: ObjectBucket | null = null;
@@ -240,4 +246,134 @@ export function publicObjectUrl(key: string): string {
     throw new Error("R2_PUBLIC_URL is not set, so uploaded files have no public address. Add the bucket's public URL.");
   }
   return `${publicUrl}/${key.split("/").map(encodeSegment).join("/")}`;
+}
+
+/** One stored file, as a listing reports it. */
+export type StoredObject = { key: string; size: number };
+
+/** A signed request header set for one S3 call, built the same way every time. */
+async function signedHeaders(
+  method: string,
+  canonicalUri: string,
+  canonicalQuery: string,
+  extra: Record<string, string>,
+): Promise<Record<string, string>> {
+  const config = storageConfig();
+  const host = new URL(config.endpoint).host;
+  const amzDate = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const payloadHash = await sha256Hex(new Uint8Array(0));
+
+  const headers: Record<string, string> = {
+    host,
+    "x-amz-content-sha256": payloadHash,
+    "x-amz-date": amzDate,
+    ...extra,
+  };
+  const signedNames = Object.keys(headers).sort();
+  const canonicalHeaders = signedNames.map((name) => `${name}:${headers[name]}\n`).join("");
+  const canonicalRequest = [
+    method,
+    canonicalUri,
+    canonicalQuery,
+    canonicalHeaders,
+    signedNames.join(";"),
+    payloadHash,
+  ].join("\n");
+
+  const scope = `${dateStamp}/auto/s3/aws4_request`;
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    scope,
+    await sha256Hex(canonicalRequest),
+  ].join("\n");
+  const signature = [
+    ...(await hmac(await signingKey(config.secretAccessKey, dateStamp, "auto", "s3"), stringToSign)),
+  ]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  return {
+    ...headers,
+    authorization: `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope}, SignedHeaders=${signedNames.join(";")}, Signature=${signature}`,
+  };
+}
+
+/**
+ * Every object under a prefix, oldest call first.
+ *
+ * The worker holds the bucket directly, so listing is one call there. Elsewhere
+ * the same listing goes out as a signed S3 request. An empty prefix returns an
+ * empty list rather than throwing, because a tenant may simply own no files.
+ */
+export async function listObjects(prefix: string): Promise<StoredObject[]> {
+  if (boundBucket) {
+    if (!boundBucket.list) return [];
+    const found: StoredObject[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await boundBucket.list({ prefix, ...(cursor ? { cursor } : {}), limit: 1000 });
+      for (const object of page.objects) {
+        found.push({ key: object.key, size: object.size ?? 0 });
+      }
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+    return found;
+  }
+
+  const config = storageConfig();
+  const found: StoredObject[] = [];
+  let token: string | undefined;
+  do {
+    const query: Record<string, string> = { "list-type": "2", prefix };
+    if (token) query["continuation-token"] = token;
+    const canonicalQuery = Object.keys(query)
+      .sort()
+      .map((name) => `${encodeSegment(name)}=${encodeSegment(query[name] ?? "")}`)
+      .join("&");
+    const headers = await signedHeaders(
+      "GET",
+      canonicalPath(config.bucket, ""),
+      canonicalQuery,
+      {},
+    );
+    const response = await fetch(
+      `${config.endpoint}${canonicalPath(config.bucket, "")}?${canonicalQuery}`,
+      { headers },
+    );
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      throw new Error(`Storage listing failed (${response.status}). ${detail.slice(0, 160)}`.trim());
+    }
+    const xml = await response.text();
+    for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+      const block = match[1] ?? "";
+      const key = block.match(/<Key>([\s\S]*?)<\/Key>/)?.[1] ?? "";
+      const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1] ?? 0);
+      if (key) found.push({ key, size });
+    }
+    token = /<IsTruncated>true<\/IsTruncated>/.test(xml)
+      ? xml.match(/<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/)?.[1]
+      : undefined;
+  } while (token);
+  return found;
+}
+
+/** Remove one stored file. Removing a file that is already gone is not an error. */
+export async function deleteObject(key: string): Promise<void> {
+  if (boundBucket?.delete) {
+    await boundBucket.delete(key);
+    return;
+  }
+  const config = storageConfig();
+  const headers = await signedHeaders("DELETE", canonicalPath(config.bucket, key), "", {});
+  const response = await fetch(`${config.endpoint}${canonicalPath(config.bucket, key)}`, {
+    method: "DELETE",
+    headers,
+  });
+  if (!response.ok && response.status !== 404) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Storage delete failed (${response.status}). ${detail.slice(0, 160)}`.trim());
+  }
 }

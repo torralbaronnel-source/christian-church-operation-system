@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db.server";
 import { auditLogs, churches, customPermissions, moduleHeads, people, personRoleAssignments, rolePermissions, roles, userPermissionOverrides } from "@/lib/schema";
 import { grantSchema, overrideSchema, resolveAccess, permissionResources, permissionActions, customResourceId, createResourceSchema, isCustomResource, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
 import type { z } from "zod";
+import { churchAllowsAction, type ChurchStatus } from "@/lib/church-directory";
 
 export async function accessWorkspace(churchId: string): Promise<AccessWorkspace> {
   const db = await getDb();
@@ -81,7 +82,11 @@ export async function effectivePersonAccess(churchId: string, personId: string, 
   if (!person || person.status !== "active") return { allowed: false, source: "Inactive or missing user" };
   const db = await getDb();
   const [church] = await db.select().from(churches).where(eq(churches.id, churchId));
-  if (!church || church.status !== "active") return { allowed: false, source: "Inactive church" };
+  // An archived church keeps its history readable but may be written to by nobody
+  // until it is reactivated; a suspended or pending one is shut entirely.
+  if (!church || !churchAllowsAction(church.status as ChurchStatus, action)) {
+    return { allowed: false, source: church?.status === "archived" ? "Archived church is read-only" : "Inactive church" };
+  }
   let enabled: string[] = [];
   try { enabled = JSON.parse(church.enabledModules); } catch { return { allowed: false, source: "Module disabled" }; }
   const grants: Grant[] = [...(workspace.roles.find(r => r.id === person.roleId)?.grants ?? [])];
@@ -104,6 +109,6 @@ export async function personPermissionSnapshot(churchId: string, personId: strin
     for (const action of ["read", "write", "approve", "export"] as const) grants.push({ resource: head.resource, action });
     if (head.canDelegate) grants.push({ resource: head.resource, action: "delegate" });
   }
-  const permissions = Object.fromEntries(permissionResources.map(resource => [resource.id, Object.fromEntries(permissionActions.map(action => [action, Boolean(person && church?.status === "active" && resolveAccess(grants, person.overrides, resource.id, action, enabled).allowed)]))]));
+  const permissions = Object.fromEntries(permissionResources.map(resource => [resource.id, Object.fromEntries(permissionActions.map(action => [action, Boolean(person && church && churchAllowsAction(church.status as ChurchStatus, action) && resolveAccess(grants, person.overrides, resource.id, action, enabled).allowed)]))]));
   return { roleName: role?.name ?? null, permissions };
 }

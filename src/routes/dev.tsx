@@ -141,6 +141,17 @@ function DevConsole() {
     return result;
   }
 
+  // The list is re-read after a tenant status change, so the row on screen and
+  // the church it describes never disagree.
+  async function reloadChurches() {
+    try {
+      const rows = await listChurchesFn();
+      setChurches(rows);
+    } catch {
+      setNotice("Could not load churches from the database.");
+    }
+  }
+
   async function createChurch(draft: WizardDraft): Promise<{ ok: boolean; error?: string }> {
     const result = await createChurchFn({ data: draft });
     if (!result.ok) return { ok: false, error: result.error };
@@ -327,6 +338,7 @@ function DevConsole() {
         onClose={() => patchSearch({ church: "" })}
         onUpdate={updateChurch}
         onInvite={inviteAdmin}
+        onRefresh={reloadChurches}
       />
 
       <ProvisionWizard

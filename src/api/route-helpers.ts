@@ -92,6 +92,9 @@ const labelOverrides: Record<string, string> = {
   counter1: "The first counter",
   counter2: "The second counter",
   receivedAt: "The date received",
+  // A purge asks for the church's own address typed out, so the empty box is
+  // named as the address rather than as a database column.
+  confirmSlug: "The church address",
 };
 
 function labelFor(path: (string | number)[]): string {

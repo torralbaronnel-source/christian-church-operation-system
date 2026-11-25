@@ -7,8 +7,36 @@
 import { edgeTargetDefault, platformDomain } from "./platform-domain";
 import { moduleCatalog } from "./roles-directory";
 
-export type ChurchStatus = "active" | "pending" | "suspended";
-export const churchStatuses: ChurchStatus[] = ["active", "pending", "suspended"];
+export type ChurchStatus = "active" | "pending" | "suspended" | "archived";
+export const churchStatuses: ChurchStatus[] = ["active", "pending", "suspended", "archived"];
+
+/** How each status reads to a person, so no screen has to invent wording. */
+export const churchStatusLabels: Record<ChurchStatus, string> = {
+  active: "Active",
+  pending: "Pending",
+  suspended: "Suspended",
+  archived: "Archived (read-only)",
+};
+
+/**
+ * What a church in this status may do.
+ *
+ * A suspended church is shut: nobody signs in and nothing changes, but every row
+ * is kept for a one-click return. An archived church is cold storage: its records
+ * may still be read, but no write is allowed until it is reactivated.
+ */
+export function churchAllowsAction(status: ChurchStatus, action: string): boolean {
+  if (status === "active") return true;
+  if (status === "archived") return action === "read" || action === "export";
+  return false;
+}
+
+/** The message a shut church sees at the sign-in screen. */
+export function churchClosedMessage(status: ChurchStatus): string | null {
+  if (status === "suspended") return "This church organization is suspended. Contact platform support.";
+  if (status === "archived") return "This church organization is archived. Contact platform support.";
+  return null;
+}
 
 export type ChurchAdminStatus = "invited" | "pending" | "active" | "revoked";
 

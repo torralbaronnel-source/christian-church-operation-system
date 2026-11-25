@@ -34,6 +34,7 @@ import {
   Stat,
   StatusPill,
 } from "@/components/dev/dev-ui";
+import { TenantLifecyclePanel } from "@/components/dev/TenantLifecyclePanel";
 import { ClearSearch, InviteAdminDialog, NoChurches } from "@/components/dev/ProvisionWizard";
 import {
   DEFAULT_ACCENT_COLOR,
@@ -490,12 +491,14 @@ export function ChurchDetail({
   onClose,
   onUpdate,
   onInvite,
+  onRefresh,
   readOnly = false,
 }: {
   church: ChurchRecord | null;
   onClose: () => void;
   onUpdate: UpdateChurch;
   onInvite: InviteAdmin;
+  onRefresh?: (() => void) | undefined;
   readOnly?: boolean;
 }) {
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -726,6 +729,11 @@ export function ChurchDetail({
                 Colours and logo are set in the Branding section.
               </p>
             </section>
+            <TenantLifecyclePanel
+              church={church}
+              readOnly={readOnly}
+              onChanged={() => onRefresh?.()}
+            />
           </div>
 
           <footer className="flex items-center justify-between gap-2 border-t border-border px-4 py-2.5">
