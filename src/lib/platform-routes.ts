@@ -7,6 +7,10 @@
 // church (in demo mode it even printed "Demo Church — sample data" over the
 // request form). The list lives here rather than inline in the root layout, so a
 // test can hold it to its rules.
+//
+// The console now has its own address (`dev.coss.life`, see platform-domain.ts),
+// so the second argument below decides the same thing for the whole console
+// site at once.
 
 const PLATFORM_LEVEL_PATHS: readonly string[] = [
   "/platform",
@@ -15,6 +19,7 @@ const PLATFORM_LEVEL_PATHS: readonly string[] = [
   "/privacy",
   "/login",
   "/dev",
+  "/console",
 ];
 
 /**
@@ -29,10 +34,20 @@ export function normalizePathname(pathname: string): string {
   return trimmed === "" ? "/" : trimmed;
 }
 
-/** Does this page render on its own, outside the church app shell? */
-export function isPlatformLevelPath(pathname: string): boolean {
+/**
+ * Does this page render on its own, outside the church app shell?
+ *
+ * `onConsoleHost` carries one more rule: the console's own address is a whole
+ * separate site, so *every* path there is its own page — the console front page
+ * at `/`, the console workspace at `/console` — and none of it belongs inside a
+ * church's sidebar.
+ */
+export function isPlatformLevelPath(pathname: string, onConsoleHost = false): boolean {
+  if (onConsoleHost) return true;
   const path = normalizePathname(pathname);
-  // The console has nested sections (/dev, /dev/requests…), so it is a prefix.
+  // The console has nested sections (/console, /console/requests…), so it is a
+  // prefix, and so is the old /dev address that now only forwards there.
   if (path === "/dev" || path.startsWith("/dev/")) return true;
+  if (path === "/console" || path.startsWith("/console/")) return true;
   return PLATFORM_LEVEL_PATHS.includes(path);
 }

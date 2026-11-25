@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AttendanceRouteImport } from './routes/attendance'
 import { Route as BrandingRouteImport } from './routes/branding'
 import { Route as CertificatesRouteImport } from './routes/certificates'
+import { Route as ConsoleRouteImport } from './routes/console'
 import { Route as DevRouteImport } from './routes/dev'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as FinanceRouteImport } from './routes/finance'
@@ -49,6 +50,11 @@ const BrandingRoute = BrandingRouteImport.update({
 const CertificatesRoute = CertificatesRouteImport.update({
   id: '/certificates',
   path: '/certificates',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConsoleRoute = ConsoleRouteImport.update({
+  id: '/console',
+  path: '/console',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DevRoute = DevRouteImport.update({
@@ -142,6 +148,7 @@ export interface FileRoutesByFullPath {
   '/attendance': typeof AttendanceRoute
   '/branding': typeof BrandingRoute
   '/certificates': typeof CertificatesRoute
+  '/console': typeof ConsoleRoute
   '/dev': typeof DevRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
@@ -165,6 +172,7 @@ export interface FileRoutesByTo {
   '/attendance': typeof AttendanceRoute
   '/branding': typeof BrandingRoute
   '/certificates': typeof CertificatesRoute
+  '/console': typeof ConsoleRoute
   '/dev': typeof DevRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
@@ -189,6 +197,7 @@ export interface FileRoutesById {
   '/attendance': typeof AttendanceRoute
   '/branding': typeof BrandingRoute
   '/certificates': typeof CertificatesRoute
+  '/console': typeof ConsoleRoute
   '/dev': typeof DevRoute
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
@@ -214,6 +223,7 @@ export interface FileRouteTypes {
     | '/attendance'
     | '/branding'
     | '/certificates'
+    | '/console'
     | '/dev'
     | '/events'
     | '/finance'
@@ -237,6 +247,7 @@ export interface FileRouteTypes {
     | '/attendance'
     | '/branding'
     | '/certificates'
+    | '/console'
     | '/dev'
     | '/events'
     | '/finance'
@@ -260,6 +271,7 @@ export interface FileRouteTypes {
     | '/attendance'
     | '/branding'
     | '/certificates'
+    | '/console'
     | '/dev'
     | '/events'
     | '/finance'
@@ -284,6 +296,7 @@ export interface RootRouteChildren {
   AttendanceRoute: typeof AttendanceRoute
   BrandingRoute: typeof BrandingRoute
   CertificatesRoute: typeof CertificatesRoute
+  ConsoleRoute: typeof ConsoleRoute
   DevRoute: typeof DevRoute
   EventsRoute: typeof EventsRoute
   FinanceRoute: typeof FinanceRoute
@@ -331,6 +344,13 @@ declare module '@tanstack/react-router' {
       path: '/certificates'
       fullPath: '/certificates'
       preLoaderRoute: typeof CertificatesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/console': {
+      id: '/console'
+      path: '/console'
+      fullPath: '/console'
+      preLoaderRoute: typeof ConsoleRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dev': {
@@ -460,6 +480,7 @@ const rootRouteChildren: RootRouteChildren = {
   AttendanceRoute: AttendanceRoute,
   BrandingRoute: BrandingRoute,
   CertificatesRoute: CertificatesRoute,
+  ConsoleRoute: ConsoleRoute,
   DevRoute: DevRoute,
   EventsRoute: EventsRoute,
   FinanceRoute: FinanceRoute,

@@ -10,8 +10,10 @@ import { devCookieName, issueDevSession } from "@/lib/dev-access.server";
 import {
   currentHostResolution,
   extractHost,
+  isConsoleHostName,
   servesDeveloperConsole,
 } from "@/lib/host-resolution";
+import { consoleHostName, consoleUrl } from "@/lib/platform-domain";
 
 // A browser that had signed in to the console kept a `ccos_dev_session` cookie on
 // the platform's parent domain, which a church subdomain also receives. `/api/auth/me`
@@ -64,13 +66,35 @@ afterEach(() => {
 });
 
 describe("servesDeveloperConsole", () => {
-  it("is the platform root, and only the platform root", () => {
-    for (const host of ["coss.life", "www.coss.life", "localhost"]) {
-      expect(servesDeveloperConsole(extractHost({ host, url: "http://localhost/" }))).toBe(true);
+  it("covers the platform's own addresses and the console's", () => {
+    for (const host of ["coss.life", "www.coss.life", "localhost", "dev.coss.life", "dev.localhost"]) {
+      expect(servesDeveloperConsole(extractHost({ host, url: "http://localhost/" })), host).toBe(true);
     }
     for (const host of ["yesteam.coss.life", "gnccc.coss.life", "yesteam.church"]) {
-      expect(servesDeveloperConsole(extractHost({ host, url: "http://localhost/" }))).toBe(false);
+      expect(servesDeveloperConsole(extractHost({ host, url: "http://localhost/" })), host).toBe(false);
     }
+  });
+
+  it("knows the console's own address apart from the product's", () => {
+    // Both serve the console, but only one of them is the console *site*: the
+    // product root is the shop window and must not turn into a console page.
+    const consoleHost = extractHost({ host: "dev.coss.life", url: "http://localhost/" });
+    const root = extractHost({ host: "coss.life", url: "http://localhost/" });
+    expect(consoleHost.isConsoleHost).toBe(true);
+    expect(root.isConsoleHost).toBe(false);
+    // `dev` is a reserved label, so it is the platform's host, never a church.
+    expect(consoleHost.subdomainSlug).toBeNull();
+    expect(consoleHost.isPlatformRoot).toBe(true);
+  });
+
+  it("builds the console's address from the platform domain", () => {
+    expect(consoleHostName()).toBe("dev.coss.life");
+    expect(isConsoleHostName("dev.coss.life")).toBe(true);
+    expect(isConsoleHostName("yesteam.coss.life")).toBe(false);
+    expect(consoleUrl("/")).toBe("https://dev.coss.life/");
+    expect(consoleUrl("/console")).toBe("https://dev.coss.life/console");
+    // A path typed without its slash still lands on a real page.
+    expect(consoleUrl("console")).toBe("https://dev.coss.life/console");
   });
 
   it("counts a reserved label as the platform's own host", () => {
@@ -121,6 +145,20 @@ describe("the session endpoint on a church address", () => {
   it("still answers with the console session on the platform root", async () => {
     const token = await issueDevSession(OWNER as never);
     const body = (await (await me("coss.life", `${devCookieName}=${token}`)).json()) as {
+      authenticated: boolean;
+      tier?: string;
+      platformRole?: string;
+    };
+    expect(body.tier).toBe("platform");
+    expect(body.platformRole).toBe("owner");
+  });
+
+  it("answers on the console's own address, which is where staff work now", async () => {
+    // The console moved to `dev.coss.life`. That address is the platform's own
+    // host, so a staff cookie there must sign the console in — otherwise the new
+    // address would show a sign-in the session could never clear.
+    const token = await issueDevSession(OWNER as never);
+    const body = (await (await me("dev.coss.life", `${devCookieName}=${token}`)).json()) as {
       authenticated: boolean;
       tier?: string;
       platformRole?: string;

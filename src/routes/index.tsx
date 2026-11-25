@@ -3,9 +3,11 @@ import { Users, UserCheck, Church, CalendarDays, Activity } from "lucide-react";
 import { PageHeader } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth-query";
 import { isDemoMode } from "@/lib/demo-church";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { demoDashboardStats } from "@/features/membership/demo-membership";
 import { pageDescription, pageTitle, siteUrl, socialImage, socialImageAlt } from "@/lib/seo";
+import { ConsoleSite } from "@/features/console-site/ConsoleSite";
+import { currentHostResolution } from "@/lib/host-resolution";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -25,8 +27,23 @@ export const Route = createFileRoute("/")({
     ],
     links: [{ rel: "canonical", href: `${siteUrl}/` }],
   }),
-  component: Dashboard,
+  component: HomeRoute,
 });
+
+/**
+ * The root address has two front doors.
+ *
+ * On `dev.coss.life` it is the console site's own front page; anywhere else it is
+ * the church dashboard. The host is only known in the browser, so it is read
+ * after mount — the same rule the root layout uses, which keeps the first paint
+ * and the second identical instead of a hydration mismatch.
+ */
+function HomeRoute() {
+  const [onConsoleHost, setOnConsoleHost] = useState(false);
+  useEffect(() => setOnConsoleHost(currentHostResolution().isConsoleHost), []);
+  if (onConsoleHost) return <ConsoleSite />;
+  return <Dashboard />;
+}
 
 const kpis = [
   { label: "Members", icon: Users },

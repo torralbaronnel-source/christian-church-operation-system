@@ -1,0 +1,938 @@
+/*
+ * The console site's own stylesheet — `dev.coss.life`.
+ *
+ * The console used to be one folder inside the product's site, drawn with the
+ * church app's design tokens. It is now a separate site with its own front page,
+ * so it carries its own palette. The nine values below are the approved set for
+ * this page: calm blue and white, one teal accent, one near-black band.
+ *
+ * They are scoped to `.ccs-root` on purpose. The church app already defines
+ * `--border`, `--muted` and `--brand` for its own shell; writing these into
+ * `:root` would repaint every church workspace on the platform.
+ *
+ * Imported by `src/features/console-site/ConsoleSite.tsx`.
+ */
+
+.ccs-root {
+  --bg: #f8f9fc;
+  --surface: #ffffff;
+  --border: #e3e6ef;
+  --text: #0f172a;
+  --muted: #5b6474;
+  --brand: #1d4ed8;
+  --brand-ink: #ffffff;
+  --accent: #0d9488;
+  --dark: #0b1120;
+
+  display: block;
+  /* The hero's product mock deliberately breaks out past the right edge; this
+     keeps that breakout from creating a sideways scrollbar on a phone. */
+  overflow-x: clip;
+  background: var(--bg);
+  color: var(--text);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ccs-root *,
+.ccs-root *::before,
+.ccs-root *::after {
+  box-sizing: border-box;
+}
+
+.ccs-root h1,
+.ccs-root h2,
+.ccs-root h3 {
+  font-family: "Plus Jakarta Sans", Inter, ui-sans-serif, system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  line-height: 1.08;
+  margin: 0;
+  color: var(--text);
+}
+
+.ccs-root p {
+  margin: 0;
+}
+
+.ccs-wrap {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.ccs-section {
+  padding: 48px 0;
+}
+
+@media (min-width: 900px) {
+  .ccs-section {
+    padding: 80px 0;
+  }
+}
+
+.ccs-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ccs-eyebrow::before {
+  content: "";
+  width: 24px;
+  height: 2px;
+  background: var(--brand);
+}
+
+.ccs-lede {
+  font-size: 17px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- top bar */
+
+.ccs-top {
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(8px);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.ccs-top-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 64px;
+}
+
+.ccs-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "Plus Jakarta Sans", Inter, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 15px;
+}
+
+.ccs-brand span {
+  color: var(--muted);
+  font-family: Inter, sans-serif;
+  font-weight: 500;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ccs-top-links {
+  display: none;
+  gap: 26px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.ccs-top-links a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.ccs-top-links a:hover {
+  color: var(--text);
+}
+
+@media (min-width: 860px) {
+  .ccs-top-links {
+    display: flex;
+  }
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+.ccs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-family: Inter, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 160ms ease, background 160ms ease, border-color 160ms ease;
+}
+
+.ccs-btn-primary {
+  background: var(--brand);
+  color: var(--brand-ink);
+}
+
+.ccs-btn-primary:hover {
+  background: color-mix(in srgb, var(--brand) 88%, black);
+  transform: translateY(-1px);
+}
+
+.ccs-btn-ghost {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.ccs-btn-ghost:hover {
+  border-color: color-mix(in srgb, var(--brand) 45%, var(--border));
+  transform: translateY(-1px);
+}
+
+.ccs-btn-on-dark {
+  background: var(--surface);
+  color: var(--dark);
+}
+
+.ccs-btn-on-dark:hover {
+  background: color-mix(in srgb, var(--surface) 88%, var(--brand));
+  transform: translateY(-1px);
+}
+
+.ccs-btn-outline-dark {
+  background: transparent;
+  color: var(--surface);
+  border-color: color-mix(in srgb, var(--surface) 32%, transparent);
+}
+
+.ccs-btn-outline-dark:hover {
+  border-color: var(--surface);
+  transform: translateY(-1px);
+}
+
+.ccs-root a:focus-visible,
+.ccs-root summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* ------------------------------------------------------------------- hero */
+
+.ccs-hero {
+  position: relative;
+  padding: 40px 0 44px;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (min-width: 900px) {
+  .ccs-hero {
+    padding: 72px 0 88px;
+  }
+}
+
+.ccs-hero-grid {
+  display: grid;
+  gap: 36px;
+  align-items: center;
+}
+
+@media (min-width: 980px) {
+  .ccs-hero-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.02fr);
+    gap: 56px;
+  }
+}
+
+.ccs-hero h1 {
+  margin-top: 18px;
+  font-size: clamp(2rem, 6.4vw, 3.4rem);
+}
+
+.ccs-hero h1 em {
+  font-style: normal;
+  color: var(--brand);
+}
+
+.ccs-hero .ccs-lede {
+  margin-top: 18px;
+  max-width: 34rem;
+}
+
+.ccs-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 26px;
+}
+
+.ccs-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 26px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ccs-facts li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ccs-facts svg {
+  color: var(--accent);
+}
+
+/* The bold move: the product mock runs past the hero's right edge on desktop. */
+.ccs-mock-frame {
+  position: relative;
+}
+
+@media (min-width: 980px) {
+  /*
+   * The bold move: the product mock runs past the hero's right edge, out of the
+   * page container and to the screen's own margin — but never off the screen, so
+   * no part of it is cut off. min() keeps the offset at zero until there is at
+   * least 24px of gutter to break into.
+   */
+  .ccs-mock-frame {
+    margin-right: min(0px, calc(24px - (100vw - min(100vw, 1120px)) / 2));
+  }
+}
+
+.ccs-mock {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 18px 44px -28px rgba(15, 23, 42, 0.4);
+  overflow: hidden;
+}
+
+.ccs-mock-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 70%, var(--surface));
+}
+
+.ccs-mock-dots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.ccs-mock-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muted) 34%, var(--surface));
+}
+
+.ccs-mock-url {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccs-mock-body {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 560px) {
+  .ccs-mock-body {
+    grid-template-columns: 132px minmax(0, 1fr);
+  }
+}
+
+.ccs-mock-nav {
+  display: none;
+  padding: 14px 10px;
+  border-right: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+@media (min-width: 560px) {
+  .ccs-mock-nav {
+    display: block;
+  }
+}
+
+.ccs-mock-nav p {
+  padding: 6px 8px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ccs-mock-nav p.on {
+  background: color-mix(in srgb, var(--brand) 12%, var(--surface));
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.ccs-mock-main {
+  padding: 14px;
+}
+
+.ccs-mock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ccs-mock-head span {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.ccs-mock-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ccs-mock-stat {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 9px;
+  background: var(--surface);
+}
+
+.ccs-mock-stat b {
+  display: block;
+  font-family: "Plus Jakarta Sans", Inter, sans-serif;
+  font-size: 17px;
+  line-height: 1.2;
+}
+
+.ccs-mock-stat small {
+  font-size: 10px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.ccs-mock-table {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+  font-size: 11px;
+}
+
+.ccs-mock-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ccs-mock-row:last-child {
+  border-bottom: 0;
+}
+
+.ccs-mock-row.head {
+  background: color-mix(in srgb, var(--bg) 65%, var(--surface));
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ccs-mock-row b {
+  font-weight: 600;
+}
+
+.ccs-mock-row em {
+  display: block;
+  font-style: normal;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.ccs-pill {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.ccs-pill.ok {
+  color: color-mix(in srgb, var(--accent) 78%, black);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--surface));
+}
+
+.ccs-pill.wait {
+  color: color-mix(in srgb, var(--brand) 85%, black);
+  background: color-mix(in srgb, var(--brand) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--brand) 26%, var(--surface));
+}
+
+.ccs-mock-note {
+  margin-top: 10px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+/* --------------------------------------------------------------- 3 steps */
+
+.ccs-steps {
+  display: grid;
+  gap: 28px;
+  counter-reset: step;
+  padding: 0;
+  margin: 40px 0 0;
+  list-style: none;
+}
+
+@media (min-width: 860px) {
+  .ccs-steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 32px;
+  }
+}
+
+.ccs-step {
+  position: relative;
+  padding-top: 26px;
+  border-top: 1px solid var(--border);
+}
+
+.ccs-step::before {
+  counter-increment: step;
+  content: "0" counter(step);
+  position: absolute;
+  top: 18px;
+  right: 0;
+  font-family: "Plus Jakarta Sans", Inter, sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--brand) 70%, var(--muted));
+  letter-spacing: 0.06em;
+}
+
+.ccs-step h3 {
+  font-size: 18px;
+  margin-top: 4px;
+}
+
+.ccs-step p {
+  margin-top: 8px;
+  font-size: 14.5px;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------ features: uneven 5 / 7 */
+
+.ccs-features {
+  display: grid;
+  gap: 16px;
+  margin-top: 40px;
+}
+
+@media (min-width: 880px) {
+  .ccs-features {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .ccs-card.span5 {
+    grid-column: span 5;
+  }
+
+  .ccs-card.span7 {
+    grid-column: span 7;
+  }
+}
+
+.ccs-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 22px;
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.ccs-card:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--brand) 30%, var(--border));
+  box-shadow: 0 16px 34px -26px rgba(15, 23, 42, 0.5);
+}
+
+.ccs-card h3 {
+  font-size: 17px;
+  margin-top: 14px;
+}
+
+.ccs-card p {
+  margin-top: 8px;
+  font-size: 14.5px;
+  color: var(--muted);
+}
+
+.ccs-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--brand) 9%, var(--surface));
+  color: var(--brand);
+  border: 1px solid color-mix(in srgb, var(--brand) 18%, var(--surface));
+}
+
+.ccs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.ccs-chips li {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 60%, var(--surface));
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.ccs-chips li.on {
+  color: color-mix(in srgb, var(--accent) 76%, black);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.ccs-card-wide-visual {
+  margin-top: 16px;
+  display: grid;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ccs-rail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ccs-rail .node {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: color-mix(in srgb, var(--bg) 60%, var(--surface));
+  white-space: nowrap;
+}
+
+.ccs-rail .line {
+  flex: 1;
+  min-width: 12px;
+  height: 1px;
+  background: color-mix(in srgb, var(--brand) 35%, var(--border));
+}
+
+/* ------------------------------------------------------------------- cost */
+
+.ccs-cost-band {
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.ccs-cost-grid {
+  display: grid;
+  gap: 16px;
+  margin-top: 36px;
+}
+
+@media (min-width: 880px) {
+  .ccs-cost-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+}
+
+.ccs-price {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+}
+
+.ccs-price.dark {
+  background: var(--dark);
+  border-color: color-mix(in srgb, var(--dark) 70%, var(--border));
+  color: color-mix(in srgb, var(--surface) 88%, var(--dark));
+}
+
+.ccs-price.dark h3,
+.ccs-price.dark .ccs-figure {
+  color: var(--surface);
+}
+
+.ccs-price h3 {
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-family: Inter, sans-serif;
+  font-weight: 600;
+}
+
+.ccs-figure {
+  font-family: "Plus Jakarta Sans", Inter, sans-serif;
+  font-size: 2.5rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  margin-top: 14px;
+  color: var(--text);
+}
+
+.ccs-figure small {
+  display: block;
+  margin-top: 6px;
+  margin-left: 0;
+  font-family: Inter, sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.ccs-price.dark .ccs-figure small {
+  color: color-mix(in srgb, var(--surface) 62%, var(--dark));
+}
+
+.ccs-price ul {
+  list-style: none;
+  padding: 0;
+  margin: 18px 0 0;
+  display: grid;
+  gap: 9px;
+  font-size: 14px;
+}
+
+.ccs-price.dark ul {
+  color: color-mix(in srgb, var(--surface) 78%, var(--dark));
+}
+
+.ccs-price li {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+}
+
+.ccs-price li svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--accent);
+}
+
+.ccs-price.dark li svg {
+  color: color-mix(in srgb, var(--surface) 72%, var(--accent));
+}
+
+.ccs-price .ccs-btn {
+  margin-top: 22px;
+  width: 100%;
+}
+
+.ccs-cost-note {
+  margin-top: 22px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* -------------------------------------------------------------------- faq */
+
+.ccs-faq {
+  margin-top: 34px;
+  border-top: 1px solid var(--border);
+}
+
+.ccs-faq details {
+  border-bottom: 1px solid var(--border);
+}
+
+.ccs-faq summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 2px;
+  cursor: pointer;
+  font-family: "Plus Jakarta Sans", Inter, sans-serif;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--text);
+  list-style: none;
+}
+
+.ccs-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.ccs-faq summary svg {
+  flex: none;
+  color: var(--muted);
+  transition: transform 180ms ease;
+}
+
+.ccs-faq details[open] summary svg {
+  transform: rotate(45deg);
+  color: var(--brand);
+}
+
+.ccs-faq .ccs-answer {
+  padding: 0 2px 20px;
+  font-size: 14.5px;
+  color: var(--muted);
+  max-width: 62ch;
+}
+
+/* ---------------------------------------------------------- closing band */
+
+.ccs-close {
+  background: var(--dark);
+  color: color-mix(in srgb, var(--surface) 80%, var(--dark));
+}
+
+.ccs-close-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 48px 0;
+}
+
+@media (min-width: 880px) {
+  .ccs-close-inner {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 40px;
+    padding: 64px 0;
+  }
+}
+
+.ccs-close h2 {
+  color: var(--surface);
+  font-size: clamp(1.5rem, 4.4vw, 2.1rem);
+  max-width: 22ch;
+}
+
+.ccs-close p {
+  margin-top: 10px;
+  font-size: 14.5px;
+  color: color-mix(in srgb, var(--surface) 66%, var(--dark));
+  max-width: 44ch;
+}
+
+.ccs-close-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ccs-foot {
+  padding: 26px 0 34px;
+  font-size: 12.5px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: center;
+}
+
+.ccs-foot a {
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
+}
+
+.ccs-foot a:hover {
+  color: var(--text);
+}
+
+/* ----------------------------------------------------------------- motion */
+
+/*
+ * Scroll reveal is AOS's job (`data-aos="fade-up"`). Until its script has
+ * actually initialised, nothing may stay hidden: if the CDN were blocked, a
+ * page of invisible sections would be the worst possible outcome. The component
+ * adds `ccs-aos-ready` on <html> only after AOS.init() returns, so this rule
+ * stops applying at that moment.
+ */
+html:not(.ccs-aos-ready) [data-aos] {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ccs-root [data-aos] {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .ccs-root .ccs-card:hover,
+  .ccs-root .ccs-btn:hover {
+    transform: none;
+  }
+
+  .ccs-root .ccs-faq summary svg {
+    transition: none;
+  }
+}

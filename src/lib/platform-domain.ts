@@ -69,6 +69,32 @@ export function churchSubdomainFor(slug: string): string {
   return `${slug}${churchSubdomainSuffix()}`;
 }
 
+/**
+ * `dev.coss.life` — the console's own address.
+ *
+ * The developer console used to sit at `coss.life/dev`, one folder inside the
+ * product's site. It is a separate property with its own front page and its own
+ * paths, so it gets its own host: one change here moves it, and nothing has to
+ * remember the address twice.
+ */
+export function consoleHostName(): string {
+  return `dev.${platformDomain()}`;
+}
+
+/**
+ * Hosts that serve the console. The first is the real address; the local ones
+ * let the console be opened on this machine without a DNS record.
+ */
+export function consoleHostNames(): string[] {
+  return [consoleHostName(), "dev.localhost", "console.localhost"];
+}
+
+/** An absolute address on the console's host, e.g. `https://dev.coss.life/console`. */
+export function consoleUrl(path = "/"): string {
+  const cleaned = path.startsWith("/") ? path : `/${path}`;
+  return `https://${consoleHostName()}${cleaned}`;
+}
+
 /** Every host that is the platform itself, or a preview of it. */
 export function platformRootDomains(): string[] {
   return [platformDomain(), ...EXTRA_PLATFORM_HOSTS];

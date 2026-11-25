@@ -10,6 +10,7 @@
 
 import {
   churchSubdomainSuffix,
+  consoleHostNames,
   platformRootDomains,
 } from "./platform-domain";
 // Reserved labels belong to the platform, and provisioning refuses them as
@@ -53,6 +54,8 @@ export type HostResolution = {
   rawHost: string;
   /** The platform console or marketing site, not a church portal. */
   isPlatformRoot: boolean;
+  /** The console's own address — `dev.coss.life` — rather than the product site. */
+  isConsoleHost: boolean;
   /** The `<slug>` of `<slug>.<platform domain>`, when the request used a free subdomain. */
   subdomainSlug: string | null;
   /** The custom domain the request used, when it was a church's own domain. */
@@ -60,17 +63,25 @@ export type HostResolution = {
 };
 
 /**
- * The developer console is a platform property: it is served from the platform
- * root only. A church host — a free subdomain or a church's own domain — offers
- * that church's portal instead, so a console session there must be ignored.
+ * The developer console is a platform property, and it now has its own address.
+ *
+ * It answers on `dev.coss.life` — the console site, with its own front page —
+ * and still on the product's own root, where typed links and bookmarks for the
+ * old `/dev` address land before they are sent across. A church host — a free
+ * subdomain or a church's own domain — offers that church's portal instead, so a
+ * console session there must be ignored.
  *
  * Both sides of the app read this one rule: the server deciding whether to
  * answer with a platform staff session, and the browser deciding whether the
- * console may open. Two separate rules is how a visitor ends up on /dev on a
- * church's own address.
+ * console may open.
  */
 export function servesDeveloperConsole(host: HostResolution): boolean {
-  return host.isPlatformRoot;
+  return host.isConsoleHost || host.isPlatformRoot;
+}
+
+/** Is this host the console's own site, rather than the product's? */
+export function isConsoleHostName(rawHost: string): boolean {
+  return consoleHostNames().includes(normalizeDomain(rawHost));
 }
 
 /**
@@ -82,7 +93,7 @@ export function servesDeveloperConsole(host: HostResolution): boolean {
  */
 export function currentHostResolution(): HostResolution {
   if (typeof window === "undefined") {
-    return { rawHost: "", isPlatformRoot: true, subdomainSlug: null, customDomain: null };
+    return { rawHost: "", isPlatformRoot: true, isConsoleHost: false, subdomainSlug: null, customDomain: null };
   }
   return extractHost({ url: window.location.href });
 }
@@ -109,7 +120,7 @@ export function extractHost(input: HostInput): HostResolution {
 
   if (!rawHost) {
     // No usable host means no tenant can be derived; treat it as the platform.
-    return { rawHost: "", isPlatformRoot: true, subdomainSlug: null, customDomain: null };
+    return { rawHost: "", isPlatformRoot: true, isConsoleHost: false, subdomainSlug: null, customDomain: null };
   }
 
   const isSubdomain = rawHost.endsWith(CHURCH_SUBDOMAIN_SUFFIX) && rawHost !== CHURCH_SUBDOMAIN_SUFFIX.slice(1);
@@ -125,5 +136,5 @@ export function extractHost(input: HostInput): HostResolution {
   const isPlatformRoot = subdomainSlug ? false : isPlatformHost(rawHost);
   const customDomain = !isSubdomain && !isPlatformRoot ? rawHost : null;
 
-  return { rawHost, isPlatformRoot, subdomainSlug, customDomain };
+  return { rawHost, isPlatformRoot, isConsoleHost: isConsoleHostName(rawHost), subdomainSlug, customDomain };
 }

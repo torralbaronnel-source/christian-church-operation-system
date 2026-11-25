@@ -8,7 +8,7 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
 
 import appCss from "../styles.css?url";
@@ -16,6 +16,7 @@ import { AppShell } from "@/components/AppShell";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { PortalSession } from "@/components/PortalSession";
 import { isPlatformLevelPath } from "@/lib/platform-routes";
+import { currentHostResolution } from "@/lib/host-resolution";
 
 function NotFoundComponent() {
   return (
@@ -133,8 +134,14 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  // The console has its own address, and there every path is part of that site
+  // rather than a page inside a church's workspace. The host is only known in
+  // the browser, so it is read after mount: that keeps the first paint and the
+  // one after it identical, instead of a hydration mismatch.
+  const [onConsoleHost, setOnConsoleHost] = useState(false);
+  useEffect(() => setOnConsoleHost(currentHostResolution().isConsoleHost), [pathname]);
   // Platform-level pages bring their own full-screen frame, not the church app shell.
-  const isPlatformLevel = isPlatformLevelPath(pathname);
+  const isPlatformLevel = isPlatformLevelPath(pathname, onConsoleHost);
 
   return (
     <QueryClientProvider client={queryClient}>
