@@ -3,6 +3,8 @@ import { getDb } from "@/lib/db.server";
 import { churchMembers, eventCheckins, memberNumberCounters } from "@/lib/schema";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { authorizeRequest } from "@/api/guards.server";
+import { requestIdentity } from "@/lib/auth-session.server";
+import { noteDirectoryExport } from "@/features/privacy/privacy.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import { fileMemberIntoHousehold } from "@/features/households/households.server";
 import {
@@ -582,6 +584,16 @@ export async function exportMembers(
   if (!guard.allowed) return { ok: false, error: guard.error };
   const listed = await listMembers(church.id, roleSlug);
   if (!listed.ok) return listed;
+  // A download of the whole roll is a movement of personal data, so it is noted
+  // and the church's administrators are told. The export still succeeds.
+  await noteDirectoryExport({
+    churchId: church.id,
+    churchName: church.name,
+    churchSlug: church.slug,
+    count: listed.data.length,
+    actorEmail: (await requestIdentity()).session?.person.email ?? "the developer console",
+    actorRole: roleSlug,
+  }).catch(() => undefined);
   return { ok: true, data: listed.data };
 }
 

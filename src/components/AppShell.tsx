@@ -23,10 +23,17 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AccountCard } from "@/components/AccountCard";
+import { ChurchSwitcher } from "@/components/ChurchSwitcher";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ministryDirectory } from "@/lib/ministry-directory";
 import { financeSections } from "@/lib/finance-sections";
+import {
+  brandingSections,
+  certificateSections,
+  landingPageSections,
+  prayerSections,
+} from "@/lib/section-nav";
 import { visibleMemberViewLinks } from "@/features/membership/membership-directory";
 import { profileInitials, themePrefersDark, type AccountProfile } from "@/features/account/account-directory";
 import { getAccountProfileFn } from "@/features/account/account.functions";
@@ -79,20 +86,24 @@ function Navigation({
   ministriesOpen,
   memberViewsOpen,
   userManagementOpen,
+  openSections,
   activePath,
   onToggleMinistries,
   onToggleMemberViews,
   onToggleUserManagement,
+  onToggleSection,
   onNavigate,
 }: {
   collapsed: boolean;
   ministriesOpen: boolean;
   memberViewsOpen: boolean;
   userManagementOpen: boolean;
+  openSections: Record<string, boolean>;
   activePath: string;
   onToggleMinistries: () => void;
   onToggleMemberViews: () => void;
   onToggleUserManagement: () => void;
+  onToggleSection: (page: string, open: boolean) => void;
   onNavigate?: () => void;
 }) {
   const auth = useAuth();
@@ -119,6 +130,13 @@ function Navigation({
   const userManagementView = useRouterState({
     select: (state) => ((state.location.search as { tab?: string }).tab ?? "users"),
   });
+  // Which part of a divided page is open. Four pages keep their parts in this
+  // side bar instead of a strip inside the page, so the address says which one
+  // is showing. A page folds open on its own when it is the one being read.
+  const openPart = useRouterState({
+    select: (state) => state.location.search as { tab?: string; kind?: string },
+  });
+  const partOpen = (page: string) => openSections[page] ?? activePath === `/${page}`;
   // The church's own words for the menu: a parish reading "Ministries" is not
   // the same church as one that calls them "Life Groups".
   const terms = useChurchTerminology();
@@ -157,65 +175,119 @@ function Navigation({
               return moduleOn(module) && (!auth.authenticated || Boolean(auth.user.permissions["branding"]?.["read"] || auth.user.permissions["settings"]?.["read"]));
             }
             return canSee(module, module);
-          }).map(({ to, label, icon: Icon }) => (
-            <Fragment key={to}>
-              {
-                /*
-                 * Church Membership carries its own list of views, so it gets a
-                 * chevron: the lists can be folded away when the person is done
-                 * with them, the way Ministries already folds.
-                 */
-              }
-              <div className={to === "/members" ? "flex items-center gap-1" : undefined}>
-                <Link
-                  to={to}
-                  onClick={onNavigate}
-                  title={collapsed ? label : undefined}
-                  className={`${itemClass(activePath === to && (to !== "/members" || memberView === "all"))} min-w-0 flex-1`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {!collapsed && <span className="truncate">{label}</span>}
-                </Link>
-                {to === "/members" && !collapsed && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={memberViewsOpen ? "Collapse membership views" : "Expand membership views"}
-                    aria-expanded={memberViewsOpen}
-                    title={memberViewsOpen ? "Collapse membership views" : "Expand membership views"}
-                    className="h-7 w-7 shrink-0 text-muted-foreground"
-                    onClick={onToggleMemberViews}
+          }).map(({ to, label, icon: Icon }) => {
+            // Church Membership, Certificates and Prayer Requests each hold a few
+            // views of their own, so they fold and list them under the link.
+            const folds = to === "/members" || to === "/certificates" || to === "/prayer";
+            const open = to === "/members" ? memberViewsOpen : partOpen(to.slice(1));
+            const toggle = to === "/members" ? onToggleMemberViews : () => onToggleSection(to.slice(1), !open);
+            const part =
+              to === "/certificates" ? (openPart.kind ?? "baptism") : (openPart.tab ?? "public");
+            // An open list carries the selection on the part itself, so the parent
+            // and the part are never lit at the same time. A folded one lights up
+            // instead, because there is no part on screen to light.
+            const atFirstPart = !folds || !open;
+            return (
+              <Fragment key={to}>
+                <div className={folds ? "flex items-center gap-1" : undefined}>
+                  <Link
+                    to={to}
+                    onClick={onNavigate}
+                    title={collapsed ? label : undefined}
+                    className={`${itemClass(activePath === to && atFirstPart)} min-w-0 flex-1`}
                   >
-                    {memberViewsOpen ? <ChevronDown /> : <ChevronRight />}
-                  </Button>
-                )}
-              </div>
-              {to === "/members" && memberViewsOpen && !collapsed && (
-                <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
-                  {memberViews.map((entry) => (
-                    <Link
-                      key={entry.id}
-                      to="/members"
-                      search={(previous: Record<string, unknown>) => ({
-                        ...previous,
-                        view: entry.id === "all" ? undefined : entry.id,
-                      })}
-                      onClick={onNavigate}
-                      title={entry.label}
-                      className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
-                        activePath === "/members" && memberView === entry.id
-                          ? "bg-accent text-accent-foreground"
-                          : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
-                      }`}
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {!collapsed && <span className="truncate">{label}</span>}
+                  </Link>
+                  {folds && !collapsed && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`${open ? "Collapse" : "Expand"} ${label}`}
+                      aria-expanded={open}
+                      title={`${open ? "Collapse" : "Expand"} ${label}`}
+                      className="h-7 w-7 shrink-0 text-muted-foreground"
+                      onClick={toggle}
                     >
-                      <span className="truncate">{entry.label}</span>
-                    </Link>
-                  ))}
+                      {open ? <ChevronDown /> : <ChevronRight />}
+                    </Button>
+                  )}
                 </div>
-              )}
-            </Fragment>
-          ))}
+                {to === "/members" && open && !collapsed && (
+                  <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                    {memberViews.map((entry) => (
+                      <Link
+                        key={entry.id}
+                        to="/members"
+                        search={(previous: Record<string, unknown>) => ({
+                          ...previous,
+                          view: entry.id === "all" ? undefined : entry.id,
+                        })}
+                        onClick={onNavigate}
+                        title={entry.label}
+                        className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                          activePath === "/members" && memberView === entry.id
+                            ? "bg-accent text-accent-foreground"
+                            : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                        }`}
+                      >
+                        <span className="truncate">{entry.label}</span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+                {to === "/certificates" && open && !collapsed && (
+                  <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                    {certificateSections.map((entry) => (
+                      <Link
+                        key={entry.id}
+                        to="/certificates"
+                        search={(previous: Record<string, unknown>) => ({
+                          ...previous,
+                          kind: entry.id === "baptism" ? undefined : entry.id,
+                        })}
+                        onClick={onNavigate}
+                        title={entry.label}
+                        className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                          activePath === "/certificates" && part === entry.id
+                            ? "bg-accent text-accent-foreground"
+                            : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                        }`}
+                      >
+                        <entry.icon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{entry.label}</span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+                {to === "/prayer" && open && !collapsed && (
+                  <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                    {prayerSections.map((entry) => (
+                      <Link
+                        key={entry.id}
+                        to="/prayer"
+                        search={(previous: Record<string, unknown>) => ({
+                          ...previous,
+                          tab: entry.id === "public" ? undefined : entry.id,
+                        })}
+                        onClick={onNavigate}
+                        title={entry.label}
+                        className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                          activePath === "/prayer" && part === entry.id
+                            ? "bg-accent text-accent-foreground"
+                            : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                        }`}
+                      >
+                        <entry.icon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{entry.label}</span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </Fragment>
+            );
+          })}
         </div>
       </div>
 
@@ -296,69 +368,113 @@ function Navigation({
           <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase text-muted-foreground">System</p>
         )}
         <div className="space-y-0.5">
-          {systemLinks.filter(item => canSee(item.to.slice(1), item.to.slice(1))).map(({ to, label, icon: Icon }) => (
-            <Fragment key={to}>
-              {
-                /*
-                 * User Management carries its own three views, so it folds like
-                 * Church Membership: the lists can be put away when done with them.
-                 */
-              }
-              <div className={to === "/users-roles" ? "flex items-center gap-1" : undefined}>
-                <Link
-                  to={to}
-                  onClick={onNavigate}
-                  title={collapsed ? label : undefined}
-                  className={`${itemClass(activePath === to && (to !== "/users-roles" || userManagementView === "users"))} min-w-0 flex-1`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {!collapsed && <span className="truncate">{label}</span>}
-                </Link>
-                {to === "/users-roles" && !collapsed && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={
-                      userManagementOpen
-                        ? "Collapse user management views"
-                        : "Expand user management views"
-                    }
-                    aria-expanded={userManagementOpen}
-                    title={
-                      userManagementOpen
-                        ? "Collapse user management views"
-                        : "Expand user management views"
-                    }
-                    className="h-7 w-7 shrink-0 text-muted-foreground"
-                    onClick={onToggleUserManagement}
+          {systemLinks.filter(item => canSee(item.to.slice(1), item.to.slice(1))).map(({ to, label, icon: Icon }) => {
+            // The church website, its appearance and User Management all hold a few
+            // parts of their own, so they fold like Church Membership does.
+            const folds = to === "/users-roles" || to === "/landing-page" || to === "/branding";
+            const open = to === "/users-roles" ? userManagementOpen : partOpen(to.slice(1));
+            const toggle = to === "/users-roles" ? onToggleUserManagement : () => onToggleSection(to.slice(1), !open);
+            const part = to === "/landing-page" ? (openPart.tab ?? "hero") : (openPart.tab ?? "assets");
+            // The part carries the selection while the list is open (see above).
+            const atFirstPart = !folds || !open;
+            return (
+              <Fragment key={to}>
+                <div className={folds ? "flex items-center gap-1" : undefined}>
+                  <Link
+                    to={to}
+                    onClick={onNavigate}
+                    title={collapsed ? label : undefined}
+                    className={`${itemClass(activePath === to && atFirstPart)} min-w-0 flex-1`}
                   >
-                    {userManagementOpen ? <ChevronDown /> : <ChevronRight />}
-                  </Button>
-                )}
-              </div>
-              {to === "/users-roles" && userManagementOpen && !collapsed && (
-                <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
-                  {userManagementViews.map((entry) => (
-                    <Link
-                      key={entry.id}
-                      to="/users-roles"
-                      search={{ tab: entry.id === "users" ? undefined : entry.id }}
-                      onClick={onNavigate}
-                      title={entry.label}
-                      className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
-                        activePath === "/users-roles" && userManagementView === entry.id
-                          ? "bg-accent text-accent-foreground"
-                          : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
-                      }`}
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {!collapsed && <span className="truncate">{label}</span>}
+                  </Link>
+                  {folds && !collapsed && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`${open ? "Collapse" : "Expand"} ${label}`}
+                      aria-expanded={open}
+                      title={`${open ? "Collapse" : "Expand"} ${label}`}
+                      className="h-7 w-7 shrink-0 text-muted-foreground"
+                      onClick={toggle}
                     >
-                      <span className="truncate">{entry.label}</span>
-                    </Link>
-                  ))}
+                      {open ? <ChevronDown /> : <ChevronRight />}
+                    </Button>
+                  )}
                 </div>
-              )}
-            </Fragment>
-          ))}
+                {to === "/landing-page" && open && !collapsed && (
+                  <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                    {landingPageSections.map((entry) => (
+                      <Link
+                        key={entry.id}
+                        to="/landing-page"
+                        search={(previous: Record<string, unknown>) => ({
+                          ...previous,
+                          tab: entry.id === "hero" ? undefined : entry.id,
+                        })}
+                        onClick={onNavigate}
+                        title={entry.label}
+                        className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                          activePath === "/landing-page" && part === entry.id
+                            ? "bg-accent text-accent-foreground"
+                            : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                        }`}
+                      >
+                        <entry.icon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{entry.label}</span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+                {to === "/branding" && open && !collapsed && (
+                  <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                    {brandingSections.map((entry) => (
+                      <Link
+                        key={entry.id}
+                        to="/branding"
+                        search={(previous: Record<string, unknown>) => ({
+                          ...previous,
+                          tab: entry.id === "assets" ? undefined : entry.id,
+                        })}
+                        onClick={onNavigate}
+                        title={entry.label}
+                        className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                          activePath === "/branding" && part === entry.id
+                            ? "bg-accent text-accent-foreground"
+                            : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                        }`}
+                      >
+                        <entry.icon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{entry.label}</span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+                {to === "/users-roles" && open && !collapsed && (
+                  <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                    {userManagementViews.map((entry) => (
+                      <Link
+                        key={entry.id}
+                        to="/users-roles"
+                        search={{ tab: entry.id === "users" ? undefined : entry.id }}
+                        onClick={onNavigate}
+                        title={entry.label}
+                        className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                          activePath === "/users-roles" && userManagementView === entry.id
+                            ? "bg-accent text-accent-foreground"
+                            : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                        }`}
+                      >
+                        <span className="truncate">{entry.label}</span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </Fragment>
+            );
+          })}
         </div>
       </div>
     </nav>
@@ -372,9 +488,17 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [ministriesOpen, setMinistriesOpen] = useState(true);
   const [memberViewsOpen, setMemberViewsOpen] = useState(true);
   const [userManagementOpen, setUserManagementOpen] = useState(true);
+  // The pages that list their parts in the side bar fold away, and open by
+  // themselves on the page being read. Only a click is remembered here.
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profile, setProfile] = useState<AccountProfile | undefined>(undefined);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  // One click on a folded page: the open state is remembered here, and the page
+  // being read opens by itself (see `partOpen` in Navigation).
+  function toggleSection(page: string, open: boolean) {
+    setOpenSections((current) => ({ ...current, [page]: open }));
+  }
 
   // The saved preferences decide how the console opens: collapsed sidebar and
   // the account card details both come from the same row.
@@ -439,15 +563,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
           )}
         </div>
+        {!collapsed && auth.authenticated && <ChurchSwitcher activeChurchId={auth.user.church.id} />}
         <Navigation
           collapsed={collapsed}
           ministriesOpen={ministriesOpen}
           memberViewsOpen={memberViewsOpen}
           userManagementOpen={userManagementOpen}
+          openSections={openSections}
           activePath={pathname}
           onToggleMinistries={() => setMinistriesOpen((open) => !open)}
           onToggleMemberViews={() => setMemberViewsOpen((open) => !open)}
           onToggleUserManagement={() => setUserManagementOpen((open) => !open)}
+          onToggleSection={toggleSection}
         />
         <div className="border-t border-sidebar-border p-2">
           <AccountCard
@@ -486,10 +613,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                   ministriesOpen={ministriesOpen}
                   memberViewsOpen={memberViewsOpen}
                   userManagementOpen={userManagementOpen}
+                  openSections={openSections}
                   activePath={pathname}
                   onToggleMinistries={() => setMinistriesOpen((open) => !open)}
                   onToggleMemberViews={() => setMemberViewsOpen((open) => !open)}
                   onToggleUserManagement={() => setUserManagementOpen((open) => !open)}
+                  onToggleSection={toggleSection}
                   onNavigate={() => setMobileOpen(false)}
                 />
                 <div className="border-t border-border p-2">
@@ -508,7 +637,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Sheet>
             <span className="hidden text-muted-foreground sm:inline">/</span>
             <span className="truncate font-medium text-foreground">{currentLabel}</span>
-            <ChurchSwitcher />
+            <VisitorChurchPicker />
           </div>
           <Link to="/settings" className="shrink-0" title="Account settings">
             <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
@@ -527,10 +656,14 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 /**
- * The church this portal is showing, with a picker when more than one exists.
- * Switching remounts the page data, so one tenant's rows never stay on screen.
+ * The church this page is showing, with a picker when a visitor may browse several.
+ *
+ * This is the visitor's view, not the switcher: a signed-in person is already
+ * pinned to the church their session belongs to, and moving them to another one
+ * means a new session on that church's own address — which is what the imported
+ * `ChurchSwitcher` does.
  */
-function ChurchSwitcher() {
+function VisitorChurchPicker() {
   const { churches, churchId, selectChurch } = useActiveChurch();
   if (!churches.length) return null;
   const active = churches.find((church) => church.id === churchId) ?? churches[0];

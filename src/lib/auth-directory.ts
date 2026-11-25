@@ -1,5 +1,16 @@
 import { z } from "zod";
-export const loginSchema = z.object({ churchId: z.string().trim().min(1).max(120), email: z.string().trim().email().max(254).transform(v => v.toLowerCase()), password: z.string().min(1).max(1024) });
+// `churchId` is optional on purpose. A person who belongs to more than one church
+// signs in once with their email and password, and the API answers which churches
+// that identity may enter — the address bar no longer has to name one first.
+export const loginSchema = z.object({ churchId: z.string().trim().min(1).max(120).optional(), email: z.string().trim().email().max(254).transform(v => v.toLowerCase()), password: z.string().min(1).max(1024) });
+export const selectChurchSchema = z.object({ ticket: z.string().trim().min(1).max(4096), churchId: z.string().trim().min(1).max(120) });
+export const switchChurchSchema = z.object({ targetChurchId: z.string().trim().min(1).max(120) });
+export const redeemHandoffSchema = z.object({ code: z.string().trim().min(1).max(4096) });
+// A selection ticket only proves "this person really signed in" for the few minutes
+// it takes to pick a church, and a switch handoff only for the second it takes a new
+// tab on the target church to claim its session. Both are short so a leaked one ages out.
+export const SELECTION_TICKET_SECONDS = 300;
+export const SWITCH_HANDOFF_SECONDS = 120;
 export const sessionClaimsSchema = z.object({ sub: z.string().min(1), personId: z.string().min(1), churchId: z.string().min(1), jti: z.string().min(1), isPlatform: z.boolean().optional() });
 export const SESSION_SECONDS = 60 * 60 * 24 * 7;
 export const LOGIN_ATTEMPTS = 5;
@@ -87,6 +98,8 @@ export type PlatformTier = "owner" | "admin" | "moderator";
 // portal hooks keep working. It is never written into any church's people table.
 export type SessionPerson = { id: string; churchId: string; workosUserId: string; email: string; fullName: string; title: string; roleSlug: string; status: string; platformRole?: PlatformTier };
 export type ChurchTerminology = { communityTerm: string; leaderTerm: string; financeTerm: string; ministryTerm: string; memberTerm: string; attendanceTerm: string };
+/** One church an identity may enter, as the picker and the switcher show it. */
+export type Membership = { churchId: string; name: string; slug: string; roleTitle: string; roleSlug: string; logoUrl: string | null; domain: string | null; isActive: boolean };
 export type AuthState = { authenticated: false; developer?: boolean } | { authenticated: true; user: { id: string; churchId: string; email: string; name: string; title: string | null; role: string | null; roleSlug: string; platformRole?: PlatformTier | null; church: ChurchBrand; terminology: ChurchTerminology; permissions: Record<string, Record<string, boolean>> } };
 
 const portalAuthSchema = z.discriminatedUnion("authenticated", [

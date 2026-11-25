@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Award, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useActiveChurch } from "@/lib/active-church";
 import { useAuth } from "@/lib/auth-query";
 import { demoChurch, isDemoChurch } from "@/lib/demo-church";
 import {
-  certifiableKinds,
   isCertifiable,
   issuedCertificates,
   milestoneLabels,
@@ -18,24 +17,31 @@ import type { MilestoneWithMember } from "./certificates.server";
 // by the kind of certificate it can produce. Numbers are permanent, so the list
 // is a register, not a template gallery — reprinting shows the same number.
 //
+// The kind is picked from the side bar, so it arrives as a prop; the page keeps
+// its whole width for the register itself.
+//
 // The demo church has no milestones bundled, so the register honestly says so
 // instead of showing made-up certificates.
 
-const tabs: { value: MilestoneKind; label: string }[] = certifiableKinds.map((kind) => ({
-  value: kind,
-  label: milestoneLabels[kind],
-}));
-
-export function CertificatesPanel() {
+export function CertificatesPanel({ kind }: { kind: MilestoneKind }) {
   const { churchId } = useActiveChurch();
   const auth = useAuth();
   const [records, setRecords] = useState<MilestoneWithMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
-  const [kind, setKind] = useState<MilestoneKind>("baptism");
   const demo = isDemoChurch(churchId);
 
+  // Which church the list on screen belongs to. A reply that arrives after the
+  // reader has moved to another church is dropped, so one church's roll can never
+  // land on another's page — and the demo never leaves an error behind.
+  const shownChurch = useRef(churchId);
+  shownChurch.current = churchId;
+
   const load = useCallback(async () => {
+    // Nothing is asked of the server until the church is known: a demo visitor has
+    // no account, so a call made a moment too early would put an error on a page
+    // that is working fine.
+    if (!churchId) return;
     setLoading(true);
     if (isDemoChurch(churchId)) {
       setRecords([]);
@@ -45,9 +51,11 @@ export function CertificatesPanel() {
     }
     try {
       const result = await listMilestonesFn({ data: { churchId } });
+      if (shownChurch.current !== churchId) return;
       setRecords(result);
       setError(undefined);
     } catch {
+      if (shownChurch.current !== churchId) return;
       setRecords([]);
       setError("Certificates could not be loaded. Refresh to try again.");
     }
@@ -64,23 +72,6 @@ export function CertificatesPanel() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-1 border-b border-border pb-1">
-        {tabs.map((tab) => (
-          <button
-            key={tab.value}
-            type="button"
-            onClick={() => setKind(tab.value)}
-            className={
-              kind === tab.value
-                ? "rounded-md border-b-2 border-primary px-2.5 py-1 text-[11px] font-semibold text-foreground"
-                : "rounded-md border-b-2 border-transparent px-2.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
-            }
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
       {error && (
         <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[11px] text-destructive">
           {error}

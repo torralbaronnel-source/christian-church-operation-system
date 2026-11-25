@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { CookiePreferences, CookiePreferencesLink, useCookiePreferencesDialog } from "@/components/legal/CookiePreferences";
 import { authRequest, churchBrandQuery, clearSessionToken, setSessionToken } from "@/lib/auth-query";
 import { applyChurchTheme } from "@/lib/church-theme";
-import type { ChurchBrand } from "@/lib/auth-directory";
+import type { ChurchBrand, Membership } from "@/lib/auth-directory";
 import { passwordStrength, validatePassword } from "@/features/access-provisioning/credential-directory";
 import {
   resetFormProblem,
@@ -28,6 +28,11 @@ export const Route = createFileRoute("/login")({
   component: Login,
 });
 
+/** What `/api/auth/login` answers: a session, or the churches this identity may enter. */
+type LoginAnswer =
+  | { ok: true; token?: string }
+  | { status: "requires_selection"; ticket: string; churches: Membership[] };
+
 function Login() {
   const cookies = useCookiePreferencesDialog();
   const { church: slug, reset: resetToken, forgot } = Route.useSearch();
@@ -46,14 +51,37 @@ function Login() {
   useEffect(() => applyChurchTheme(activeChurch ?? undefined), [activeChurch]);
 
   const mode = resetToken ? "reset" : forgot ? "forgot" : "signin";
+  // A person arriving from their other church carries a short-lived pass in the
+  // address fragment. It is traded here, on the target church's own address, for a
+  // first-party session — the only host that can hand one out for this portal.
+  const [claim, setClaim] = useState<"none" | "working" | "failed">("none");
+  useEffect(() => {
+    const hash = window.location.hash;
+    const code = /^#switch=(.+)$/.exec(hash)?.[1];
+    if (!code) return;
+    setClaim("working");
+    // Strip the pass before the call, so it does not linger in the history or on a
+    // screen someone else may look at.
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    authRequest<{ ok: boolean; token?: string }>("switch-redeem", { method: "POST", body: JSON.stringify({ code: decodeURIComponent(code) }) })
+      .then(result => {
+        if (result.token) setSessionToken(result.token);
+        window.location.assign("/");
+      })
+      .catch(() => setClaim("failed"));
+  }, []);
 
   return <main className="flex min-h-dvh flex-col bg-background">
     <header className="flex h-16 items-center justify-between border-b border-border px-6"><span className="flex items-center gap-2 text-sm font-semibold"><img src="/brand/ccos-mark.png" alt="" className="h-6 w-auto object-contain" />CCOS</span><span className="text-xs text-muted-foreground">Church portal</span></header>
     <div className="flex flex-1 items-center justify-center px-6 py-12"><div className="w-full max-w-sm">
       {activeChurch?.logoUrl ? <img src={activeChurch.logoUrl} alt={activeChurch.name} className="mb-6 h-14 w-14 object-contain" /> : <div className="mb-6 grid h-12 w-12 place-items-center rounded-lg border border-border bg-card text-primary"><Church className="h-6 w-6" /></div>}
-      {mode === "signin" && <SignIn activeChurch={activeChurch} slug={slug} locked={locked} isPending={isPending} lookupProblem={lookupProblem} />}
-      {mode === "forgot" && <ForgotLink church={activeChurch} slug={slug} isPending={isPending} />}
-      {mode === "reset" && <NewPassword token={resetToken ?? ""} slug={slug} churchName={activeChurch?.name} />}
+      {claim === "working" && <p className="text-sm text-muted-foreground">Opening your church…</p>}
+      {claim !== "working" && <>
+        {claim === "failed" && <p role="alert" className="mb-4 text-xs text-destructive">That church switch expired. Sign in below.</p>}
+        {mode === "signin" && <SignIn activeChurch={activeChurch} slug={slug} locked={locked} isPending={isPending} lookupProblem={lookupProblem} />}
+        {mode === "forgot" && <ForgotLink church={activeChurch} slug={slug} isPending={isPending} />}
+        {mode === "reset" && <NewPassword token={resetToken ?? ""} slug={slug} churchName={activeChurch?.name} />}
+      </>}
     </div></div>
     <footer className="flex flex-wrap items-center justify-center gap-2 px-6 py-5 text-center text-[11px] text-muted-foreground">
       <span>Powered by CCOS · Christian Church Operation System</span>
@@ -78,23 +106,69 @@ function SignIn({ activeChurch, slug, locked, isPending, lookupProblem }: {
   const navigate = useNavigate();
   const cache = useQueryClient();
   const [churchInput, setChurchInput] = useState(""); const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [visible, setVisible] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
+  // Set when one login belongs to several churches: the password is already proved,
+  // so the picker only chooses, it never asks for a credential again.
+  const [selection, setSelection] = useState<{ ticket: string; churches: Membership[] } | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault(); setError("");
-    if (!activeChurch) { if (churchInput.trim()) void navigate({ to: "/login", search: { church: churchInput.trim().toLowerCase() } }); return; }
+    // A typed church address is still the shortest path: it opens that church's
+    // branded sign-in before any password is sent.
+    if (!activeChurch && churchInput.trim()) { void navigate({ to: "/login", search: { church: churchInput.trim().toLowerCase() } }); return; }
     setBusy(true);
-    try { const result = await authRequest<{ ok: boolean; token?: string }>("login", { method: "POST", body: JSON.stringify({ churchId: activeChurch.id, email, password }) }); if (result.token) setSessionToken(result.token); else clearSessionToken(); cache.clear(); window.location.assign("/"); }
+    try {
+      const result = await authRequest<LoginAnswer>("login", { method: "POST", body: JSON.stringify({ churchId: activeChurch?.id, email, password }) });
+      if ("status" in result && result.status === "requires_selection") { setSelection({ ticket: result.ticket, churches: result.churches }); return; }
+      if ("token" in result && result.token) setSessionToken(result.token); else clearSessionToken();
+      cache.clear(); window.location.assign("/");
+    }
     catch (err) { setError(err instanceof Error ? err.message : "Could not sign in."); setPassword(""); }
     finally { setBusy(false); }
   }
 
+  async function choose(churchId: string) {
+    if (!selection) return;
+    setError(""); setBusy(true);
+    try {
+      const result = await authRequest<{ status: string; redirectUrl: string }>("select-church", { method: "POST", body: JSON.stringify({ ticket: selection.ticket, churchId }) });
+      // The chosen church hands out its own session on its own address, so the
+      // browser follows the pass there instead of being signed in on this host.
+      window.location.assign(result.redirectUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open that church.");
+      setBusy(false);
+    }
+  }
+
+  if (selection) return <>
+    <p className="mb-2 text-xs font-medium text-muted-foreground">Choose a church</p>
+    <h1 className="text-2xl font-semibold text-foreground">Which church today?</h1>
+    <p className="mt-2 text-xs text-muted-foreground">Your login belongs to {selection.churches.length} churches. Pick the one to open — you can switch later without signing in again.</p>
+    <ul className="mt-6 space-y-2">
+      {selection.churches.map(row => <li key={row.churchId}>
+        <button type="button" onClick={() => void choose(row.churchId)} disabled={busy} className="flex w-full items-center gap-3 rounded-md border border-border bg-card p-3 text-left transition hover:border-primary disabled:opacity-60">
+          {row.logoUrl
+            ? <img src={row.logoUrl} alt="" className="h-9 w-9 shrink-0 object-contain" />
+            : <span className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-muted text-[11px] font-semibold">{row.name.slice(0, 2).toUpperCase()}</span>}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-foreground">{row.name}</span>
+            <span className="block truncate text-[11px] text-muted-foreground">{row.roleTitle}</span>
+          </span>
+          <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+        </button>
+      </li>)}
+    </ul>
+    {error && <p role="alert" className="mt-3 text-xs text-destructive">{error}</p>}
+    <Button variant="link" onClick={() => { setSelection(null); setError(""); }} className="mt-4 px-0 text-xs text-muted-foreground">Use a different account</Button>
+  </>;
+
   return <>
     <p className="mb-2 text-xs font-medium text-muted-foreground">{activeChurch ? "Welcome back" : "Your church community"}</p><h1 className="text-2xl font-semibold text-foreground">{activeChurch?.name ?? "Sign in to your church"}</h1>
     <form onSubmit={submit} className="mt-8 space-y-5">
-      {!activeChurch && <div><label htmlFor="church-slug" className="text-xs font-medium">Church address</label><Input id="church-slug" value={churchInput} onChange={e => setChurchInput(e.target.value)} placeholder="your-church" autoComplete="organization" required className="mt-2 h-11" /></div>}
+      {!activeChurch && <div><label htmlFor="church-slug" className="text-xs font-medium">Church address <span className="font-normal text-muted-foreground">(optional)</span></label><Input id="church-slug" value={churchInput} onChange={e => setChurchInput(e.target.value)} placeholder="your-church" autoComplete="organization" className="mt-2 h-11" /><p className="mt-1 text-[11px] text-muted-foreground">Leave it empty and we will find the churches your login belongs to.</p></div>}
       {slug && isPending && <p className="text-xs text-muted-foreground">Finding your church…</p>}
       {lookupProblem && <p role="alert" className="text-xs text-destructive">{lookupProblem}</p>}
-      {activeChurch && <><div><label htmlFor="login-email" className="text-xs font-medium">Email address</label><Input id="login-email" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" required className="mt-2 h-11" /></div><div><label htmlFor="login-password" className="text-xs font-medium">Password</label><div className="relative mt-2"><Input id="login-password" type={visible ? "text" : "password"} value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required className="h-11 pr-11" /><Button type="button" variant="ghost" size="icon" onClick={() => setVisible(v => !v)} aria-label={visible ? "Hide password" : "Show password"} title={visible ? "Hide password" : "Show password"} className="absolute right-1 top-1 h-9 w-9">{visible ? <EyeOff /> : <Eye />}</Button></div></div></>}
+      <div><label htmlFor="login-email" className="text-xs font-medium">Email address</label><Input id="login-email" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" required className="mt-2 h-11" /></div><div><label htmlFor="login-password" className="text-xs font-medium">Password</label><div className="relative mt-2"><Input id="login-password" type={visible ? "text" : "password"} value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required className="h-11 pr-11" /><Button type="button" variant="ghost" size="icon" onClick={() => setVisible(v => !v)} aria-label={visible ? "Hide password" : "Show password"} title={visible ? "Hide password" : "Show password"} className="absolute right-1 top-1 h-9 w-9">{visible ? <EyeOff /> : <Eye />}</Button></div></div>
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       <Button type="submit" disabled={busy || Boolean(slug && isPending)} className="h-11 w-full">{busy ? <LoaderCircle className="animate-spin" /> : null}{activeChurch ? "Sign in" : "Continue"}<ArrowRight className="ml-auto h-4 w-4" /></Button>
     </form>

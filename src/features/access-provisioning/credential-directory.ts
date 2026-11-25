@@ -76,6 +76,13 @@ export type CredentialSlip = {
   loginUrl: string;
   email: string;
   password: string;
+  /**
+   * False when the person already had a login and keeps the password they know.
+   * A second church adopting an existing identity must never quietly change the
+   * password its first church gave them, and the slip has to say so — printing a
+   * password that was never set would lock them out of both churches at once.
+   */
+  passwordSet: boolean;
   roleName: string;
   fullName: string;
 };
@@ -95,7 +102,9 @@ export function credentialSlipText(slip: CredentialSlip): string {
     "",
     `Portal link: ${slip.loginUrl}`,
     `Email / login: ${slip.email}`,
-    `Temporary password: ${slip.password}`,
+    slip.passwordSet
+      ? `Temporary password: ${slip.password}`
+      : "Password: keep the one you already use — it has not been changed.",
     `Assigned role: ${slip.roleName}`,
     "",
     "Please sign in and change your password in Settings after your first login.",

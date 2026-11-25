@@ -1,5 +1,6 @@
 import apiApp from "../src/api/app";
 import { bindBucket, getObject, type ObjectBucket } from "../src/lib/storage.server";
+import { runRetentionForAllChurches } from "../src/features/privacy/privacy.server";
 import { runWithRequest } from "@tanstack/react-start/server";
 
 // Cloudflare Worker entry for `ccos-api`.
@@ -153,5 +154,22 @@ export default {
     headers.set("vary", "host");
 
     return new Response(upstream.body, { status: upstream.status, headers });
+  },
+
+  /**
+   * The monthly retention run, on the 1st at 02:00 as the privacy policy states.
+   *
+   * It never throws into the platform: a church whose sweep fails is logged and
+   * the rest still run, because one bad row must not stop every church's cleanup.
+   */
+  scheduled: async () => {
+    try {
+      const report = await runRetentionForAllChurches();
+      console.log(
+        `Retention run: ${report.churches} church(es), ${report.visitorNamesCleared} visitor name(s) cleared, ${report.answeredPrayersArchived} prayer need(s) archived, ${report.inactiveMembersDue} inactive member(s) due.`,
+      );
+    } catch (error) {
+      console.error("Retention run failed:", error);
+    }
   },
 };

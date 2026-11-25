@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Flame, HandHeart, Loader2, Send } from "lucide-react";
+import { guestPrivacyNotice } from "@/features/privacy/privacy-directory";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -30,7 +31,7 @@ import { publicPrayFn, publicPrayerWallFn, publicSubmitPrayerFn } from "@/featur
  * asked to hide, and nothing here can reach the other two walls: the address is
  * the only identity the browser supplies, and the server decides the rest.
  */
-export function PrayerSection({ slug }: { slug: string }) {
+export function PrayerSection({ slug, churchName }: { slug: string; churchName?: string }) {
   const [formOpen, setFormOpen] = useState(false);
   const [wallOpen, setWallOpen] = useState(false);
 
@@ -60,13 +61,28 @@ export function PrayerSection({ slug }: { slug: string }) {
         </div>
       </div>
 
-      <SubmitNeedDialog open={formOpen} slug={slug} onClose={() => setFormOpen(false)} />
+      <SubmitNeedDialog
+        open={formOpen}
+        slug={slug}
+        churchName={churchName}
+        onClose={() => setFormOpen(false)}
+      />
       <PublicWallDialog open={wallOpen} slug={slug} onClose={() => setWallOpen(false)} />
     </section>
   );
 }
 
-function SubmitNeedDialog({ open, slug, onClose }: { open: boolean; slug: string; onClose: () => void }) {
+function SubmitNeedDialog({
+  open,
+  slug,
+  churchName,
+  onClose,
+}: {
+  open: boolean;
+  slug: string;
+  churchName?: string | undefined;
+  onClose: () => void;
+}) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -78,6 +94,10 @@ function SubmitNeedDialog({ open, slug, onClose }: { open: boolean; slug: string
   const [urgent, setUrgent] = useState(false);
   // The honeypot. It is hidden from people and filled in by bots.
   const [website, setWebsite] = useState("");
+  // A public form has no account to attach a consent record to, so the box is a
+  // plain acknowledgement: the notice is shown, the tick is required, and the
+  // send button waits for it.
+  const [consented, setConsented] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState<{ quarantined: boolean; note?: string | undefined } | null>(null);
@@ -87,6 +107,7 @@ function SubmitNeedDialog({ open, slug, onClose }: { open: boolean; slug: string
     setDescription("");
     setUrgent(false);
     setSent(null);
+    setConsented(false);
     setError("");
   };
 
@@ -245,13 +266,32 @@ function SubmitNeedDialog({ open, slug, onClose }: { open: boolean; slug: string
                 aria-hidden="true"
               />
 
+              <div className="space-y-2 rounded-md border border-border bg-muted/40 p-3 text-[11px] leading-relaxed text-muted-foreground">
+                <p>{guestPrivacyNotice(churchName ?? "this church")}</p>
+                <label className="flex items-start gap-2 text-foreground">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={consented}
+                    onChange={(event) => setConsented(event.target.checked)}
+                  />
+                  <span>
+                    I have read this and agree to my details being used this way. See the{" "}
+                    <a href="/privacy" target="_blank" rel="noreferrer" className="underline">
+                      privacy notice
+                    </a>
+                    .
+                  </span>
+                </label>
+              </div>
+
               {error ? <p role="alert" className="text-[11px] text-destructive">{error}</p> : null}
             </div>
 
             <DialogFooter>
               <Button variant="ghost" onClick={() => { onClose(); reset(); }}>Cancel</Button>
               <Button
-                disabled={busy || name.trim().length < 2 || title.trim().length < 4 || description.trim().length < 10}
+                disabled={busy || !consented || name.trim().length < 2 || title.trim().length < 4 || description.trim().length < 10}
                 onClick={() => void send()}
               >
                 {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}

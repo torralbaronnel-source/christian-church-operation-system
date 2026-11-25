@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { PageHeader } from "@/components/AppShell";
+import { PrivacySection } from "@/features/privacy/PrivacySection";
 import { useAuth } from "@/lib/auth-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -369,6 +370,8 @@ export function SettingsWorkspace() {
       </section>
 
       <PasswordSecurityCard />
+
+      <PrivacySection />
 
       <div className="flex items-center gap-2">
         <Button

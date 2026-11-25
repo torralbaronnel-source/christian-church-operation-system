@@ -168,7 +168,11 @@ export function ProvisionMemberDialog({
                 <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">
                   Password
                 </dt>
-                <dd className="break-all font-mono text-[11px]">{slip.password}</dd>
+                {/* A person already signing in to another church keeps the password
+                    they know; showing an empty box would look like a broken slip. */}
+                {slip.passwordSet
+                  ? <dd className="break-all font-mono text-[11px]">{slip.password}</dd>
+                  : <dd className="text-[11px]">Unchanged — they keep the password they already use.</dd>}
                 <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Role</dt>
                 <dd className="text-[11px]">{slip.roleName}</dd>
               </dl>

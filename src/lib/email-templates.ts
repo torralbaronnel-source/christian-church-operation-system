@@ -326,8 +326,8 @@ export function buildChurchWelcomeEmail(params: {
 /* ------------------------------------------------------------------ *
  * Church portal requests: received, alert, declined.
  *
- * These three mails are one conversation with a stranger — a pastor who asked
- * for a portal — so they share one shell rather than repeating the same fifteen
+ * These three mails are one conversation with a stranger ï¿½ a pastor who asked
+ * for a portal ï¿½ so they share one shell rather than repeating the same fifteen
  * lines of CSS three times. The wording stays plain: what happens next, and when.
  * ------------------------------------------------------------------ */
 
@@ -370,7 +370,7 @@ function requestEmailShell(params: { heading: string; subheading: string; body: 
 }
 
 export function portalRequestReceivedSubject(churchName: string): string {
-  return `We received your church portal request — ${churchName}`;
+  return `We received your church portal request ï¿½ ${churchName}`;
 }
 
 /** Tells a pastor their application arrived, and what happens next. */
@@ -426,7 +426,7 @@ export function buildPortalRequestAlertEmail(params: {
     subheading: "Developer console &bull; Portal requests",
     body: `<p><strong>${church}</strong> applied for a portal at <strong>${escapeHtml(params.slug)}</strong>.</p>
       <div class="info">
-        <div class="row"><span class="label">Requested by</span><span class="value">${escapeHtml(params.requesterName)} — ${escapeHtml(params.requesterRole)}</span></div>
+        <div class="row"><span class="label">Requested by</span><span class="value">${escapeHtml(params.requesterName)} ï¿½ ${escapeHtml(params.requesterRole)}</span></div>
         <div class="row"><span class="label">Email</span><span class="value">${escapeHtml(params.requesterEmail)}</span></div>
         <div class="row"><span class="label">Phone</span><span class="value">${escapeHtml(params.requesterPhone)}</span></div>
         <div class="row"><span class="label">Location</span><span class="value">${escapeHtml(params.location)}</span></div>
@@ -438,7 +438,7 @@ export function buildPortalRequestAlertEmail(params: {
 }
 
 export function portalRequestDeclinedSubject(churchName: string): string {
-  return `About your church portal request — ${churchName}`;
+  return `About your church portal request ï¿½ ${churchName}`;
 }
 
 /** A decline that says why, so the pastor is not left guessing. */
@@ -459,7 +459,7 @@ export function buildPortalRequestDeclinedEmail(params: {
       <div class="info">
         <div class="row"><span class="label">Reason</span><span class="value">${escapeHtml(params.reason)}</span></div>
       </div>
-      <p>If this looks wrong, or something changes, reply to this message — we would be glad to look again.</p>
+      <p>If this looks wrong, or something changes, reply to this message ï¿½ we would be glad to look again.</p>
       <p style="font-size:12px;color:#64748b;margin-top:22px;">
         You can reach us at <a href="mailto:${support}" style="color:#315eab;">${support}</a>.
       </p>`,
@@ -496,5 +496,90 @@ export function buildPrayerCrisisAlertEmail(params: {
       </div>
       <p>This need is on the pastors-only wall and is never shown publicly.</p>
       <p><a href="${escapeHtml(params.portalUrl)}" class="btn">Open the prayer vault</a></p>`,
+  });
+}
+
+/**
+ * The notice a Data Protection Officer gets when someone declares an incident.
+ *
+ * It is deliberately short on detail: the note, the number of sessions that were
+ * cut, and who pressed the button. The full account belongs in the incident log,
+ * not in an inbox that can be forwarded.
+ */
+export function privacyBreachSubject(churchName: string): string {
+  return `Security incident declared - ${churchName}`;
+}
+
+export function buildPrivacyBreachEmail(params: {
+  churchName: string;
+  note: string;
+  sessionsRevoked: number;
+  officerName: string;
+  reportedBy: string;
+  platformUrl: string;
+}): string {
+  const church = escapeHtml(params.churchName);
+  return requestEmailShell({
+    heading: "A security incident was declared",
+    subheading: `${church} &bull; Data Protection Officer`,
+    body: `<p>${escapeHtml(params.officerName) || "Data Protection Officer"}, an incident was declared for ${church}.</p>
+      <div class="info">
+        <div class="row"><span class="label">What happened</span><span class="value">${escapeHtml(params.note)}</span></div>
+        <div class="row"><span class="label">Sessions signed out</span><span class="value">${params.sessionsRevoked}</span></div>
+        <div class="row"><span class="label">Declared by</span><span class="value">${escapeHtml(params.reportedBy)}</span></div>
+      </div>
+      <p>Under NPC Circular 16-03 the National Privacy Commission must be told within 72 hours if personal data was actually exposed, and the people affected must be told in plain words.</p>
+      <p><a href="${escapeHtml(params.platformUrl)}" class="btn">Open the privacy screen</a></p>`,
+  });
+}
+
+/** Tells the church administrators when a large slice of the roll left the building. */
+export function largeExportSubject(churchName: string, count: number): string {
+  return `Directory export: ${count} member records - ${churchName}`;
+}
+
+export function buildLargeExportEmail(params: {
+  churchName: string;
+  count: number;
+  exportedBy: string;
+  platformUrl: string;
+}): string {
+  const church = escapeHtml(params.churchName);
+  return requestEmailShell({
+    heading: "A large member export was made",
+    subheading: `${church} &bull; privacy notice`,
+    body: `<p>${church} exported ${params.count} member records from the directory.</p>
+      <div class="info">
+        <div class="row"><span class="label">Records exported</span><span class="value">${params.count}</span></div>
+        <div class="row"><span class="label">Exported by</span><span class="value">${escapeHtml(params.exportedBy)}</span></div>
+      </div>
+      <p>This notice is sent because an export of more than 50 records is a large movement of personal data. If you did not expect it, sign out the account that made it and declare an incident on the privacy screen.</p>
+      <p><a href="${escapeHtml(params.platformUrl)}" class="btn">Open the privacy screen</a></p>`,
+  });
+}
+
+/** The receipt a person gets when they ask for a correction or an erasure. */
+export function dataRequestReceivedSubject(churchName: string): string {
+  return `We received your request - ${churchName}`;
+}
+
+export function buildDataRequestReceivedEmail(params: {
+  churchName: string;
+  memberNo: string;
+  requestType: string;
+}): string {
+  const church = escapeHtml(params.churchName);
+  const what =
+    params.requestType === "erasure"
+      ? "erase the personal data held about you"
+      : "correct the details held about you";
+  return requestEmailShell({
+    heading: "Your request was received",
+    subheading: `${church} &bull; Data privacy`,
+    body: `<p>${church} has received your request to ${escapeHtml(what)}.</p>
+      <div class="info">
+        <div class="row"><span class="label">Member number</span><span class="value">${escapeHtml(params.memberNo)}</span></div>
+      </div>
+      <p>A church administrator will review it and act on it. Your member number is kept even if the rest is erased, so the church's records stay consistent.</p>`,
   });
 }

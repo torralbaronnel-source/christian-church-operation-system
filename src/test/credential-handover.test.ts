@@ -63,6 +63,7 @@ describe("credential rules", () => {
       loginUrl: "https://gnccc.example.church/login",
       email: "brother.john@example.com",
       password: "Faith-8392-Praise!",
+      passwordSet: true,
       roleName: "Ushers",
       fullName: "John Doe",
     });
@@ -75,6 +76,23 @@ describe("credential rules", () => {
     expect(text).toContain("change your password");
     // Never a WorkOS link: the whole point is that the member never sees one.
     expect(text).not.toContain("workos.com");
+  });
+
+  it("says the password did not change when a second church adopts a login", () => {
+    // A person on two churches keeps one identity. The second church must not print
+    // a password it never set: that would tell them a false password and lock them
+    // out of both churches at once.
+    const text = credentialSlipText({
+      churchName: "Hope Community Church",
+      loginUrl: "https://hope.example.church/login",
+      email: "brother.john@example.com",
+      password: "",
+      passwordSet: false,
+      roleName: "Guest Preacher",
+      fullName: "John Doe",
+    });
+    expect(text).toContain("keep the one you already use");
+    expect(text).not.toContain("Temporary password:");
   });
 });
 

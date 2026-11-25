@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 import { apiUrl } from "./api-base";
-import type { AuthState, ChurchBrand } from "./auth-directory";
+import type { AuthState, ChurchBrand, Membership } from "./auth-directory";
 import { parsePortalAuthState } from "./auth-directory";
 
 // The session token the server hands back on sign-in. It is kept in
@@ -87,6 +87,20 @@ export const authQuery = queryOptions({
 });
 
 export const churchBrandQuery = (slug: string) => queryOptions({ queryKey: ["church-brand", slug], queryFn: () => authRequest<ChurchBrand>(`churches/${encodeURIComponent(slug)}`), retry: false });
+
+/**
+ * The churches this identity may enter, for the in-portal switcher.
+ *
+ * Read from the rolls by the session's own email, so the list is exactly what the
+ * server would let this person open — the menu cannot offer a church that
+ * `/switch-church` would then refuse.
+ */
+export const myChurchesQuery = queryOptions({
+  queryKey: ["my-churches"],
+  queryFn: () => authRequest<{ activeChurchId: string; memberships: Membership[] }>("my-churches"),
+  staleTime: 60_000,
+  retry: false,
+});
 
 /** The church whose own address this is, or null on the platform's own host. */
 export const domainChurchQuery = queryOptions({

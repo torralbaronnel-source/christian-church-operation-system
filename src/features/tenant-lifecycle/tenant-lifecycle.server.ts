@@ -1,5 +1,6 @@
 import { eq, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
+import { getTurso } from "@/lib/turso.server";
 import { churchAuthSessions, churches } from "@/lib/schema";
 import { listObjects } from "@/lib/storage.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
@@ -8,6 +9,7 @@ import {
   lifecycleRefusal,
   lifecycleSummary,
   purgeConfirmed,
+  tenantDeleteWhere,
   tenantStoragePrefixes,
   tenantTables,
   type TenantLifecycleAction,
@@ -328,13 +330,38 @@ export async function purgeTenant(
   const removedRows = before.reduce((sum, row) => sum + (row.uncounted ? 0 : row.count), 0);
   const platformBefore = await platformSettingsReport(churchId, church.slug);
 
+  // One request, one transaction. The Turso HTTP transport stitches a long
+  // interactive transaction together out of many round trips, and a single
+  // dropped one leaves the delete half done with an error naming whatever
+  // statement happened to be in flight. A batch is sent whole, so it either
+  // lands completely or not at all.
+  const statements: { sql: string; args: string[] }[] = [
+    // A portal request is the platform's record of the application, not the
+    // church's own row, so it stays and only its tenant link is cleared — that
+    // link is a hard foreign key and must not block the purge.
+    {
+      sql: 'UPDATE "church_portal_requests" SET provisioned_church_id = NULL WHERE provisioned_church_id = ?',
+      args: [churchId],
+    },
+  ];
   // Children first, then the tenant row: the reverse of how they were created.
-  await db.transaction(async (tx) => {
-    for (const entry of tenantTables) {
-      await tx.run(sql`DELETE FROM ${sql.raw(`"${entry.table}"`)} WHERE ${tenantWhere(entry.table, entry.key, churchId)}`);
-    }
-    await tx.run(sql`DELETE FROM ${sql.raw('"churches"')} WHERE id = ${churchId}`);
-  });
+  for (const entry of tenantTables) {
+    const { clause, placeholders } = tenantDeleteWhere(entry.table, entry.key);
+    statements.push({
+      sql: `DELETE FROM "${entry.table}" WHERE ${clause}`,
+      args: placeholders === 2 ? [churchId, churchId] : [churchId],
+    });
+  }
+  statements.push({ sql: 'DELETE FROM "churches" WHERE id = ?', args: [churchId] });
+
+  try {
+    await getTurso().batch(statements, "write");
+  } catch (error) {
+    // The reason is reported as it stands: a purge that did not happen must say
+    // why, instead of leaving an operator guessing whether data went missing.
+    const reason = error instanceof Error ? error.message : "The database refused the delete.";
+    throw new Error(`The purge stopped and nothing was deleted. ${reason}`);
+  }
 
   const storage = await purgeTenantStorage(churchId, church.slug);
 

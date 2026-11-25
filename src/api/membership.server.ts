@@ -3,6 +3,11 @@ import { z } from "zod";
 import { requirePortalAccess } from "@/lib/auth-session.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
 import { memberStatuses } from "@/features/membership/membership-directory";
+import {
+  redactMemberForViewer,
+  type RedactCapabilities,
+  type RedactableMember,
+} from "@/features/privacy/privacy-directory";
 import type {
   MemberChange,
   MemberInput,
@@ -65,32 +70,38 @@ const draftSchema = z.object({
   pastoralNotes: z.string().optional(),
 });
 
-/** Pastoral notes are only visible to a reader allowed to see them. */
-async function notesAllowed(churchId: string) {
+/**
+ * What the reader of this church's records may actually see.
+ *
+ * Three separate answers, because the law separates them: a reader may hold the
+ * contact details yet not the birthdays, and the confidential pastoral log is a
+ * third permission again. All three are asked at once — waiting for them in turn
+ * would triple the latency of every member list.
+ */
+async function redactCapabilities(churchId: string): Promise<RedactCapabilities> {
   const identity = await import("@/lib/auth-session.server").then((m) => m.requestIdentity());
-  return (
-    identity.developer ||
-    Boolean(
-      identity.session &&
-      (
-        await effectivePersonAccess(
-          churchId,
-          identity.session.person.id,
-          "membership.pastoral-notes",
-          "read",
-        )
-      ).allowed,
-    )
-  );
+  if (identity.developer) return { contacts: true, demographics: true, pastoral: true };
+  const personId = identity.session?.person.id;
+  if (!personId) return { contacts: false, demographics: false, pastoral: false };
+  const held = async (resource: string, action: "read" | "view-confidential") =>
+    (await effectivePersonAccess(churchId, personId, resource, action)).allowed;
+  const [contacts, demographics, pastoral] = await Promise.all([
+    held("membership", "read"),
+    held("membership", "view-confidential"),
+    held("membership.pastoral-notes", "read"),
+  ]);
+  return { contacts, demographics, pastoral };
 }
 
-/** Blank the confidential column for a reader without the permission. */
+/** Apply the visibility tiers to whatever the member query returned. */
 async function redactResult<T extends MemberRecord | MemberRecord[]>(
   result: MembershipResult<T>,
   churchId: string,
 ): Promise<MembershipResult<T>> {
-  if (!result.ok || (await notesAllowed(churchId))) return result;
-  const redact = (member: MemberRecord) => ({ ...member, pastoralNotes: undefined });
+  if (!result.ok) return result;
+  const capabilities = await redactCapabilities(churchId);
+  const redact = (member: MemberRecord) =>
+    redactMemberForViewer(member as MemberRecord & RedactableMember, capabilities) as MemberRecord;
   return {
     ...result,
     data: (Array.isArray(result.data) ? result.data.map(redact) : redact(result.data)) as T,

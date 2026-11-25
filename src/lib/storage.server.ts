@@ -248,6 +248,68 @@ export function publicObjectUrl(key: string): string {
   return `${publicUrl}/${key.split("/").map(encodeSegment).join("/")}`;
 }
 
+/**
+ * A link to one object that stops working on its own.
+ *
+ * A public address is fine for a profile photo and wrong for a counselling
+ * attachment: anybody who sees the link keeps it forever. This signs the same
+ * object with the bucket key instead, so the address expires after `expiresIn`
+ * seconds even if it is copied, pasted or forwarded.
+ *
+ * Returns null when the worker only holds the bucket binding and no key pair —
+ * in that case the caller streams the file through its own guarded endpoint,
+ * which never hands out an address at all.
+ */
+export async function presignedGetUrl(key: string, expiresIn = 900): Promise<string | null> {
+  if (boundBucket && !hasKeyPair()) return null;
+  const config = storageConfig();
+  const host = new URL(config.endpoint).host;
+  const amzDate = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const scope = `${dateStamp}/auto/s3/aws4_request`;
+  const query: Record<string, string> = {
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": `${config.accessKeyId}/${scope}`,
+    "X-Amz-Date": amzDate,
+    "X-Amz-Expires": String(Math.max(60, Math.min(expiresIn, 604800))),
+    "X-Amz-SignedHeaders": "host",
+  };
+  const canonicalQuery = Object.keys(query)
+    .sort()
+    .map((name) => `${encodeSegment(name)}=${encodeSegment(query[name] ?? "")}`)
+    .join("&");
+  const canonicalRequest = [
+    "GET",
+    canonicalPath(config.bucket, key),
+    canonicalQuery,
+    `host:${host}\n`,
+    "host",
+    "UNSIGNED-PAYLOAD",
+  ].join("\n");
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    scope,
+    await sha256Hex(canonicalRequest),
+  ].join("\n");
+  const signature = [
+    ...(await hmac(await signingKey(config.secretAccessKey, dateStamp, "auto", "s3"), stringToSign)),
+  ]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `${config.endpoint}${canonicalPath(config.bucket, key)}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+}
+
+/** True when the S3 key pair is present, so a presigned link can be made. */
+function hasKeyPair(): boolean {
+  try {
+    storageConfig();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** One stored file, as a listing reports it. */
 export type StoredObject = { key: string; size: number };
 

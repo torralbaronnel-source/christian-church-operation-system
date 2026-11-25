@@ -261,9 +261,20 @@ export async function provisionMemberAccess(
   const existing = found.data.data[0];
 
   let workosUserId: string;
+  // A login that already exists is adopted, never re-passworded by default.
+  //
+  // The identity is global and the church is not: this person may already sign in
+  // to another church with this address. Resetting the password here — which this
+  // path used to do — changed the password their other church gave them, so a
+  // member of two churches lost both logins the moment one church granted access.
+  // Only a password the operator actually typed is applied; otherwise the identity
+  // is reused exactly as it is and the slip says the password did not change.
+  const passwordSet = !existing || Boolean(typed);
   if (existing) {
-    const updated = await updateHeadlessWorkosPassword(existing.id, password);
-    if (!updated.ok) throw new Error(updated.error);
+    if (passwordSet) {
+      const updated = await updateHeadlessWorkosPassword(existing.id, password);
+      if (!updated.ok) throw new Error(updated.error);
+    }
     workosUserId = existing.id;
   } else {
     const created = await createHeadlessWorkosUser({
@@ -353,7 +364,8 @@ export async function provisionMemberAccess(
       churchName: church.name,
       loginUrl: loginUrlFor(church),
       email,
-      password,
+      password: passwordSet ? password : "",
+      passwordSet,
       roleName: await roleName(churchId, roleSlug),
       fullName,
     },
@@ -450,6 +462,8 @@ export async function resetPersonPassword(
     loginUrl: loginUrlFor(church),
     email: person.email,
     password,
+    // This path exists to set a password, so the slip always carries one.
+    passwordSet: true,
     roleName: await roleName(churchId, person.roleSlug),
     fullName: person.fullName,
   };

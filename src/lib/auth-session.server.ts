@@ -3,7 +3,8 @@ import { and, eq, gt } from "drizzle-orm";
 import { getCookie, getRequest } from "@tanstack/react-start/server";
 import { getDb } from "./db.server";
 import { churchAuthSessions, churches, people, platformUsers } from "./schema";
-import { SESSION_SECONDS, sessionClaimsSchema, sameOrigin, tenantMatches, type PlatformTier, type SessionPerson } from "./auth-directory";
+import { SESSION_SECONDS, SELECTION_TICKET_SECONDS, SWITCH_HANDOFF_SECONDS, sessionClaimsSchema, sameOrigin, tenantMatches, type Membership, type PlatformTier, type SessionPerson } from "./auth-directory";
+import { platformDomain } from "./platform-domain";
 import { devCookieName, getDevStaff } from "./dev-access.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
 import { demoChurchId as DEMO_CHURCH_ID } from "./demo-church";
@@ -38,6 +39,141 @@ export async function issueChurchSession(subject: SessionSubject) {
   const db = await getDb();
   await db.insert(churchAuthSessions).values({ id, churchId, personId, workosUserId, expiresAt, isPlatform });
   return token;
+}
+
+/** The church a membership card links to: the free subdomain, or the church's own. */
+function churchDomain(slug: string, customDomain: string | null): string {
+  return customDomain?.trim() || `${slug}.${platformDomain()}`;
+}
+
+/**
+ * Every church one identity may enter.
+ *
+ * The lookup is by email, not by a stored WorkOS id, because a person can be put
+ * on a second church's roll before they ever sign in there — that row has no
+ * identity link yet, and matching on the id alone would hide the church from the
+ * picker and strand the person on one tenant forever.
+ *
+ * Only active people rows on active churches count: a suspended church or a
+ * suspended person is not an invitation to walk in.
+ */
+export async function membershipsFor(workosUserId: string, email: string): Promise<Membership[]> {
+  const address = email.trim().toLowerCase();
+  if (!address) return [];
+  const db = await getDb();
+  const rows = await db
+    .select({
+      personId: people.id,
+      workosUserId: people.workosUserId,
+      roleSlug: people.roleSlug,
+      title: people.title,
+      churchId: churches.id,
+      name: churches.name,
+      slug: churches.slug,
+      logoUrl: churches.logoUrl,
+      customDomain: churches.customDomain,
+    })
+    .from(people)
+    .innerJoin(churches, eq(churches.id, people.churchId))
+    .where(and(eq(people.email, address), eq(people.status, "active"), eq(churches.status, "active")));
+  // A row that never held an identity link adopts the one that just proved the
+  // address, so the next sign-in needs no second guess. A row whose link is still
+  // empty costs one update; a row already pointing here costs nothing.
+  await Promise.all(
+    rows
+      .filter((row) => (row.workosUserId ?? "") !== workosUserId)
+      .map((row) =>
+        db
+          .update(people)
+          .set({ workosUserId })
+          .where(and(eq(people.id, row.personId), eq(people.churchId, row.churchId))),
+      ),
+  );
+  return rows.map((row) => ({
+    churchId: row.churchId,
+    name: row.name,
+    slug: row.slug,
+    roleTitle: row.title?.trim() || prettyRole(row.roleSlug),
+    roleSlug: row.roleSlug,
+    logoUrl: row.logoUrl,
+    domain: churchDomain(row.slug, row.customDomain),
+    isActive: false,
+  }));
+}
+
+/** "senior-pastor" reads as "Senior Pastor" when no title was typed. */
+function prettyRole(slug: string): string {
+  return slug
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ") || "Member";
+}
+
+/**
+ * A short-lived proof that this person signed in, waiting only on a church choice.
+ * It carries no password and grants no access by itself: `/select-church` still
+ * re-reads the roll before any session is issued.
+ */
+export async function issueSelectionTicket(workosUserId: string, email: string) {
+  return new SignJWT({ email: email.trim().toLowerCase(), purpose: "church-selection" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(workosUserId)
+    .setIssuer("ccos")
+    .setAudience("church-selection")
+    .setIssuedAt()
+    .setExpirationTime(Math.floor(Date.now() / 1000) + SELECTION_TICKET_SECONDS)
+    .sign(key());
+}
+
+/** Read a selection ticket, or nothing when it is absent, forged or expired. */
+export async function readSelectionTicket(token: string | null | undefined) {
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, key(), { issuer: "ccos", audience: "church-selection", algorithms: ["HS256"] });
+    if (payload["purpose"] !== "church-selection" || !payload.sub) return null;
+    const email = typeof payload["email"] === "string" ? payload["email"] : "";
+    return email ? { workosUserId: payload.sub, email } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A one-time pass for the moment a signed-in person hops to their other church.
+ *
+ * A session cookie belongs to one host, so the new church's tab cannot inherit it.
+ * This pass is handed over in the address fragment (never sent to a server and
+ * never in a referrer) and is traded for a first-party cookie on the target host.
+ */
+export async function issueSwitchHandoff(params: { workosUserId: string; personId: string; churchId: string }) {
+  return new SignJWT({ personId: params.personId, churchId: params.churchId, purpose: "church-switch" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(params.workosUserId)
+    .setIssuer("ccos")
+    .setAudience("church-switch")
+    .setIssuedAt()
+    .setExpirationTime(Math.floor(Date.now() / 1000) + SWITCH_HANDOFF_SECONDS)
+    .sign(key());
+}
+
+/** Read a switch pass, or nothing when it is absent, forged or expired. */
+export async function readSwitchHandoff(code: string | null | undefined) {
+  if (!code) return null;
+  try {
+    const { payload } = await jwtVerify(code, key(), { issuer: "ccos", audience: "church-switch", algorithms: ["HS256"] });
+    const personId = typeof payload["personId"] === "string" ? payload["personId"] : "";
+    const churchId = typeof payload["churchId"] === "string" ? payload["churchId"] : "";
+    if (payload["purpose"] !== "church-switch" || !payload.sub || !personId || !churchId) return null;
+    return { workosUserId: payload.sub, personId, churchId };
+  } catch {
+    return null;
+  }
+}
+
+/** Issue a session for one person of one church, after the caller has re-read the roll. */
+export async function issuePersonSession(person: typeof people.$inferSelect, workosUserId: string) {
+  return issueChurchSession({ kind: "person", record: { ...person, workosUserId } });
 }
 
 /** The synthetic person a platform owner session presents to the portal. */

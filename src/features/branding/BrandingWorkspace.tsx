@@ -22,15 +22,7 @@ import {
   type ChurchBranding,
 } from "./branding-directory";
 import { getBrandingFn, saveBrandingFn, uploadBrandImageFn } from "./branding.functions";
-
-type Tab = "assets" | "colors" | "styles" | "terms";
-
-const tabs: { id: Tab; label: string }[] = [
-  { id: "assets", label: "Assets" },
-  { id: "colors", label: "Colours" },
-  { id: "styles", label: "Styles" },
-  { id: "terms", label: "Terms" },
-];
+import { brandingSections, type BrandingSectionId } from "@/lib/section-nav";
 
 const fieldClass =
   "h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -41,8 +33,10 @@ const fieldClass =
  * A church admin changes their own logo, colours, sidebar style and wording here.
  * The preview column repaints live from the draft, so nothing is saved blind, and
  * the contrast line says in plain words whether the chosen colours can be read.
+ *
+ * The four areas are picked from the side bar, so the open one arrives as a prop.
  */
-export function BrandingWorkspace() {
+export function BrandingWorkspace({ tab }: { tab: BrandingSectionId }) {
   const auth = useAuth();
   const queryClient = useQueryClient();
   const churchId = auth.authenticated ? auth.user.church.id : undefined;
@@ -53,7 +47,6 @@ export function BrandingWorkspace() {
   const canEdit =
     !auth.authenticated ||
     Boolean(auth.user.permissions["branding"]?.["write"] || auth.user.permissions["settings"]?.["write"]);
-  const [tab, setTab] = useState<Tab>("assets");
   const [draft, setDraft] = useState<BrandingDraft | undefined>(undefined);
   const [saved, setSaved] = useState<ChurchBranding | undefined>(undefined);
   const [status, setStatus] = useState<"loading" | "ready" | "saving">("loading");
@@ -152,20 +145,9 @@ export function BrandingWorkspace() {
 
       <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
         <section className="rounded-lg border border-border bg-card">
-          <div className="flex flex-wrap gap-1 border-b border-border px-3 py-2">
-            {tabs.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                onClick={() => setTab(entry.id)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                  tab === entry.id ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted"
-                }`}
-              >
-                {entry.label}
-              </button>
-            ))}
-          </div>
+          <p className="border-b border-border px-4 py-2 text-[11px] font-semibold text-foreground">
+            {brandingSections.find((entry) => entry.id === tab)?.label ?? "Assets"}
+          </p>
 
           <fieldset disabled={!canEdit} className="m-0 min-w-0 space-y-3 border-0 px-4 py-3">
             {tab === "assets" && (

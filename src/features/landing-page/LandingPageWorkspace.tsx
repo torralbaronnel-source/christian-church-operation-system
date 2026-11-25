@@ -12,6 +12,7 @@ import {
   type LandingService,
 } from "./landing-page-directory";
 import { getLandingPageFn, saveLandingPageFn } from "./landing-page.functions";
+import { landingPageSections, type LandingPageSectionId } from "@/lib/section-nav";
 
 // The Landing Page Studio: the church admin's own editor for the public
 // website visitors see on the church's address. Every field here is public,
@@ -21,24 +22,19 @@ import { getLandingPageFn, saveLandingPageFn } from "./landing-page.functions";
 // The demo church keeps its page on this device only: it never calls the
 // database, so a demo edit cannot land on a real church.
 
-const tabs = [
-  { id: "hero", label: "Hero & identity" },
-  { id: "services", label: "Service times" },
-  { id: "announcements", label: "Announcements" },
-  { id: "pastor", label: "Pastoral welcome" },
-  { id: "giving", label: "Online giving" },
-  { id: "contact", label: "Campus & contact" },
-] as const;
-
-type TabId = (typeof tabs)[number]["id"];
-
 const demoKey = "ccos_demo_landing_page";
 
-export function LandingPageWorkspace() {
+/**
+ * The editor for the church's public page.
+ *
+ * The six parts are chosen from the side bar, so the open one arrives as a prop
+ * and lives in the address; the page itself keeps its whole width for the form
+ * and the live preview.
+ */
+export function LandingPageWorkspace({ tab }: { tab: LandingPageSectionId }) {
   const { churchId, churches } = useActiveChurch();
   const auth = useAuth();
   const [page, setPage] = useState<ChurchLandingPageData | null>(null);
-  const [tab, setTab] = useState<TabId>("hero");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string>();
@@ -123,23 +119,10 @@ export function LandingPageWorkspace() {
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1 border-b border-border pb-1">
-          {tabs.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              onClick={() => setTab(entry.id)}
-              className={
-                tab === entry.id
-                  ? "rounded-md border-b-2 border-primary px-2.5 py-1 text-[11px] font-semibold text-foreground"
-                  : "rounded-md border-b-2 border-transparent px-2.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
-              }
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-1.5">
+        <p className="text-[11px] font-semibold text-foreground">
+          {landingPageSections.find((entry) => entry.id === tab)?.label ?? "Hero & identity"}
+        </p>
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <input

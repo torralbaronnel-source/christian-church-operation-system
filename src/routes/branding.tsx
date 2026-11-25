@@ -1,7 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { BrandingWorkspace } from "@/features/branding/BrandingWorkspace";
+import { brandingSectionIds } from "@/lib/section-nav";
+
+// The four appearance areas are picked from the side bar, so the open one is
+// kept in the address and a shared link opens the same area.
+const searchSchema = z.object({
+  tab: z.enum(brandingSectionIds).optional().catch(undefined),
+});
 
 export const Route = createFileRoute("/branding")({
+  validateSearch: searchSchema,
   head: () => ({
     meta: [
       { title: "Church branding — Church OS" },
@@ -19,5 +28,7 @@ export const Route = createFileRoute("/branding")({
 });
 
 function Page() {
-  return <BrandingWorkspace />;
+  const { tab = "assets" } = Route.useSearch();
+
+  return <BrandingWorkspace tab={tab} />;
 }

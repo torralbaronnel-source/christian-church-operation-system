@@ -1303,3 +1303,162 @@ export type EventCheckinRow = typeof eventCheckins.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
 export type RoleRow = typeof roles.$inferSelect;
 export type AccountProfileRow = typeof accountProfiles.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Data privacy (RA 10173)
+//
+// A church is the personal information controller and CCOS is only its
+// processor, so the platform has to keep three proofs: what a person agreed to,
+// who looked at their sensitive records, and what they asked us to correct or
+// erase. None of it is derived — every row here is written when the event
+// happens, because a consent nobody recorded is a consent that cannot be shown.
+// ---------------------------------------------------------------------------
+
+/**
+ * One agreement, as it was made.
+ *
+ * A row is never edited into a different agreement: revoking sets `revokedAt`
+ * and the next consent is a new row, so the history stays as it happened. The
+ * three toggles are the choices a member makes separately, because agreeing to
+ * be in the directory is not the same as agreeing to appear in a video.
+ */
+export const memberConsentRecords = sqliteTable(
+  "member_consent_records",
+  {
+    id: text("id").primaryKey(), // cst_<church>_<uuid>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    // The roll row and the portal row are both optional: a visitor may consent
+    // to a QR check-in before any member record exists for them.
+    memberId: text("member_id").references(() => churchMembers.id, { onDelete: "cascade" }),
+    personId: text("person_id").references(() => people.id, { onDelete: "set null" }),
+    // membership_onboarding | qr_checkin | media_release | prayer_wall | directory_listing
+    consentType: text("consent_type").notNull(),
+    version: text("version").notNull().default("2026.1"),
+    granted: integer("granted", { mode: "boolean" }).notNull().default(true),
+    allowDirectoryListing: integer("allow_directory_listing", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    allowMediaRelease: integer("allow_media_release", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    allowBroadcastSms: integer("allow_broadcast_sms", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    // web_portal | kiosk | paper_signed | admin_entry
+    capturedVia: text("captured_via").notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    witnessedByAdminId: text("witnessed_by_admin_id"),
+    grantedAt: text("granted_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+    revokedAt: text("revoked_at"),
+  },
+  (table) => [
+    index("consent_church_member_idx").on(table.churchId, table.memberId),
+    index("consent_type_idx").on(table.churchId, table.consentType),
+  ],
+);
+
+/**
+ * A read of sensitive records, kept for the same reason a ledger is kept.
+ *
+ * `audit_logs` already records changes; this table records looking, because the
+ * law gives a person the right to ask who saw their file. `justification` is
+ * what the reader typed when the record is confidential — asking for a reason is
+ * what stops a curious browse.
+ */
+export const dataAccessLogs = sqliteTable(
+  "data_access_logs",
+  {
+    id: text("id").primaryKey(), // acc_<church>_<uuid>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    actorEmail: text("actor_email").notNull(),
+    actorRole: text("actor_role").notNull(),
+    // read_pastoral | export_directory | export_member | view_finance | generate_qr | erase_member
+    action: text("action").notNull(),
+    // church_members | pastoral_notes | offering_batches | member_export
+    resource: text("resource").notNull(),
+    targetEntityId: text("target_entity_id"),
+    targetMemberNo: text("target_member_no"),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    justification: text("justification"),
+    timestamp: text("timestamp")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (table) => [
+    index("access_logs_church_idx").on(table.churchId, table.timestamp),
+    index("access_logs_actor_idx").on(table.actorEmail, table.action),
+  ],
+);
+
+/**
+ * A person asking the church to correct or erase what it holds about them.
+ *
+ * The request is a row, not an email, so nothing is lost in an inbox and the
+ * decision carries a name and a date. Erasure is worked through this queue and
+ * never by deleting the roll row: the permanent member number has to survive so
+ * the numbering series stays honest.
+ */
+export const memberDataRequests = sqliteTable(
+  "member_data_requests",
+  {
+    id: text("id").primaryKey(), // dpr_<church>_<uuid>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    memberId: text("member_id").references(() => churchMembers.id, { onDelete: "set null" }),
+    memberNo: text("member_no"),
+    // correction | erasure
+    requestType: text("request_type").notNull(),
+    requestedByEmail: text("requested_by_email").notNull(),
+    // The change the person asked for, as field/value pairs.
+    details: text("details"),
+    reason: text("reason"),
+    // pending | approved | rejected | completed
+    status: text("status").notNull().default("pending"),
+    decidedBy: text("decided_by"),
+    decidedAt: text("decided_at"),
+    decisionNote: text("decision_note"),
+    completedAt: text("completed_at"),
+    ...timestamps,
+  },
+  (table) => [
+    index("data_requests_church_idx").on(table.churchId, table.status),
+    index("data_requests_member_idx").on(table.churchId, table.memberId),
+  ],
+);
+
+export type MemberConsentRow = typeof memberConsentRecords.$inferSelect;
+export type DataAccessLogRow = typeof dataAccessLogs.$inferSelect;
+export type MemberDataRequestRow = typeof memberDataRequests.$inferSelect;
+
+/**
+ * The church's Data Protection Officer, and what the church has published.
+ *
+ * One row per church: the NPC expects a named person to be reachable when
+ * something goes wrong, and an unnamed officer is the same as none. The row also
+ * holds the incident log, because a breach record has to outlive the email that
+ * announced it.
+ */
+export const churchPrivacySettings = sqliteTable("church_privacy_settings", {
+  churchId: text("church_id")
+    .primaryKey()
+    .references(() => churches.id, { onDelete: "cascade" }),
+  dpoName: text("dpo_name"),
+  dpoEmail: text("dpo_email"),
+  dpoPhone: text("dpo_phone"),
+  // Where the church keeps its privacy manual, if it has written one.
+  privacyManualUrl: text("privacy_manual_url"),
+  // A running note of incidents, as JSON: what happened and what was decided.
+  incidentLog: text("incident_log"),
+  ...timestamps,
+});
+
+export type ChurchPrivacySettingsRow = typeof churchPrivacySettings.$inferSelect;

@@ -71,6 +71,11 @@ export const tenantSharedTables: SharedTable[] = [
     reason:
       "An older layer above churches that no church row links to. A church has no org_id, so there is nothing here to purge.",
   },
+  {
+    table: "church_portal_requests",
+    reason:
+      "An application from a church leader belongs to the platform, not to the church: a purge keeps the application and clears only its link to the tenant, so the record of how that church arrived survives the church itself.",
+  },
 ];
 
 /**
@@ -84,6 +89,9 @@ export const tenantTables: TenantTable[] = [
   { table: "support_ticket_messages", key: "churchId", tier: "web", label: "support replies" },
   { table: "support_tickets", key: "churchId", tier: "web", label: "support tickets" },
   { table: "church_landing_pages", key: "churchId", tier: "web", label: "landing pages" },
+  // Prayer responses point at a request, so they go first.
+  { table: "prayer_interactions", key: "churchId", tier: "congregation", label: "prayer responses" },
+  { table: "prayer_requests", key: "churchId", tier: "congregation", label: "prayer requests" },
   { table: "event_checkins", key: "churchId", tier: "operations", label: "attendance records" },
   { table: "church_events", key: "churchId", tier: "operations", label: "events" },
   { table: "finance_transactions", key: "churchId", tier: "finance", label: "ledger entries" },
@@ -111,6 +119,20 @@ export const tenantTables: TenantTable[] = [
   { table: "church_admins", key: "churchId", tier: "identity", label: "administrators" },
   { table: "audit_logs", key: "churchId", tier: "web", label: "audit entries" },
 ];
+
+/**
+ * The WHERE clause a purge uses for one table, with `?` placeholders.
+ *
+ * The clause is a constant per table and the church id always travels as a
+ * bound value, so no request can ever shape the SQL.
+ */
+export function tenantDeleteWhere(table: string, key: TenantTableKey): { clause: string; placeholders: number } {
+  if (key === "profileId") return { clause: `"${table}".id LIKE ?`, placeholders: 1 };
+  if (key === "churchOrTarget") {
+    return { clause: `("${table}".church_id = ? OR "${table}".to_church_id = ?)`, placeholders: 2 };
+  }
+  return { clause: `"${table}".church_id = ?`, placeholders: 1 };
+}
 
 /** The folders a tenant's files live in. Empty folders simply return nothing. */
 export function tenantStoragePrefixes(churchId: string, slug: string): string[] {

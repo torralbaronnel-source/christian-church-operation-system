@@ -9,6 +9,7 @@ import {
   lifecycleSummary,
   purgeConfirmationPhrase,
   purgeConfirmed,
+  tenantDeleteWhere,
   tenantSharedTables,
   tenantStoragePrefixes,
   tenantTables,
@@ -57,6 +58,34 @@ describe("tenant bundle inventory", () => {
   it("looks for a member transfer on both sides of the move", () => {
     const transfers = tenantTables.find((entry) => entry.table === "member_transfers");
     expect(transfers?.key).toBe("churchOrTarget");
+  });
+
+  it("deletes prayer responses before the requests they answer", () => {
+    const names = tenantTables.map((entry) => entry.table);
+    expect(names).toContain("prayer_requests");
+    expect(names.indexOf("prayer_interactions")).toBeLessThan(names.indexOf("prayer_requests"));
+    for (const table of ["prayer_requests", "prayer_interactions"]) {
+      expect(tenantTables.find((entry) => entry.table === table)?.key).toBe("churchId");
+    }
+  });
+
+  it("keeps the application a church arrived through, and says what is left to clear", () => {
+    const names = tenantTables.map((entry) => entry.table);
+    // The application is the platform's record, not the church's own row.
+    expect(names).not.toContain("church_portal_requests");
+    const shared = tenantSharedTables.find((entry) => entry.table === "church_portal_requests");
+    expect(shared?.reason).toContain("link");
+  });
+
+  it("binds the church id instead of splicing it into the delete", () => {
+    for (const entry of tenantTables) {
+      const { clause, placeholders } = tenantDeleteWhere(entry.table, entry.key);
+      // Every value position is a placeholder, so no id can ever shape the SQL.
+      expect(clause.split("?").length - 1).toBe(placeholders);
+      expect(clause).toContain(entry.key === "profileId" ? ".id LIKE" : ".church_id =");
+    }
+    // A transfer is found on both sides of the move, so it needs both bounds.
+    expect(tenantDeleteWhere("member_transfers", "churchOrTarget").placeholders).toBe(2);
   });
 
   it("counts the sign-in attempt counters, which now name their church", () => {

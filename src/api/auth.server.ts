@@ -5,10 +5,11 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churchAuthSessions, churchAuthThrottle, churches, people, platformUsers } from "@/lib/schema";
-import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, parseTerminology, sameOrigin, sameSiteRequest, type AuthState, type ChurchBrand, type ChurchTerminology } from "@/lib/auth-directory";
+import { loginSchema, selectChurchSchema, switchChurchSchema, redeemHandoffSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, parseTerminology, sameOrigin, sameSiteRequest, type AuthState, type ChurchBrand, type ChurchTerminology } from "@/lib/auth-directory";
 import { churchClosedMessage, type ChurchStatus } from "@/lib/church-directory";
 import { authenticatePassword, updateWorkosUserProfile } from "@/lib/workos.server";
-import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles, resolveIdentity, sessionCookieName, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
+import { issueChurchSession, issuePersonSession, issueSelectionTicket, issueSwitchHandoff, membershipsFor, platformProfile, platformRoleLabels, platformRoles, readSelectionTicket, readSwitchHandoff, resolveIdentity, sessionCookieName, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
+import { platformDomain } from "@/lib/platform-domain";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 import { platformOwnerMatrix } from "@/features/permissions/permissions-directory";
 import { writeAudit } from "@/features/audit-log/audit.server";
@@ -47,6 +48,32 @@ authApi.onError((error, c) => {
   return c.json({ error: "Sign-in is temporarily unavailable. Please try again." }, 503);
 });
 const generic = "Invalid email, password, or church access.";
+
+/** The church a request's own address names, or null on the platform's own host. */
+async function churchIdForHost(host: ReturnType<typeof extractHost>) {
+  if (!host.customDomain && !host.subdomainSlug) return null;
+  const db = await getDb();
+  const [row] = host.customDomain
+    ? await db.select({ id: churches.id }).from(churches).where(and(eq(churches.customDomain, host.customDomain), eq(churches.status, "active")))
+    : await db.select({ id: churches.id }).from(churches).where(and(eq(churches.slug, host.subdomainSlug ?? ""), eq(churches.status, "active")));
+  return row?.id ?? null;
+}
+
+/** The address a church's own portal lives on. */
+function churchPortalUrl(slug: string, customDomain: string | null) {
+  return `https://${customDomain?.trim() || `${slug}.${platformDomain()}`}`;
+}
+
+/**
+ * The page a switch pass is claimed on.
+ *
+ * The pass rides in the address fragment, which no server ever receives and no
+ * referrer ever carries, and the receiving page trades it for a first-party
+ * cookie on the church's own address.
+ */
+function switchLandingUrl(slug: string, customDomain: string | null, code: string) {
+  return `${churchPortalUrl(slug, customDomain)}/login#switch=${encodeURIComponent(code)}`;
+}
 
 /**
  * Cookie flags for a session.
@@ -123,14 +150,58 @@ authApi.post("/login", async c => {
   if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
   const parsed = loginSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Enter your email and password." }, 400);
-  const { churchId, email, password } = parsed.data;
+  const { email, password } = parsed.data;
+  const db = await getDb();
+  // A church's own address names its church. On the platform's own address the
+  // form may name one, or name none and let the identity's own rolls answer —
+  // which is what lets one person with two churches sign in once.
+  const host = extractHost({ forwardedHost: c.req.header("x-forwarded-host"), host: c.req.header("host"), url: c.req.url });
+  const churchId = parsed.data.churchId ?? (await churchIdForHost(host)) ?? "";
   const throttleId = await digest(`${churchId}|${email}`);
   const ipId = await digest(`ip|${c.req.header("CF-Connecting-IP") ?? "local"}`);
   if (await limited(throttleId) || await limited(ipId)) return c.json({ error: "Too many attempts. Try again in 15 minutes." }, 429);
   // The per-church counter names its church; the IP counter is platform-wide, so
   // it stays unowned and no tenant purge ever removes it.
-  await failed(throttleId, churchId); await failed(ipId, null);
-  const db = await getDb();
+  await failed(throttleId, churchId || null); await failed(ipId, null);
+  const result = await authenticatePassword(email, password);
+  const user = result.ok ? result.data.user : null;
+  // A correct password is the credential, so the verification flag never refuses one:
+  // an identity the church created headlessly is deliberately never mailed a
+  // confirmation link, which leaves `email_verified` false on a good account. That
+  // flag used to lock a real admin out of her own church with the right password.
+  if (!user || user.email.toLowerCase() !== email) return c.json({ error: generic }, 401);
+  if (user.email_verified !== true) await updateWorkosUserProfile(user.id, {}).catch(() => undefined);
+
+  // No church named: answer which churches this identity may enter.
+  //
+  // One membership signs straight in, which is the common case and keeps the old
+  // one-step flow. Two or more hand back a short-lived ticket instead of a session,
+  // because a session has to belong to exactly one church; the picker trades it for
+  // one through `/select-church`, which re-reads the roll before trusting it.
+  if (!churchId) {
+    const memberships = await membershipsFor(user.id, email);
+    if (memberships.length === 0) return c.json({ error: generic }, 401);
+    if (memberships.length > 1) {
+      const ticket = await issueSelectionTicket(user.id, email);
+      await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, throttleId));
+      await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, ipId));
+      return c.json({ status: "requires_selection", ticket, churches: memberships });
+    }
+    const only = memberships[0]!;
+    const [person] = await db.select().from(people).where(and(eq(people.churchId, only.churchId), eq(people.email, email), eq(people.status, "active")));
+    const [onlyChurch] = await db.select().from(churches).where(and(eq(churches.id, only.churchId), eq(churches.status, "active")));
+    if (!person || !onlyChurch) return c.json({ error: generic }, 401);
+    if ((person.workosUserId ?? "") !== user.id) {
+      await db.update(people).set({ workosUserId: user.id }).where(and(eq(people.id, person.id), eq(people.churchId, only.churchId)));
+    }
+    const token = await issuePersonSession(person, user.id);
+    setCookie(c, sessionCookieName, token, { ...cookieOptions(c), maxAge: SESSION_SECONDS });
+    await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, throttleId));
+    await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, ipId));
+    await writeAudit({ actor: person.id, action: "create", entity: "auth_session", entityId: person.id, churchId: only.churchId, summary: `${person.fullName} signed in` }).catch(() => undefined);
+    return c.json({ ok: true, token });
+  }
+
   const [church] = await db.select().from(churches).where(eq(churches.id, churchId));
   if (!church) return c.json({ error: generic }, 401);
   // A suspended or archived church is shut on purpose, so it says why instead of
@@ -145,14 +216,6 @@ authApi.post("/login", async c => {
   const [operator] = person
     ? []
     : await db.select().from(platformUsers).where(and(eq(platformUsers.email, email), eq(platformUsers.status, "active"), eq(platformUsers.platformRole, "owner")));
-  const result = await authenticatePassword(email, password);
-  const user = result.ok ? result.data.user : null;
-  // A correct password is the credential, so the verification flag never refuses one:
-  // an identity the church created headlessly is deliberately never mailed a
-  // confirmation link, which leaves `email_verified` false on a good account. That
-  // flag used to lock a real admin out of her own church with the right password.
-  if (!user || user.email.toLowerCase() !== email) return c.json({ error: generic }, 401);
-  if (user.email_verified !== true) await updateWorkosUserProfile(user.id, {}).catch(() => undefined);
   if (!person && !operator) return c.json({ error: generic }, 401);
   // A link that drifted to an older identity for the same address used to refuse a
   // correct password for good. The row adopts the identity that really signed in.
@@ -191,6 +254,116 @@ authApi.post("/login", async c => {
   // The token is returned as well as set as a cookie: a blocked cookie in an
   // embedded preview still leaves the client a usable session.
   return c.json({ ok: true, token: sessionToken });
+});
+
+/**
+ * GET /api/auth/my-churches — every church this signed-in identity may enter.
+ *
+ * This powers the switcher. It reads the rolls by the session's own email, so a
+ * church is listed only when that church really holds an active seat for them.
+ * A platform operator gets an empty list on purpose: their authority is above
+ * every tenant and is exercised in the console, not by hopping between portals.
+ */
+authApi.get("/my-churches", async c => {
+  const session = await verifyChurchSession(sessionTokenFrom(c.req.raw));
+  if (!session) return c.json({ error: "Sign in required." }, 401);
+  if (session.isPlatform) return c.json({ activeChurchId: session.church.id, memberships: [] });
+  const memberships = await membershipsFor(session.claims.sub, session.person.email);
+  return c.json({
+    activeChurchId: session.church.id,
+    memberships: memberships.map(row => ({ ...row, isActive: row.churchId === session.church.id })),
+  });
+});
+
+/**
+ * POST /api/auth/select-church — finish a universal sign-in by choosing a church.
+ *
+ * The ticket proves only that this person signed in a few minutes ago; it grants
+ * nothing. The roll is re-read here, so a seat that was removed in the meantime
+ * cannot be entered on the strength of an old ticket. No session is written on
+ * this host: the chosen church gets its own session on its own address, claimed
+ * through a switch pass, because a cookie belongs to one host.
+ */
+authApi.post("/select-church", async c => {
+  if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
+  const parsed = selectChurchSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Choose the church you want to open." }, 400);
+  const ticket = await readSelectionTicket(parsed.data.ticket);
+  if (!ticket) return c.json({ error: "That sign-in expired. Enter your email and password again." }, 401);
+  const db = await getDb();
+  const [person] = await db.select().from(people).where(and(eq(people.churchId, parsed.data.churchId), eq(people.email, ticket.email), eq(people.status, "active")));
+  if (!person) return c.json({ error: generic }, 401);
+  const [church] = await db.select().from(churches).where(and(eq(churches.id, parsed.data.churchId), eq(churches.status, "active")));
+  if (!church) return c.json({ error: generic }, 401);
+  if ((person.workosUserId ?? "") !== ticket.workosUserId) {
+    await db.update(people).set({ workosUserId: ticket.workosUserId }).where(and(eq(people.id, person.id), eq(people.churchId, church.id)));
+  }
+  const code = await issueSwitchHandoff({ workosUserId: ticket.workosUserId, personId: person.id, churchId: church.id });
+  await writeAudit({ actor: person.id, action: "create", entity: "auth_session", entityId: person.id, churchId: church.id, summary: `${person.fullName} chose ${church.name} at sign-in` }).catch(() => undefined);
+  return c.json({ status: "authenticated", redirectUrl: switchLandingUrl(church.slug, church.customDomain, code) });
+});
+
+/**
+ * POST /api/auth/switch-church — hop to another church without signing in again.
+ *
+ * The password was proved once; what is proved again is the seat, because that is
+ * what may have changed. The answer is a pass for the other church's own address,
+ * never a session here: a session for Church B minted on Church A's host would be
+ * a cookie that Church B's address never receives, and worse, a sign that a tenant
+ * boundary could be crossed from the wrong side.
+ */
+authApi.post("/switch-church", async c => {
+  if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
+  const parsed = switchChurchSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "Choose the church you want to open." }, 400);
+  const session = await verifyChurchSession(sessionTokenFrom(c.req.raw));
+  if (!session) return c.json({ error: "Sign in required." }, 401);
+  if (session.isPlatform) return c.json({ error: "The developer console is not a church session. Open the church's own address." }, 403);
+  if (parsed.data.targetChurchId === session.church.id) return c.json({ ok: true, alreadyThere: true, targetUrl: null });
+  const db = await getDb();
+  const [person] = await db.select().from(people).where(and(eq(people.churchId, parsed.data.targetChurchId), eq(people.email, session.person.email), eq(people.status, "active")));
+  if (!person) return c.json({ error: "You do not hold a seat in that church." }, 403);
+  const [church] = await db.select().from(churches).where(and(eq(churches.id, parsed.data.targetChurchId), eq(churches.status, "active")));
+  if (!church) return c.json({ error: "You do not hold a seat in that church." }, 403);
+  if ((person.workosUserId ?? "") !== session.claims.sub) {
+    await db.update(people).set({ workosUserId: session.claims.sub }).where(and(eq(people.id, person.id), eq(people.churchId, church.id)));
+  }
+  const code = await issueSwitchHandoff({ workosUserId: session.claims.sub, personId: person.id, churchId: church.id });
+  await writeAudit({ actor: session.person.id, action: "update", entity: "auth_session", entityId: session.person.id, churchId: session.church.id, summary: `${session.person.fullName} switched to ${church.name}` }).catch(() => undefined);
+  return c.json({ ok: true, targetUrl: switchLandingUrl(church.slug, church.customDomain, code) });
+});
+
+/**
+ * POST /api/auth/switch-redeem — claim a switch pass on the church's own address.
+ *
+ * Runs on the target church's host, so the cookie it writes is first-party there.
+ * The pass is short-lived, and everything it names is read again: a person or
+ * church suspended in the meantime gets nothing. The pass must also be presented
+ * on the address it was made for, so one church's tab cannot mint a session that
+ * belongs to another.
+ */
+authApi.post("/switch-redeem", async c => {
+  if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
+  const parsed = redeemHandoffSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "That church switch expired. Sign in again." }, 401);
+  const pass = await readSwitchHandoff(parsed.data.code);
+  if (!pass) return c.json({ error: "That church switch expired. Sign in again." }, 401);
+  const db = await getDb();
+  const [person] = await db.select().from(people).where(and(eq(people.id, pass.personId), eq(people.churchId, pass.churchId), eq(people.status, "active")));
+  const [church] = await db.select().from(churches).where(and(eq(churches.id, pass.churchId), eq(churches.status, "active")));
+  if (!person || !church) return c.json({ error: "That church switch expired. Sign in again." }, 401);
+  const host = extractHost({ forwardedHost: c.req.header("x-forwarded-host"), host: c.req.header("host"), url: c.req.url });
+  if (host.customDomain || host.subdomainSlug) {
+    const hostChurchId = await churchIdForHost(host);
+    if (!hostChurchId || hostChurchId !== church.id) return c.json({ error: "That pass belongs to another church." }, 403);
+  }
+  if ((person.workosUserId ?? "") !== pass.workosUserId) {
+    await db.update(people).set({ workosUserId: pass.workosUserId }).where(and(eq(people.id, person.id), eq(people.churchId, church.id)));
+  }
+  const token = await issuePersonSession({ ...person, workosUserId: pass.workosUserId }, pass.workosUserId);
+  setCookie(c, sessionCookieName, token, { ...cookieOptions(c), maxAge: SESSION_SECONDS });
+  await writeAudit({ actor: person.id, action: "create", entity: "auth_session", entityId: person.id, churchId: church.id, summary: `${person.fullName} entered ${church.name} by switching church` }).catch(() => undefined);
+  return c.json({ ok: true, token });
 });
 
 /**

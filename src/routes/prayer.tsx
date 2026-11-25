@@ -80,7 +80,6 @@ const tabMeta: Record<PrayerTab, { label: string; icon: typeof Flame }> = {
 function Page() {
   const active = useActiveChurch();
   const { tab = "public" } = Route.useSearch();
-  const navigate = Route.useNavigate();
   const [walls, setWalls] = useState<Record<PrayerTab, Wall>>({
     public: { rows: [] },
     intercessory: { rows: [] },
@@ -150,29 +149,15 @@ function Page() {
         subtitle="Three walls, one church. A need sent to the pastors never appears on the public wall."
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        {prayerTabs.map((which) => {
-          const meta = tabMeta[which];
-          const Icon = meta.icon;
-          const on = which === tab;
-          return (
-            <button
-              key={which}
-              type="button"
-              onClick={() => void navigate({ search: { tab: which } })}
-              aria-current={on ? "page" : undefined}
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {meta.label}
-              <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${on ? "bg-primary-foreground/20" : "bg-muted"}`}>
-                {walls[which].error ? "–" : counts[which]}
-              </span>
-            </button>
-          );
-        })}
+      {/* The three walls are picked from the side bar, so this row only carries
+          the wall's own name and the actions that belong to it. */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+          {tabMeta[tab].label}
+          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            {walls[tab].error ? "–" : counts[tab]}
+          </span>
+        </p>
         <span className="ml-auto flex items-center gap-2">
           {tab !== "public" ? (
             <Button size="sm" variant="outline" onClick={() => void openSheet()}>
@@ -238,7 +223,7 @@ function Page() {
         busy={sheet.busy}
         text={sheet.text}
         error={sheet.error}
-        onClose={() => setSheet({ open: true, text: "", error: "", busy: false })}
+        onClose={() => setSheet({ open: false, text: "", error: "", busy: false })}
       />
     </>
   );

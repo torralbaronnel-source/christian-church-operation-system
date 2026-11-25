@@ -47,7 +47,7 @@ export function ChurchLanding({ provided }: { provided?: ChurchBrand | null }) {
         <VisitCard church={church} />
       </section>
       {/* A need can be sent from here without an account, and the sender picks the wall. */}
-      <PrayerSection slug={church.slug} />
+      <PrayerSection slug={church.slug} churchName={church.name} />
       <section className="border-t border-border bg-card">
         <div className="mx-auto max-w-5xl px-6 py-10 text-center">
           <p className="text-sm text-muted-foreground">Already part of the team? Update your profile and services in the members&apos; portal.</p>
