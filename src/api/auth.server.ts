@@ -40,7 +40,12 @@ async function claimsOf(c: { req: { header: (name: string) => string | undefined
 }
 
 authApi.use("/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
-authApi.onError((_error, c) => c.json({ error: "Sign-in is temporarily unavailable. Please try again." }, 503));
+authApi.onError((error, c) => {
+  // A silent 503 hides the real fault from the Cloudflare log, which is how a
+  // crashing cookie helper reached visitors as "try again" with no trace.
+  console.error("[authApi]", error);
+  return c.json({ error: "Sign-in is temporarily unavailable. Please try again." }, 503);
+});
 const generic = "Invalid email, password, or church access.";
 
 /**
@@ -57,7 +62,11 @@ const generic = "Invalid email, password, or church access.";
 function cookieOptions(c: { req: { url: string; header: (name: string) => string | undefined } }) {
   const isHttps = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim() === "https" || new URL(c.req.url).protocol === "https:";
   if (!isHttps) return { httpOnly: true, secure: false, sameSite: "Lax" as const, path: "/" };
-  if (sameSiteRequest(c.req.url, c.req.header)) return { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "/" };
+  // Hono's `header()` reads `this.raw`, so it has to keep its request. Handing the
+  // bare method over loses `this` and throws "undefined is not an object", which
+  // crashed every successful sign-in and every sign-out at the moment the cookie
+  // was written. Wrap it so the call stays attached.
+  if (sameSiteRequest(c.req.url, (name) => c.req.header(name))) return { httpOnly: true, secure: true, sameSite: "Lax" as const, path: "/" };
   // `Partitioned` (CHIPS) keeps a third-party cookie usable when the browser
   // isolates it per top-level site, which is what an embedded preview does.
   // It is only valid next to `Secure`, so it rides with https.
