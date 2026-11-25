@@ -1,6 +1,6 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, and, eq } from "drizzle-orm";
 import { getDb } from "./db.server";
-import { churchAdmins, churches } from "./schema";
+import { churchAdmins, churches, people } from "./schema";
 import {
   DEFAULT_ACCENT_COLOR,
   DEFAULT_PRIMARY_COLOR,
@@ -9,14 +9,19 @@ import {
   formatChurchId,
   normalizeSlug,
   parseServiceTimes,
+  slugVerdict,
+  subdomainFor,
   type ChurchAdminRecord,
   type ChurchRecord,
   type ChurchStatus,
   type ServiceTime,
 } from "./church-directory";
 import { createWorkosOrganization, inviteAdmin } from "./workos.server";
+import { skippedStep, stepsWarning, type ProvisionStep } from "./provisioning-steps";
+import { seedTenantFinance, sendChurchWelcomeEmail } from "./tenant-provisioning.server";
 import { saveChurchDomain } from "./church-domains.server";
 import { provisionDefaultRoles } from "@/features/permissions/default-roles.server";
+import { formatPersonId } from "@/features/people/people-directory";
 
 // Server-only database work for the platform `/dev` portal.
 // The `churches` table is the single source of truth: the page reads rows from
@@ -58,7 +63,7 @@ export type ChurchChange = {
 };
 
 export type ChurchResult =
-  | { ok: true; church: ChurchRecord; warning?: string }
+  | { ok: true; church: ChurchRecord; warning?: string; steps?: ProvisionStep[] }
   | { ok: false; error: string };
 
 function parseModules(value: string): string[] {
@@ -171,7 +176,10 @@ export async function listChurchAdmins(churchId: string): Promise<ChurchAdminRec
 export async function createChurch(input: NewChurchInput): Promise<ChurchResult> {
   const db = await getDb();
   const slug = normalizeSlug(input.slug || input.name);
-  if (!slug) return { ok: false, error: "Slug is required." };
+  // Same rule the console form uses, so a short, over-long or platform-reserved
+  // address (api, www, files, edge…) can never become a tenant by any other route.
+  const verdict = slugVerdict(slug);
+  if (!verdict.ok) return { ok: false, error: verdict.message };
 
   try {
     const existing = await db.select({ id: churches.id }).from(churches);
@@ -196,45 +204,161 @@ export async function createChurch(input: NewChurchInput): Promise<ChurchResult>
     const [saved] = await db.select().from(churches).where(eq(churches.id, row.id)).limit(1);
     if (!saved) return { ok: false, error: "The church was created but could not be read back." };
 
-    // Baseline roles: a new church must not open empty with no roles at all.
-    // A failure here never loses the church — it is reported as a warning.
-    let roleWarning: string | undefined;
+    // Every step after the row is reported separately, because each one can fail
+    // on its own: a failed WorkOS invitation must not hide a missing cash
+    // account, and the console shows the operator exactly what to retry.
+    const steps: ProvisionStep[] = [
+      {
+        id: "database",
+        label: "Church record",
+        status: "ok",
+        detail: `${saved.id} saved and active as ${saved.slug}.`,
+      },
+    ];
+
+    let rolesCreated = 0;
     try {
-      await provisionDefaultRoles(saved.id);
+      const seeded = await provisionDefaultRoles(saved.id);
+      rolesCreated = seeded.created.length;
+      steps.push({
+        id: "roles",
+        label: "Baseline roles",
+        status: "ok",
+        detail: `${seeded.created.length} roles with ${seeded.grants} permissions.`,
+      });
     } catch (error) {
-      roleWarning = `Church saved, but the default roles were not created: ${
-        error instanceof Error ? error.message : String(error)
-      }`;
+      steps.push({
+        id: "roles",
+        label: "Baseline roles",
+        status: "warning",
+        detail: `not created — ${reasonOf(error)}`,
+      });
+    }
+
+    // A church with no account cannot lock its first offering batch, so finance
+    // starts with a cash box and a bank account rather than an empty ledger.
+    try {
+      const seeded = await seedTenantFinance({ id: saved.id, slug: saved.slug });
+      steps.push({
+        id: "finance",
+        label: "Money accounts",
+        status: seeded.cashAccountId ? "ok" : "warning",
+        detail: `${seeded.fundsCreated} funds, ${seeded.accountsCreated} accounts, cash box ${
+          seeded.cashAccountId ? "ready" : "missing"
+        }.`,
+      });
+    } catch (error) {
+      steps.push({
+        id: "finance",
+        label: "Money accounts",
+        status: "warning",
+        detail: `not created — ${reasonOf(error)}`,
+      });
     }
 
     const admin = input.admin;
-    const adminWarning = admin ? await provisionFirstAdmin(saved, admin) : undefined;
+    if (admin) {
+      await provisionFirstAdmin(saved, admin, steps, rolesCreated, input.enabledModules.length);
+    } else {
+      // Left out on purpose, and still listed: a missing row would read as a bug.
+      steps.push(
+        skippedStep("workos-organization", "WorkOS organization", "skipped — no first admin was given."),
+        skippedStep("workos-invitation", "Admin invitation", "skipped — no first admin was given."),
+        skippedStep("admin-record", "Admin record", "skipped — no first admin was given."),
+        skippedStep("portal-access", "Portal access", "skipped — no first admin was given."),
+        skippedStep("welcome-email", "Welcome email", "skipped — there is no address to send it to."),
+      );
+    }
+
     const admins = await listChurchAdmins(saved.id);
-    const warning = [roleWarning, adminWarning].filter(Boolean).join(" ") || undefined;
-    return { ok: true, church: toRecord(saved, admins), ...(warning ? { warning } : {}) };
+    const warning = stepsWarning(steps);
+    return {
+      ok: true,
+      church: toRecord(saved, admins),
+      steps,
+      ...(warning ? { warning } : {}),
+    };
   } catch (error) {
     return { ok: false, error: friendlyError(error) };
   }
 }
 
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
- * WorkOS first: organization + invitation. A failure never loses the church —
- * the admin row is saved as pending so the invitation can be resent later.
+ * WorkOS and Resend for the first admin, reported step by step.
+ *
+ * Order matters: the organization first (so the invitation can join it), then the
+ * invitation, then the Turso row that points at both, then the welcome mail that
+ * tells the pastor where their church now lives. A failure stops nothing — the
+ * admin row is still written as pending so the invitation can be resent later.
  */
 async function provisionFirstAdmin(
   church: ChurchRow,
   admin: FirstAdminInput,
-): Promise<string | undefined> {
+  steps: ProvisionStep[],
+  rolesCreated: number,
+  modulesEnabled: number,
+): Promise<void> {
   const db = await getDb();
   const email = admin.email.trim().toLowerCase();
-  const org = await createWorkosOrganization(
-    church.name,
-    church.id,
-    church.customDomain ?? undefined,
-  );
 
-  const invite = await inviteAdmin(email, org.ok ? org.data.id : null);
-  const status = invite.ok ? "invited" : "pending";
+  // One organization per church: reuse the stored id so inviting a second admin
+  // never leaves the church split across two WorkOS organizations.
+  let organizationId = church.workosOrgId ?? null;
+  if (organizationId) {
+    steps.push({
+      id: "workos-organization",
+      label: "WorkOS organization",
+      status: "ok",
+      detail: `existing organization ${organizationId} reused.`,
+    });
+  } else {
+    const org = await createWorkosOrganization(
+      church.name,
+      church.id,
+      church.customDomain ?? undefined,
+    );
+    if (org.ok) {
+      organizationId = org.data.id;
+      await db
+        .update(churches)
+        .set({ workosOrgId: org.data.id })
+        .where(eq(churches.id, church.id));
+      steps.push({
+        id: "workos-organization",
+        label: "WorkOS organization",
+        status: "ok",
+        detail: `${org.data.id} created.`,
+      });
+    } else {
+      steps.push({
+        id: "workos-organization",
+        label: "WorkOS organization",
+        status: "warning",
+        detail: `not created — ${org.error}`,
+      });
+    }
+  }
+
+  const invite = await inviteAdmin(email, organizationId);
+  steps.push(
+    invite.ok
+      ? {
+          id: "workos-invitation",
+          label: "Admin invitation",
+          status: "ok",
+          detail: `invitation emailed to ${email}.`,
+        }
+      : {
+          id: "workos-invitation",
+          label: "Admin invitation",
+          status: "warning",
+          detail: `not sent — ${invite.error}`,
+        },
+  );
 
   const rows = await db.select({ id: churchAdmins.id }).from(churchAdmins);
   let sequence = rows.length + 1;
@@ -247,14 +371,88 @@ async function provisionFirstAdmin(
     fullName: admin.fullName.trim(),
     title: admin.title.trim() || "Church Administrator",
     roleSlug: "church-admin",
-    status,
+    status: invite.ok ? "invited" : "pending",
     workosUserId: invite.ok ? (invite.data.user_id ?? null) : null,
     workosInvitationId: invite.ok ? invite.data.id : null,
   });
+  steps.push({
+    id: "admin-record",
+    label: "Admin record",
+    status: "ok",
+    detail: `${email} saved as church admin${invite.ok ? "" : " (invitation still pending)"}.`,
+  });
 
-  if (!invite.ok) return `Church saved, but the WorkOS invitation failed: ${invite.error}`;
-  if (!org.ok) return `Invitation sent, but the WorkOS organization was not created: ${org.error}`;
-  return undefined;
+  // A WorkOS invitation is not enough to sign in: the portal looks the person up
+  // on this church's own roll, so without a people row the pastor sets a password
+  // and is then told "invalid email, password, or church access".
+  try {
+    const already = await db
+      .select({ id: people.id })
+      .from(people)
+      .where(and(eq(people.churchId, church.id), eq(people.email, email)))
+      .limit(1);
+    if (already.length > 0) {
+      steps.push({
+        id: "portal-access",
+        label: "Portal access",
+        status: "ok",
+        detail: `${email} already had portal access.`,
+      });
+    } else {
+      const ids = await db.select({ id: people.id }).from(people).where(eq(people.churchId, church.id));
+      let sequence = ids.length + 1;
+      while (ids.some((row) => row.id === formatPersonId(church.slug, sequence))) sequence += 1;
+      await db.insert(people).values({
+        id: formatPersonId(church.slug, sequence),
+        churchId: church.id,
+        email,
+        fullName: admin.fullName.trim(),
+        title: admin.title.trim() || "Church Administrator",
+        roleSlug: "church-admin",
+        status: "active",
+      });
+      steps.push({
+        id: "portal-access",
+        label: "Portal access",
+        status: "ok",
+        detail: `${email} can sign in as Church Administrator.`,
+      });
+    }
+  } catch (error) {
+    steps.push({
+      id: "portal-access",
+      label: "Portal access",
+      status: "warning",
+      detail: `not created — ${reasonOf(error)}`,
+    });
+  }
+
+  // The welcome mail carries the portal address: a brand-new church has no other
+  // way to learn it, since nobody can sign in to the console yet.
+  const mail = await sendChurchWelcomeEmail({
+    churchName: church.name,
+    adminName: admin.fullName.trim(),
+    adminEmail: email,
+    portalUrl: `https://${subdomainFor(church)}`,
+    invitationSent: invite.ok,
+    rolesCreated,
+    modulesEnabled,
+  });
+  steps.push(
+    mail.ok
+      ? {
+          id: "welcome-email",
+          label: "Welcome email",
+          status: "ok",
+          detail: `sent to ${email}.`,
+        }
+      : {
+          id: "welcome-email",
+          label: "Welcome email",
+          status: "warning",
+          detail: `not sent — ${mail.error}`,
+        },
+  );
 }
 
 /** Invite or re-invite an admin for a church already in the platform. */
@@ -276,9 +474,24 @@ export async function inviteChurchAdmin(
       return { ok: false, error: "That email is already an admin of this church." };
     }
 
-    const warning = await provisionFirstAdmin(church, admin);
+    const steps: ProvisionStep[] = [];
+    // Roles already exist on a church that is adding an admin, so the welcome
+    // mail reports zero created rather than a number it cannot know.
+    await provisionFirstAdmin(
+      church,
+      admin,
+      steps,
+      0,
+      parseModules(church.enabledModules).length,
+    );
     const admins = await listChurchAdmins(churchId);
-    return { ok: true, church: toRecord(church, admins), ...(warning ? { warning } : {}) };
+    const warning = stepsWarning(steps);
+    return {
+      ok: true,
+      church: toRecord(church, admins),
+      steps,
+      ...(warning ? { warning } : {}),
+    };
   } catch (error) {
     return { ok: false, error: friendlyError(error) };
   }

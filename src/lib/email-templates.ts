@@ -231,3 +231,94 @@ export function buildPasswordChangedEmail(input: PasswordChangedEmailInput): str
 </body>
 </html>`;
 }
+
+/**
+ * The first email a new church receives: its own workspace exists, here is the
+ * address, here is what is already inside it.
+ *
+ * A church that has just been provisioned has no other way to learn its portal
+ * address, so this mail carries the address itself rather than pointing at a
+ * console the pastor cannot sign in to yet.
+ */
+export function buildChurchWelcomeEmail(params: {
+  churchName: string;
+  adminName: string;
+  adminEmail: string;
+  portalUrl: string;
+  /** Whether a separate WorkOS invitation went out to set the password. */
+  invitationSent: boolean;
+  rolesCreated: number;
+  modulesEnabled: number;
+  supportUrl: string;
+}): string {
+  const church = escapeHtml(params.churchName);
+  const name = escapeHtml(params.adminName || "there");
+  const portal = escapeHtml(params.portalUrl);
+  const email = escapeHtml(params.adminEmail);
+  const support = escapeHtml(params.supportUrl);
+  const nextStep = params.invitationSent
+    ? `We sent a separate invitation to <strong>${email}</strong>. Open it and choose a password, then sign in at the address above.`
+    : `Sign in at the address above with <strong>${email}</strong>.`;
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f7f8fa; margin: 0; padding: 24px; color: #172b4d; }
+    .card { max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0; overflow: hidden; }
+    .header { background: #172b4d; padding: 26px 28px; color: #ffffff; }
+    .header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    .header p { margin: 6px 0 0; font-size: 12px; color: #c7d2e4; }
+    .content { padding: 28px; line-height: 1.55; font-size: 14px; }
+    .badge { display: inline-block; background: #e8f5ec; color: #15803d; padding: 4px 10px; border-radius: 4px; font-weight: 600; font-size: 12px; margin-bottom: 16px; }
+    .info { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px; margin: 20px 0; font-size: 13px; }
+    .row { margin-bottom: 8px; }
+    .row:last-child { margin-bottom: 0; }
+    .label { color: #64748b; display: inline-block; min-width: 132px; }
+    .value { font-weight: 500; color: #0f172a; word-break: break-word; }
+    .ready { margin: 20px 0; padding: 0 0 0 18px; font-size: 13px; color: #334155; }
+    .ready li { margin-bottom: 6px; }
+    .btn { display: inline-block; background: #315eab; color: #ffffff; text-decoration: none; padding: 11px 20px; border-radius: 6px; font-weight: 600; font-size: 13px; margin-top: 6px; }
+    .footer { padding: 18px 28px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <h1>${church}</h1>
+      <p>Your church workspace on CCOS</p>
+    </div>
+    <div class="content">
+      <div class="badge">Workspace ready</div>
+      <p>Hello <strong>${name}</strong>,</p>
+      <p><strong>${church}</strong> now has its own workspace. Members, attendance, finance and certificates all live at one address:</p>
+
+      <div class="info">
+        <div class="row"><span class="label">Portal address</span><span class="value">${portal}</span></div>
+        <div class="row"><span class="label">Sign-in email</span><span class="value">${email}</span></div>
+        <div class="row"><span class="label">Roles created</span><span class="value">${params.rolesCreated}</span></div>
+        <div class="row"><span class="label">Modules enabled</span><span class="value">${params.modulesEnabled}</span></div>
+      </div>
+
+      <p>${nextStep}</p>
+
+      <p style="margin-top:22px;font-weight:600;font-size:13px;">Already set up for you</p>
+      <ul class="ready">
+        <li>Baseline roles with their permissions, so nobody starts with too much access.</li>
+        <li>A <strong>Cash on hand</strong> and a <strong>Bank account</strong> under the General Fund, so the first Sunday offering has somewhere to land.</li>
+        <li>Only the modules your church was given — unused features stay out of the way.</li>
+      </ul>
+
+      <p><a href="${portal}" class="btn">Open the church portal</a></p>
+
+      <p style="font-size:12px;color:#64748b;margin-top:22px;">
+        Need a hand? Reply to this message or write to <a href="mailto:${support}" style="color:#315eab;">${support}</a>.
+      </p>
+    </div>
+    <div class="footer">
+      Christian Church Operation System &bull; Workspaces
+    </div>
+  </div>
+</body>
+</html>`;
+}

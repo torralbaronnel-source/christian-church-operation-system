@@ -157,6 +157,79 @@ export function normalizeSlug(value: string): string {
     .slice(0, 40);
 }
 
+/**
+ * Addresses a church may never take.
+ *
+ * Each one is already a real host on the platform — `api.coss.life` answers the
+ * API, `files.coss.life` serves stored files, `edge.coss.life` is the custom-domain
+ * edge — so a tenant on one of these would shadow live infrastructure.
+ */
+export const RESERVED_SLUGS: string[] = [
+  "api",
+  "www",
+  "files",
+  "edge",
+  "app",
+  "mail",
+  "smtp",
+  "imap",
+  "pop",
+  "dev",
+  "staging",
+  "admin",
+  "console",
+  "support",
+  "status",
+  "docs",
+  "portal",
+  "cdn",
+  "static",
+  "assets",
+  "auth",
+  "login",
+  "root",
+  "coss",
+];
+
+/** The shortest address the platform allows. */
+export const SLUG_MIN_LENGTH = 2;
+
+/** The longest address the platform allows — also the cap in normalizeSlug. */
+export const SLUG_MAX_LENGTH = 40;
+
+/** What an address needs before it can be provisioned. */
+export type SlugVerdict = {
+  ok: boolean;
+  /** Already a full sentence, safe to print as-is. Empty when ok. */
+  message: string;
+};
+
+/**
+ * One rule for every church address, used by the console form, the server and any
+ * future import — so a bad or reserved address can never reach the database and
+ * two screens can never disagree about what is allowed.
+ */
+export function slugVerdict(raw: string, existing: string[] = []): SlugVerdict {
+  const slug = normalizeSlug(raw);
+  if (!slug) return { ok: false, message: "Enter a church address, like grace." };
+  if (raw.trim().length > SLUG_MAX_LENGTH) {
+    return {
+      ok: false,
+      message: `Keep the address to ${SLUG_MAX_LENGTH} characters or fewer.`,
+    };
+  }
+  if (slug.length < SLUG_MIN_LENGTH) {
+    return { ok: false, message: `Use at least ${SLUG_MIN_LENGTH} characters.` };
+  }
+  if (RESERVED_SLUGS.includes(slug)) {
+    return { ok: false, message: `"${slug}" belongs to the platform. Pick another address.` };
+  }
+  if (existing.some((taken) => normalizeSlug(taken) === slug)) {
+    return { ok: false, message: "Another church already uses that address." };
+  }
+  return { ok: true, message: "" };
+}
+
 /** Permanent church id: cch_grace_01, never reused. */
 export function formatChurchId(slug: string, seq: number): string {
   return `cch_${normalizeSlug(slug).replace(/-/g, "_")}_${String(seq).padStart(2, "0")}`;
@@ -169,6 +242,67 @@ export function formatAdminId(slug: string, seq: number): string {
 
 export function subdomainFor(church: Pick<ChurchRecord, "slug">): string {
   return `${church.slug}.${SUBDOMAIN_SUFFIX}`;
+}
+
+/**
+ * What the console collects while provisioning a church, before it is shaped for
+ * the API. A form is flat; the API is not — see churchCreatePayload below.
+ */
+export type NewChurchDraft = {
+  name: string;
+  slug: string;
+  legalName: string;
+  country: string;
+  adminName: string;
+  adminEmail: string;
+  adminTitle: string;
+  modules: string[];
+};
+
+/** The exact body `POST /api/platform/churches/create` accepts. */
+export type NewChurchPayload = {
+  name: string;
+  slug: string;
+  legalName?: string;
+  country?: string;
+  enabledModules: string[];
+  admin?: { fullName: string; email: string; title: string };
+};
+
+/**
+ * Draft → API body, in the one place the difference lives.
+ *
+ * The API groups the first admin under `admin` with a `fullName`, and calls the
+ * module list `enabledModules`. Sending the flat draft instead type-checks fine
+ * (extra keys are allowed) but the server silently drops both, which is exactly
+ * what used to happen: every provisioned church opened with no modules and no
+ * admin. Keeping the mapping here means a screen can never drift again.
+ */
+export function churchCreatePayload(draft: NewChurchDraft): NewChurchPayload {
+  const name = draft.name.trim();
+  const payload: NewChurchPayload = {
+    name,
+    slug: normalizeSlug(draft.slug || name),
+    enabledModules: [...draft.modules],
+  };
+
+  const legalName = draft.legalName.trim();
+  if (legalName) payload.legalName = legalName;
+
+  const country = draft.country.trim();
+  if (country) payload.country = country;
+
+  const fullName = draft.adminName.trim();
+  const email = draft.adminEmail.trim().toLowerCase();
+  if (fullName && email) {
+    payload.admin = {
+      fullName,
+      email,
+      title: draft.adminTitle.trim() || "Church Administrator",
+    };
+  }
+
+  return payload;
 }
 
 /** Every domain that should resolve to this church, free subdomain first. */

@@ -72,6 +72,10 @@ export const churches = sqliteTable(
     // by live lookups, never typed in by hand.
     domainProvider: text("domain_provider"), // cloudflare-saas | manual
     hostnameId: text("hostname_id"),
+    // The WorkOS organization that groups this church's admins. Stored after the
+    // first invitation so inviting a second admin joins the same organization
+    // instead of creating a duplicate one.
+    workosOrgId: text("workos_org_id"),
     dnsStatus: text("dns_status").notNull().default("unconfigured"),
     sslStatus: text("ssl_status").notNull().default("none"),
     domainVerifiedAt: text("domain_verified_at"),

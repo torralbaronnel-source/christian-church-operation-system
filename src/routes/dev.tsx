@@ -21,8 +21,9 @@ import {
   type DevSearch,
   type DevSection,
 } from "@/lib/dev-search";
-import type { ChurchPatch, ChurchRecord } from "@/lib/church-directory";
+import { churchCreatePayload, type ChurchPatch, type ChurchRecord } from "@/lib/church-directory";
 import type { WizardDraft } from "@/components/dev/ProvisionWizard";
+import type { ProvisionStep } from "@/lib/provisioning-steps";
 import { getDevAccess, type DevAccessState } from "@/lib/dev-portal.functions";
 import { useQueryClient } from "@tanstack/react-query";
 import { canPlatform } from "@/lib/platform-access";
@@ -153,13 +154,21 @@ function DevConsole() {
     }
   }
 
-  async function createChurch(draft: WizardDraft): Promise<{ ok: boolean; error?: string }> {
-    const result = await createChurchFn({ data: draft });
+  async function createChurch(
+    draft: WizardDraft,
+  ): Promise<{ ok: boolean; error?: string; warning?: string; steps?: ProvisionStep[] }> {
+    // The wizard collects a flat form; the API groups the first admin and calls the
+    // module list `enabledModules`. Sending the draft as-is used to drop both.
+    const result = await createChurchFn({ data: churchCreatePayload(draft) });
     if (!result.ok) return { ok: false, error: result.error };
     setChurches((list) => [...(list ?? []), result.church]);
     setNotice(result.warning ?? null);
     patchSearch({ section: "churches", church: result.church.id });
-    return { ok: true };
+    return {
+      ok: true,
+      ...(result.warning ? { warning: result.warning } : {}),
+      ...(result.steps ? { steps: result.steps } : {}),
+    };
   }
 
   async function inviteAdmin(
