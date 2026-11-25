@@ -523,8 +523,12 @@ async function platformPasswordSubject() {
 /**
  * Emails the member that their password changed. Never throws: a mail outage
  * must not undo a password that WorkOS already accepted.
+ *
+ * Exported because the self-service reset sends the same honest notice: a member
+ * who reset a password from an emailed link still deserves to hear that it
+ * happened, with the address and device it came from.
  */
-async function sendPasswordChangedNotice(params: {
+export async function sendPasswordChangedNotice(params: {
   to: string;
   fullName: string;
   churchId: string | undefined;
@@ -554,6 +558,7 @@ async function sendPasswordChangedNotice(params: {
       subject: passwordChangedSubject(churchName),
       html: buildPasswordChangedEmail(body),
       text: passwordChangedText(body),
+      churchName,
     });
     return result.ok;
   } catch {
