@@ -21,11 +21,16 @@ import {
   displayTitle,
   landingOptions,
   profileInitials,
+  themeModeLabels,
+  themeModes,
+  themePrefersDark,
   type AccountDensity,
   type AccountDraft,
+  type AccountPass,
   type AccountProfile,
+  type ThemeMode,
 } from "./account-directory";
-import { getAccountProfileFn, saveAccountProfileFn } from "./account.functions";
+import { getAccountPassFn, getAccountProfileFn, saveAccountProfileFn } from "./account.functions";
 import { changeOwnPasswordFn } from "@/features/access-provisioning/provisioning.functions";
 import { validatePassword } from "@/features/access-provisioning/credential-directory";
 
@@ -39,6 +44,30 @@ export function SettingsWorkspace() {
   const [status, setStatus] = useState<"loading" | "ready" | "saving">("loading");
   const [error, setError] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState<string | undefined>(undefined);
+  // undefined = still asking, null = no member record linked to this login.
+  const [pass, setPass] = useState<AccountPass | null | undefined>(undefined);
+
+  useEffect(() => {
+    let alive = true;
+    getAccountPassFn()
+      .then((next) => {
+        if (alive) setPass(next);
+      })
+      .catch(() => {
+        if (alive) setPass(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Preview the theme as soon as it is picked, so nobody has to save first to
+  // find out whether the dark palette suits them.
+  useEffect(() => {
+    if (!draft) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    document.documentElement.classList.toggle("dark", themePrefersDark(draft.themeMode, media.matches));
+  }, [draft?.themeMode]);
 
   useEffect(() => {
     let alive = true;
@@ -157,6 +186,38 @@ export function SettingsWorkspace() {
               />
             </Field>
             <Field
+              label="Permanent member ID"
+              id="account-member-no"
+              hint="The number on your church pass. Assigned by the church."
+            >
+              <LockedField
+                icon={<ShieldCheck className="h-3 w-3 text-primary" />}
+                value={pass === undefined ? "Checking…" : (pass?.memberNo ?? "No member record linked")}
+              />
+            </Field>
+            <Field label="Emergency contact name" id="account-emergency-name">
+              <Input
+                id="account-emergency-name"
+                value={draft.emergencyContactName ?? ""}
+                onChange={(event) => patch({ emergencyContactName: event.target.value })}
+                placeholder="Maria Dela Cruz"
+                className={fieldClass}
+              />
+            </Field>
+            <Field
+              label="Emergency contact number"
+              id="account-emergency-phone"
+              hint="Used by leaders at events and camps, never shared publicly."
+            >
+              <Input
+                id="account-emergency-phone"
+                value={draft.emergencyContactPhone ?? ""}
+                onChange={(event) => patch({ emergencyContactPhone: event.target.value })}
+                placeholder="0917 000 0000"
+                className={fieldClass}
+              />
+            </Field>
+            <Field
               label="Church name"
               id="account-church"
               hint="Shown on printed passes and reports."
@@ -230,9 +291,63 @@ export function SettingsWorkspace() {
               checked={draft.clock24h}
               onChange={(next) => patch({ clock24h: next })}
             />
+            <Field label="Theme" id="account-theme">
+              <select
+                id="account-theme"
+                value={draft.themeMode}
+                onChange={(event) => patch({ themeMode: event.target.value as ThemeMode })}
+                className={`${fieldClass} w-full`}
+              >
+                {themeModes.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {themeModeLabels[mode]}
+                    {mode === "dark" ? " (tech booth)" : ""}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Toggle
+              id="account-scanner-beep"
+              label="Sound a chime on a good scan"
+              text="The attendance desk beeps when a member's pass is read."
+              checked={draft.scannerBeep}
+              onChange={(next) => patch({ scannerBeep: next })}
+            />
           </div>
         </section>
       </div>
+
+      <section className="rounded-lg border border-border bg-card">
+        <div className="border-b border-border px-4 py-2.5">
+          <p className="text-xs font-semibold">Notifications</p>
+          <p className="text-[10px] text-muted-foreground">
+            Which ministry messages reach you. Church-wide announcements are always sent.
+          </p>
+        </div>
+        <div className="space-y-3 px-4 py-3">
+          <Toggle
+            id="account-lineup-alerts"
+            label="Sunday lineup alerts"
+            text="A heads-up three days before a service you are scheduled for."
+            checked={draft.lineupAlerts}
+            onChange={(next) => patch({ lineupAlerts: next })}
+          />
+          <Toggle
+            id="account-event-reminders"
+            label="Event and rehearsal reminders"
+            text="Reminders for ministry meetings and rehearsals you are part of."
+            checked={draft.eventReminders}
+            onChange={(next) => patch({ eventReminders: next })}
+          />
+          <Toggle
+            id="account-giving-receipts"
+            label="Giving receipts"
+            text="An email acknowledgement after a tithe or offering you recorded."
+            checked={draft.givingReceipts}
+            onChange={(next) => patch({ givingReceipts: next })}
+          />
+        </div>
+      </section>
 
       <section className="rounded-lg border border-border bg-card">
         <div className="border-b border-border px-4 py-2.5">
@@ -404,6 +519,13 @@ function toDraft(profile: AccountProfile): AccountDraft {
     landingPath: profile.landingPath,
     sidebarCollapsed: profile.sidebarCollapsed,
     clock24h: profile.clock24h,
+    themeMode: profile.themeMode,
+    scannerBeep: profile.scannerBeep,
+    lineupAlerts: profile.lineupAlerts,
+    eventReminders: profile.eventReminders,
+    givingReceipts: profile.givingReceipts,
+    emergencyContactName: profile.emergencyContactName,
+    emergencyContactPhone: profile.emergencyContactPhone,
   };
 }
 

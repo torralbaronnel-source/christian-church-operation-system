@@ -840,6 +840,22 @@ export const accountProfiles = sqliteTable("account_profiles", {
   landingPath: text("landing_path").notNull().default("/"),
   sidebarCollapsed: integer("sidebar_collapsed", { mode: "boolean" }).notNull().default(false),
   clock24h: integer("clock_24h", { mode: "boolean" }).notNull().default(false),
+
+  // Console behaviour this person chose for themselves: the theme they read
+  // best in (a dark booth, a bright office), and the small confirmations they
+  // want (an usher scanning passes, a leader watching the Sunday lineup).
+  themeMode: text("theme_mode").notNull().default("light"), // light | dark | system
+  scannerBeep: integer("scanner_beep", { mode: "boolean" }).notNull().default(true),
+  lineupAlerts: integer("lineup_alerts", { mode: "boolean" }).notNull().default(true),
+  eventReminders: integer("event_reminders", { mode: "boolean" }).notNull().default(true),
+  givingReceipts: integer("giving_receipts", { mode: "boolean" }).notNull().default(true),
+
+  // Presence shown on the account card: on duty, serving, praying or away.
+  dutyStatus: text("duty_status").notNull().default("active"), // active | in_service | in_prayer | off_duty
+
+  // Who to call if something happens to this volunteer at an event or camp.
+  emergencyContactName: text("emergency_contact_name"),
+  emergencyContactPhone: text("emergency_contact_phone"),
   ...timestamps,
 });
 

@@ -1,5 +1,5 @@
 ﻿import { apiRequest } from "@/lib/api-client";
-import type { AccountDraft, AccountProfile } from "./account-directory";
+import type { AccountDraft, AccountPass, AccountProfile, DutyStatus } from "./account-directory";
 import type { AccountResult } from "./account.server";
 import type { AuditEntry } from "@/features/audit-log/audit-directory";
 
@@ -39,3 +39,14 @@ export const removeAccountAvatarFn = () =>
     method: "POST",
     body: {},
   });
+
+/** Set the signed-in person's own presence; the answer is the fresh profile. */
+export const setDutyStatusFn = (input: { data: { status: DutyStatus } }) =>
+  apiRequest<AccountResult<AccountProfile>>("/api/account/duty-status", {
+    method: "POST",
+    body: input.data,
+  });
+
+/** The person's own church pass, or null when no member record is linked. */
+export const getAccountPassFn = () =>
+  apiRequest<AccountPass | null>("/api/account/pass", { method: "POST", body: {} });

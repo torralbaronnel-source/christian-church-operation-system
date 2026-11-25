@@ -14,6 +14,41 @@ export const densityLabels: Record<AccountDensity, string> = {
   compact: "Compact",
 };
 
+/** How the console looks. "system" follows the device's own setting. */
+export type ThemeMode = "light" | "dark" | "system";
+
+export const themeModes: readonly ThemeMode[] = ["light", "dark", "system"];
+
+export const themeModeLabels: Record<ThemeMode, string> = {
+  light: "Light",
+  dark: "Dark",
+  system: "Match device",
+};
+
+/**
+ * Presence, shown as a coloured dot on the account card.
+ * A volunteer on the sound desk can set "In service" and a pastor can set
+ * "In prayer" without anybody having to ask where they are.
+ */
+export type DutyStatus = "active" | "in_service" | "in_prayer" | "off_duty";
+
+export const dutyStatuses: readonly DutyStatus[] = ["active", "in_service", "in_prayer", "off_duty"];
+
+export const dutyStatusLabels: Record<DutyStatus, string> = {
+  active: "Active",
+  in_service: "In service",
+  in_prayer: "In prayer",
+  off_duty: "Off duty",
+};
+
+/** The Tailwind colour class that fills the presence dot. */
+export const dutyStatusDots: Record<DutyStatus, string> = {
+  active: "bg-emerald-500",
+  in_service: "bg-sky-500",
+  in_prayer: "bg-violet-500",
+  off_duty: "bg-muted-foreground/50",
+};
+
 /** Where a person may land after signing in. */
 export const landingOptions = [
   { value: "/", label: "Dashboard" },
@@ -36,6 +71,14 @@ export type AccountProfile = {
   landingPath: string;
   sidebarCollapsed: boolean;
   clock24h: boolean;
+  themeMode: ThemeMode;
+  dutyStatus: DutyStatus;
+  scannerBeep: boolean;
+  lineupAlerts: boolean;
+  eventReminders: boolean;
+  givingReceipts: boolean;
+  emergencyContactName: string | null;
+  emergencyContactPhone: string | null;
 };
 
 export type AccountDraft = {
@@ -48,6 +91,13 @@ export type AccountDraft = {
   landingPath: string;
   sidebarCollapsed: boolean;
   clock24h: boolean;
+  themeMode: ThemeMode;
+  scannerBeep: boolean;
+  lineupAlerts: boolean;
+  eventReminders: boolean;
+  givingReceipts: boolean;
+  emergencyContactName?: string | null | undefined;
+  emergencyContactPhone?: string | null | undefined;
 };
 
 export const emptyProfile: AccountProfile = {
@@ -62,7 +112,22 @@ export const emptyProfile: AccountProfile = {
   landingPath: "/",
   sidebarCollapsed: false,
   clock24h: false,
+  themeMode: "light",
+  dutyStatus: "active",
+  scannerBeep: true,
+  lineupAlerts: true,
+  eventReminders: true,
+  givingReceipts: true,
+  emergencyContactName: null,
+  emergencyContactPhone: null,
 };
+
+/** Whether a theme choice asks for the dark palette, given the device setting. */
+export function themePrefersDark(mode: ThemeMode, devicePrefersDark: boolean): boolean {
+  if (mode === "dark") return true;
+  if (mode === "light") return false;
+  return devicePrefersDark;
+}
 
 /** Initials for the avatar, e.g. "Juan Dela Cruz" → "JD". */
 export function profileInitials(profile: Pick<AccountProfile, "fullName">): string {
@@ -96,6 +161,17 @@ export function validateAccountDraft(draft: AccountDraft): string | undefined {
   if (email && !emailPattern.test(email)) return "That email address does not look right — check it and try again.";
   const phone = draft.phone?.trim();
   if (phone && phone.replace(/\D/g, "").length < 7) return "Enter a phone number with at least 7 digits.";
+  const emergencyPhone = draft.emergencyContactPhone?.trim();
+  if (emergencyPhone && emergencyPhone.replace(/\D/g, "").length < 7) {
+    return "Enter an emergency contact number with at least 7 digits.";
+  }
+  const emergencyName = draft.emergencyContactName?.trim();
+  if (emergencyName && !emergencyPhone) {
+    return "Add a number for your emergency contact so they can be reached.";
+  }
+  if (emergencyPhone && !emergencyName) {
+    return "Add a name for your emergency contact.";
+  }
   if (!landingOptions.some((option) => option.value === draft.landingPath)) {
     return "Choose one of the listed start pages.";
   }
@@ -118,6 +194,13 @@ export function normalizeAccountDraft(draft: AccountDraft): AccountDraft {
     landingPath: draft.landingPath,
     sidebarCollapsed: draft.sidebarCollapsed,
     clock24h: draft.clock24h,
+    themeMode: draft.themeMode,
+    scannerBeep: draft.scannerBeep,
+    lineupAlerts: draft.lineupAlerts,
+    eventReminders: draft.eventReminders,
+    givingReceipts: draft.givingReceipts,
+    emergencyContactName: blank(draft.emergencyContactName),
+    emergencyContactPhone: blank(draft.emergencyContactPhone),
   };
 }
 
@@ -134,6 +217,27 @@ export function accountCard(profile: AccountProfile): {
     initials: profileInitials(profile),
     avatarUrl: profile.avatarUrl,
   };
+}
+
+// ---------------------------------------------------------------------------
+// The church pass.
+//
+// Every member already carries a permanent number (CCOS-2026-00042) and the
+// attendance desk reads exactly that out of a scanned QR code. The pass simply
+// shows that same number on a phone, so a member can be checked in on a Sunday
+// without carrying anything else.
+
+/** What a member pass shows. A login with no member record has no pass. */
+export type AccountPass = {
+  memberNo: string;
+  fullName: string;
+  churchName: string;
+  ministry: string | null;
+};
+
+/** The exact text placed inside the QR code — the member number itself. */
+export function passQrValue(pass: Pick<AccountPass, "memberNo">): string {
+  return pass.memberNo;
 }
 
 // ---------------------------------------------------------------------------

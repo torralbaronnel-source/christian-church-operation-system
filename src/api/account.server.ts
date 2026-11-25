@@ -21,6 +21,15 @@ const draftSchema = z.object({
   landingPath: z.string().min(1),
   sidebarCollapsed: z.boolean(),
   clock24h: z.boolean(),
+  // Older clients do not send these yet, so each one falls back to the default
+  // rather than refusing an otherwise valid save.
+  themeMode: z.enum(["light", "dark", "system"]).default("light"),
+  scannerBeep: z.boolean().default(true),
+  lineupAlerts: z.boolean().default(true),
+  eventReminders: z.boolean().default(true),
+  givingReceipts: z.boolean().default(true),
+  emergencyContactName: z.string().nullable().optional(),
+  emergencyContactPhone: z.string().nullable().optional(),
 });
 
 const churchIdInput = z
@@ -65,6 +74,21 @@ accountApi.post("/avatar/upload", async (c) => {
 accountApi.post("/avatar/remove", async (c) => {
   const { removeAccountAvatar } = await import("@/features/account/account.server");
   return c.json(await removeAccountAvatar());
+});
+
+/** The signed-in person sets their own presence: active, serving, praying or away. */
+accountApi.post("/duty-status", async (c) => {
+  const data = z
+    .object({ status: z.enum(["active", "in_service", "in_prayer", "off_duty"]) })
+    .parse((await readBody(c)) ?? {});
+  const { setDutyStatus } = await import("@/features/account/account.server");
+  return c.json(await setDutyStatus(data.status));
+});
+
+/** The person's own church pass, for the Sunday QR check-in desk. */
+accountApi.post("/pass", async (c) => {
+  const { getAccountPass } = await import("@/features/account/account.server");
+  return c.json(await getAccountPass());
 });
 
 /** A signed-in person changes their own password. Verification is server-side. */

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Camera, ChevronUp, ImageOff, Loader2, LogOut, Settings } from "lucide-react";
+import { Camera, Check, ChevronUp, Eye, ImageOff, Loader2, LogOut, QrCode, Settings } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,20 +8,30 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { MemberPassDialog } from "@/components/MemberPassDialog";
 import {
   accountCard,
   displayTitle,
+  dutyStatusDots,
+  dutyStatusLabels,
+  dutyStatuses,
   profileInitials,
   validateAvatarFile,
   type AccountProfile,
+  type DutyStatus,
 } from "@/features/account/account-directory";
-import { removeAccountAvatarFn, uploadAccountAvatarFn } from "@/features/account/account.functions";
+import {
+  removeAccountAvatarFn,
+  setDutyStatusFn,
+  uploadAccountAvatarFn,
+} from "@/features/account/account.functions";
 
 // The account card pinned to the bottom of the sidebar.
 //
-// It shows who is signed in, opens a menu upward with the photo, settings and
-// sign-out actions, and never signs anybody out on a stray click: only the
-// sign-out row does that.
+// It shows who is signed in, opens a menu upward with the photo, presence, the
+// church pass, settings and sign-out actions, and never signs anybody out on a
+// stray click: only the sign-out row does that.
 //
 // The card also works in the collapsed icon rail, where the photo itself is the
 // trigger, and inside the mobile drawer, where the rows are touch sized.
@@ -55,12 +65,16 @@ export function AccountCard({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [photoFailed, setPhotoFailed] = useState(false);
+  const [viewing, setViewing] = useState(false);
+  const [passOpen, setPassOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   const card = profile
     ? accountCard(profile)
     : { name: "Your account", title: "Signed in", initials: profileInitials({ fullName: "" }), avatarUrl: null };
   const photo = photoFailed ? null : card.avatarUrl;
+  const duty: DutyStatus = profile?.dutyStatus ?? "active";
+  const dutyLabel = dutyStatusLabels[duty];
 
   async function upload(chosen: File) {
     setProblem(null);
@@ -110,6 +124,24 @@ export function AccountCard({
     }
   }
 
+  async function changeDuty(next: DutyStatus) {
+    if (next === duty) return;
+    setProblem(null);
+    setBusy(true);
+    try {
+      const result = await setDutyStatusFn({ data: { status: next } });
+      if (!result.ok) {
+        setProblem(result.error);
+        return;
+      }
+      onProfileSaved?.(result.data);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Could not change your presence. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div>
       {problem && (
@@ -121,9 +153,9 @@ export function AccountCard({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            title={collapsed ? `${card.name} — profile, settings and sign out` : undefined}
-            aria-label={`${card.name} — profile, settings and sign out`}
-            className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-sidebar-accent ${
+            title={collapsed ? `${card.name} — ${dutyLabel}` : undefined}
+            aria-label={`${card.name} — profile, presence, settings and sign out`}
+            className={`group flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-sidebar-accent ${
               collapsed ? "justify-center" : ""
             }`}
           >
@@ -138,17 +170,26 @@ export function AccountCard({
               ) : (
                 card.initials
               )}
+              {/* The camera says "this opens your photo" before the click. */}
+              <span className="absolute inset-0 hidden place-items-center bg-foreground/50 text-background group-hover:grid">
+                <Camera className="h-3.5 w-3.5" />
+              </span>
               {busy && (
                 <span className="absolute inset-0 grid place-items-center rounded-full bg-background/70">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 </span>
               )}
+              <span
+                aria-hidden="true"
+                className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-sidebar ${dutyStatusDots[duty]}`}
+              />
             </span>
             {!collapsed && (
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-medium">{card.name}</span>
                 <span className="block truncate text-[10px] text-muted-foreground">
                   {profile ? displayTitle(profile) : card.title}
+                  {profile ? ` · ${dutyLabel}` : ""}
                 </span>
               </span>
             )}
@@ -157,8 +198,12 @@ export function AccountCard({
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align={collapsed ? "center" : "start"} sideOffset={8} className="w-60">
           <div className="flex items-center gap-2 px-2 py-1.5">
-            <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary text-[10px] font-semibold text-secondary-foreground">
+            <span className="relative grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary text-[10px] font-semibold text-secondary-foreground">
               {photo ? <img src={photo} alt="" className="h-8 w-8 object-cover" onError={() => setPhotoFailed(true)} /> : card.initials}
+              <span
+                aria-hidden="true"
+                className={`absolute bottom-0 right-0 h-2 w-2 rounded-full ring-2 ring-popover ${dutyStatusDots[duty]}`}
+              />
             </span>
             <span className="min-w-0">
               <span className="block truncate text-xs font-semibold">{card.name}</span>
@@ -166,6 +211,12 @@ export function AccountCard({
             </span>
           </div>
           <DropdownMenuSeparator />
+          {card.avatarUrl && (
+            <DropdownMenuItem onSelect={() => setViewing(true)}>
+              <Eye className="mr-2 h-3.5 w-3.5" />
+              View photo
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             disabled={busy}
             onSelect={(event) => {
@@ -190,6 +241,34 @@ export function AccountCard({
               Remove picture
             </DropdownMenuItem>
           )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault();
+              setPassOpen(true);
+            }}
+          >
+            <QrCode className="mr-2 h-3.5 w-3.5" />
+            My church pass
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <div className="px-2 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            Presence
+          </div>
+          {dutyStatuses.map((status) => (
+            <DropdownMenuItem
+              key={status}
+              disabled={busy}
+              onSelect={(event) => {
+                event.preventDefault();
+                void changeDuty(status);
+              }}
+            >
+              <span className={`mr-2 h-2 w-2 rounded-full ${dutyStatusDots[status]}`} aria-hidden="true" />
+              <span className="flex-1">{dutyStatusLabels[status]}</span>
+              {status === duty && <Check className="h-3.5 w-3.5 text-primary" />}
+            </DropdownMenuItem>
+          ))}
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
             <Link to="/settings" onClick={onNavigate} className="cursor-pointer">
@@ -219,6 +298,17 @@ export function AccountCard({
           if (chosen) void upload(chosen);
         }}
       />
+      <Dialog open={viewing} onOpenChange={setViewing}>
+        <DialogContent className="max-w-md">
+          <DialogTitle className="text-sm">{card.name}</DialogTitle>
+          {photo ? (
+            <img src={photo} alt={`${card.name}'s profile picture`} className="max-h-[70vh] w-full rounded-md object-contain" />
+          ) : (
+            <p className="text-xs text-muted-foreground">There is no photo saved for this account.</p>
+          )}
+        </DialogContent>
+      </Dialog>
+      <MemberPassDialog open={passOpen} onOpenChange={setPassOpen} />
     </div>
   );
 }

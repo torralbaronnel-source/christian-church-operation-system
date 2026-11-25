@@ -27,7 +27,7 @@ import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/com
 import { ministryDirectory } from "@/lib/ministry-directory";
 import { financeSections } from "@/lib/finance-sections";
 import { visibleMemberViewLinks } from "@/features/membership/membership-directory";
-import { profileInitials, type AccountProfile } from "@/features/account/account-directory";
+import { profileInitials, themePrefersDark, type AccountProfile } from "@/features/account/account-directory";
 import { getAccountProfileFn } from "@/features/account/account.functions";
 import { useActiveChurch } from "@/lib/active-church";
 import { useChurchTerminology } from "@/lib/terminology";
@@ -375,6 +375,19 @@ export function AppShell({ children }: { children: ReactNode }) {
       alive = false;
     };
   }, []);
+
+  // The chosen theme is applied to the page itself, so every screen follows it.
+  // "Match device" keeps listening, in case the machine switches at dusk.
+  useEffect(() => {
+    const mode = profile?.themeMode ?? "light";
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () =>
+      document.documentElement.classList.toggle("dark", themePrefersDark(mode, media.matches));
+    apply();
+    if (mode !== "system") return;
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [profile?.themeMode]);
 
   const churchLabel = auth.authenticated ? auth.user.church.name : profile?.churchName?.trim() || "Your Church";
   const currentMinistry = ministryDirectory.find((ministry) => pathname === `/ministries/${ministry.id}`);

@@ -6,7 +6,15 @@ import { sameOrigin } from "@/lib/auth-directory";
 import { getRequest } from "@tanstack/react-start/server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import { putObject, publicObjectUrl, storageKey } from "@/lib/storage.server";
-import { avatarFolder, sniffImageType, validateAvatarFile } from "./account-directory";
+import {
+  avatarFolder,
+  dutyStatuses,
+  sniffImageType,
+  validateAvatarFile,
+  type AccountPass,
+  type DutyStatus,
+  type ThemeMode,
+} from "./account-directory";
 import {
   emptyProfile,
   normalizeAccountDraft,
@@ -34,6 +42,12 @@ function fail(error: unknown, fallback: string): { ok: false; error: string } {
 
 function toProfile(row: typeof accountProfiles.$inferSelect): AccountProfile {
   const density: AccountDensity = row.density === "compact" ? "compact" : "comfortable";
+  const themeMode: ThemeMode = row.themeMode === "dark" || row.themeMode === "system" ? row.themeMode : "light";
+  // An unknown status (an older row, or a value typed by hand) reads as active
+  // rather than leaving the card with a dot and no meaning.
+  const dutyStatus: DutyStatus = dutyStatuses.includes(row.dutyStatus as DutyStatus)
+    ? (row.dutyStatus as DutyStatus)
+    : "active";
   return {
     id: row.id,
     fullName: row.fullName,
@@ -46,6 +60,14 @@ function toProfile(row: typeof accountProfiles.$inferSelect): AccountProfile {
     landingPath: row.landingPath,
     sidebarCollapsed: row.sidebarCollapsed,
     clock24h: row.clock24h,
+    themeMode,
+    dutyStatus,
+    scannerBeep: row.scannerBeep,
+    lineupAlerts: row.lineupAlerts,
+    eventReminders: row.eventReminders,
+    givingReceipts: row.givingReceipts,
+    emergencyContactName: row.emergencyContactName,
+    emergencyContactPhone: row.emergencyContactPhone,
   };
 }
 
@@ -109,6 +131,13 @@ export async function saveAccountProfile(draft: AccountDraft): Promise<AccountRe
         landingPath: clean.landingPath,
         sidebarCollapsed: clean.sidebarCollapsed,
         clock24h: clean.clock24h,
+        themeMode: clean.themeMode,
+        scannerBeep: clean.scannerBeep,
+        lineupAlerts: clean.lineupAlerts,
+        eventReminders: clean.eventReminders,
+        givingReceipts: clean.givingReceipts,
+        emergencyContactName: clean.emergencyContactName,
+        emergencyContactPhone: clean.emergencyContactPhone,
       })
       .where(eq(accountProfiles.id, before.id))
       .returning();
@@ -262,6 +291,67 @@ export async function removeAccountAvatar(): Promise<AccountResult<AccountProfil
   } catch (error) {
     return fail(error, "Could not remove your photo. Try again in a moment.");
   }
+}
+
+/**
+ * Set the signed-in person's own presence.
+ *
+ * This is a personal toggle, not a permission, so it only ever writes the
+ * caller's own row — the profile id is derived from the session.
+ */
+export async function setDutyStatus(status: string): Promise<AccountResult<AccountProfile>> {
+  const identity = await requestIdentity();
+  if (!identity.session && !identity.developer) throw new Error("Sign in required.");
+  if (!sameOrigin(getRequest())) throw new Error("Same-origin request required.");
+  if (!dutyStatuses.includes(status as DutyStatus)) return { ok: false, error: "Choose one of the listed presence settings." };
+  try {
+    const db = await getDb();
+    const before = await getAccountProfile();
+    await db
+      .update(accountProfiles)
+      .set({ dutyStatus: status })
+      .where(eq(accountProfiles.id, before.id));
+    return { ok: true, data: await getAccountProfile() };
+  } catch (error) {
+    return fail(error, "Could not change your presence. Try again in a moment.");
+  }
+}
+
+/**
+ * The signed-in person's church pass: their permanent member number, which the
+ * attendance desk already reads out of a scanned QR code.
+ *
+ * The member record is found through the session's own church and email — never
+ * from a value sent by the browser — so a login can only ever fetch its own
+ * pass. No linked member record means no pass, which is normal for a platform
+ * operator who never joined a church roll.
+ */
+export async function getAccountPass(): Promise<AccountPass | null> {
+  const identity = await requestIdentity();
+  if (!identity.session) return null;
+  const person = identity.session.person;
+  if (!person.email) return null;
+  const db = await getDb();
+  const rows = await db
+    .select({
+      memberNo: churchMembers.permanentMemberNo,
+      title: churchMembers.title,
+      firstName: churchMembers.firstName,
+      lastName: churchMembers.lastName,
+      ministry: churchMembers.ministry,
+    })
+    .from(churchMembers)
+    .where(and(eq(churchMembers.churchId, person.churchId), eq(churchMembers.email, person.email)))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  const fullName = [row.title, row.firstName, row.lastName].map((part) => part?.trim()).filter(Boolean).join(" ");
+  return {
+    memberNo: row.memberNo,
+    fullName,
+    churchName: identity.session.church.name,
+    ministry: row.ministry,
+  };
 }
 
 export { PROFILE_ID };
