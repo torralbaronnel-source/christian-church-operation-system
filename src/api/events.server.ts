@@ -5,6 +5,12 @@ import { attendanceMethods } from "@/features/events/events-directory";
 import type { CheckinInput } from "@/features/events/events-directory";
 import type { EventsSnapshot } from "@/features/events/events.server";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import {
+  churchRefSchema,
+  eventCheckinInputSchema,
+  eventCreateInputSchema,
+  eventUpdateInputSchema,
+} from "@/schemas/events.schema";
 
 // The Schedule Event and Attendance endpoints, served by the `ccos-api` worker.
 //
@@ -13,54 +19,8 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // `events.server.ts` function the app used to call in-process. The acting role
 // is pinned to `church-admin` here exactly as it was pinned in the app.
 
-const churchRef = z.string().min(1).nullish();
+const churchRef = churchRefSchema;
 const rolePinned = "church-admin";
-
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose an event date.");
-const clock = z
-  .string()
-  .regex(/^\d{2}:\d{2}$/, "Use a HH:MM time.")
-  .optional()
-  .or(z.literal(""));
-
-const newEvent = z.object({
-  title: z.string().trim().min(1, "Enter an event title."),
-  description: z.string().optional(),
-  location: z.string().trim().min(1, "Enter the event location."),
-  eventDate: isoDate,
-  startsAt: clock,
-  endsAt: clock,
-  ministry: z.string().optional(),
-  capacity: z.number().int().min(0).max(100000).nullish(),
-  createdByRole: z.string().trim().min(1, "A role is required."),
-  churchId: churchRef,
-});
-
-const eventChange = z.object({
-  id: z.string().min(1),
-  actorRole: z.string().trim().min(1),
-  churchId: churchRef,
-  changes: z.object({
-    title: z.string().trim().min(1).optional(),
-    description: z.string().optional(),
-    location: z.string().trim().min(1).optional(),
-    eventDate: isoDate.optional(),
-    startsAt: clock,
-    endsAt: clock,
-    ministry: z.string().optional(),
-    capacity: z.number().int().min(0).max(100000).nullish(),
-  }),
-});
-
-const checkinInput = z.object({
-  eventId: z.string().min(1, "Choose an event first."),
-  memberRef: z.string().trim().min(1, "Scan a QR code or enter a member number."),
-  memberName: z.string().optional(),
-  ministry: z.string().optional(),
-  method: z.enum(attendanceMethods),
-  actorRole: z.string().trim().min(1),
-  churchId: churchRef,
-});
 
 export const eventsApi = new Hono();
 
@@ -77,7 +37,7 @@ eventsApi.post("/list", async (c) => {
 });
 
 eventsApi.post("/create", async (c) => {
-  const data = newEvent.parse(await readBody(c));
+  const data = eventCreateInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "events", "write");
   const { createEvent } = await import("@/features/events/events.server");
   return c.json(
@@ -97,7 +57,7 @@ eventsApi.post("/create", async (c) => {
 });
 
 eventsApi.post("/update", async (c) => {
-  const data = eventChange.parse(await readBody(c));
+  const data = eventUpdateInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "events", "write");
   const { updateEvent } = await import("@/features/events/events.server");
   return c.json(
@@ -134,7 +94,7 @@ eventsApi.post("/attendance", async (c) => {
 });
 
 eventsApi.post("/checkin", async (c) => {
-  const data = checkinInput.parse(await readBody(c));
+  const data = eventCheckinInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "attendance", "write");
   const { markPresent } = await import("@/features/events/events.server");
   const input: CheckinInput = {

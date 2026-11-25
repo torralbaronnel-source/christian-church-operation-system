@@ -103,6 +103,24 @@ const labelOverrides: Record<string, string> = {
   requesterName: "Your name",
 };
 
+/**
+ * The field a refusal is about, as a dotted path: `changes.firstName`.
+ *
+ * A screen needs to put the sentence beside the right box, and "First name is
+ * required." alone does not say which one when a form edits many at once. A
+ * list entry keeps its index (`lines.0.value`) because two rows can hold the
+ * same field name and only one of them is wrong.
+ *
+ * Returns an empty string when the refusal is about the whole body - a wrong
+ * type for the payload itself names no single box.
+ */
+export function fieldPathFor(error: unknown): string {
+  if (!(error instanceof ZodError)) return "";
+  const issue = error.issues[0];
+  if (!issue || issue.path.length === 0) return "";
+  return issue.path.join(".");
+}
+
 function labelFor(path: (string | number)[]): string {
   // The last name on the path is the box that is actually empty: for
   // `["draft", "toChurchId"]` that is "toChurchId", and for a plain field it is

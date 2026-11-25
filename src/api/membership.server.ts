@@ -30,6 +30,13 @@ import {
   type MembershipResult,
 } from "@/features/membership/membership.server";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import {
+  memberCreateInputSchema,
+  memberIdInputSchema,
+  memberUpdateInputSchema,
+  membershipActorInputSchema,
+  membershipScopeInputSchema,
+} from "@/schemas/membership.schema";
 
 // The Church Membership endpoints, served by the `ccos-api` worker.
 //
@@ -37,40 +44,6 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // `requirePortalAccess(churchId, …)` guard and the same `membership.server.ts`
 // function the app used to call in-process. The church is always derived from
 // the session; the body may name one, and the guard refuses a mismatch.
-const churchInput = z.object({
-  churchId: z.string().optional(),
-  role: z.string().default("church-admin"),
-});
-const churchOnly = z.object({ churchId: z.string().optional() });
-
-const draftSchema = z.object({
-  title: z.string().optional(),
-  firstName: z.string().trim().min(1, "First name is required."),
-  lastName: z.string().trim().min(1, "Last name is required."),
-  email: z.string().trim().optional(),
-  phone: z.string().trim().optional(),
-  socialMedia: z.string().trim().optional(),
-  homeAddress: z.string().optional(),
-  birthday: z.string().optional(),
-  civilStatus: z.string().optional(),
-  emergencyContact: z.string().optional(),
-  emergencyPhone: z.string().optional(),
-  householdName: z.string().optional(),
-  familyRole: z.string().optional(),
-  familyNotes: z.string().optional(),
-  status: z.enum(memberStatuses).default("active"),
-  firstVisitDate: z.string().optional(),
-  salvationDate: z.string().optional(),
-  waterBaptismDate: z.string().optional(),
-  membershipClassDate: z.string().optional(),
-  ministry: z
-    .string()
-    .nullable()
-    .optional()
-    .transform((value) => value ?? null),
-  servingTitle: z.string().optional(),
-  pastoralNotes: z.string().optional(),
-});
 
 /**
  * What the reader of this church's records may actually see.
@@ -172,7 +145,7 @@ membershipApi.use("/*", async (c, next) => {
 });
 
 membershipApi.post("/list", async (c) => {
-  const data = churchInput.parse((await readBody(c)) || {});
+  const data = membershipActorInputSchema.parse((await readBody(c)) || {});
   const access = await requirePortalAccess(data.churchId, "membership", "read");
   const capabilities = await redactCapabilities(access.churchId);
   const result = await redactResult(
@@ -192,30 +165,25 @@ membershipApi.post("/list", async (c) => {
 });
 
 membershipApi.post("/attendance-recency", async (c) => {
-  const data = churchOnly.parse((await readBody(c)) || {});
+  const data = membershipScopeInputSchema.parse((await readBody(c)) || {});
   const access = await requirePortalAccess(data.churchId, "membership", "read");
   return c.json(await memberAttendanceRecency(access.churchId));
 });
 
 membershipApi.post("/next-no", async (c) => {
-  const data = churchOnly.parse((await readBody(c)) || {});
+  const data = membershipScopeInputSchema.parse((await readBody(c)) || {});
   const access = await requirePortalAccess(data.churchId, "membership", "read");
   return c.json(await nextMemberNo(access.churchId));
 });
 
 membershipApi.post("/church-name", async (c) => {
-  const data = churchOnly.parse((await readBody(c)) || {});
+  const data = membershipScopeInputSchema.parse((await readBody(c)) || {});
   const access = await requirePortalAccess(data.churchId, "membership", "read");
   return c.json(await currentChurchName(access.churchId));
 });
 
-const createInput = draftSchema.extend({
-  churchId: z.string().optional(),
-  role: z.string().default("church-admin"),
-});
-
 membershipApi.post("/create", async (c) => {
-  const data = createInput.parse(await readBody(c));
+  const data = memberCreateInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "membership", "write");
   if (data.pastoralNotes)
     await requirePortalAccess(access.churchId, "membership.pastoral-notes", "write");
@@ -224,15 +192,8 @@ membershipApi.post("/create", async (c) => {
   return c.json(await redactResult(await createMember(input), access.churchId));
 });
 
-const updateInput = z.object({
-  id: z.string().min(1, "Choose a member."),
-  role: z.string().default("church-admin"),
-  churchId: z.string().optional(),
-  changes: draftSchema.partial(),
-});
-
 membershipApi.post("/update", async (c) => {
-  const data = updateInput.parse(await readBody(c));
+  const data = memberUpdateInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "membership", "write");
   if (data.changes.pastoralNotes !== undefined)
     await requirePortalAccess(access.churchId, "membership.pastoral-notes", "write");
@@ -244,14 +205,8 @@ membershipApi.post("/update", async (c) => {
   );
 });
 
-const idInput = z.object({
-  id: z.string().min(1, "Choose a member."),
-  role: z.string().default("church-admin"),
-  churchId: z.string().optional(),
-});
-
 membershipApi.post("/archive", async (c) => {
-  const data = idInput.parse(await readBody(c));
+  const data = memberIdInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "membership", "delete");
   const result = await archiveMember(data.id, "church-admin", access.churchId);
   return c.json(
@@ -262,7 +217,7 @@ membershipApi.post("/archive", async (c) => {
 });
 
 membershipApi.post("/get", async (c) => {
-  const data = idInput.parse(await readBody(c));
+  const data = memberIdInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "membership", "read");
   const capabilities = await redactCapabilities(access.churchId);
   const result = await redactResult(
@@ -321,7 +276,7 @@ membershipApi.post("/churches", async (c) => {
 });
 
 membershipApi.post("/current-church-name", async (c) => {
-  const data = churchOnly.parse((await readBody(c)) || {});
+  const data = membershipScopeInputSchema.parse((await readBody(c)) || {});
   const access = await requirePortalAccess(data.churchId, "membership", "read");
   return c.json(await currentChurchName(access.churchId));
 });

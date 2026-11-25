@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requirePortalAccess } from "@/lib/auth-session.server";
 import type { ChurchLandingPageChange } from "@/features/landing-page/landing-page-directory";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import { churchOnlyInputSchema as churchInput } from "@/schemas/common.schema";
 
 // The church website (landing page) endpoints, served by `ccos-api`.
 //
@@ -10,7 +11,7 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // still live in `landing-page.server.ts` and the shared portal guard, so a
 // hidden button still cannot edit another church's website.
 
-const churchInput = z.object({ churchId: z.string().optional() });
+
 
 const text = z.string().max(2000).optional();
 const listId = z.string().max(64).optional();

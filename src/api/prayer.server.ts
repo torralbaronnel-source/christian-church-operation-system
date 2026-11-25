@@ -3,6 +3,15 @@ import { z } from "zod";
 import { requireAction, requirePortalAccess } from "@/lib/auth-session.server";
 import { tierGuard, tierOfTab, tabFromSearch } from "@/features/prayer/prayer-directory";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import {
+  churchRefSchema,
+  portalPrayerSubmitSchema,
+  prayerApproveSchema,
+  prayerPastoralNoteSchema,
+  prayerPraiseSchema,
+  prayerTargetSchema,
+  publicPrayerSubmitSchema,
+} from "@/schemas/prayer.schema";
 
 // Prayer Requests, served by `ccos-api`.
 //
@@ -14,39 +23,7 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // wall it touches *before* the domain helper runs, and the wall a request lives
 // on is read from the database — never taken from the browser.
 
-const churchRef = z.string().min(1).nullish();
-
-const tierSchema = z.enum(["public", "intercessory", "pastoral"]);
-const urgencySchema = z.enum(["normal", "urgent", "critical"]);
-const emailSchema = z.union([z.string().trim().email("Enter a valid email address."), z.literal("")]).optional();
-
-const submission = {
-  title: z.string().trim().min(4, "Give the request a short title.").max(120),
-  description: z.string().trim().min(10, "Write at least a sentence about what to pray for.").max(2000),
-  category: z.string().trim().max(40).optional(),
-  confidentiality: tierSchema.default("public"),
-  urgency: urgencySchema.default("normal"),
-  isAnonymous: z.boolean().default(false),
-  requesterEmail: emailSchema,
-  requesterPhone: z.string().trim().max(30).optional(),
-  // The honeypot. A person leaves it empty; a bot fills every field it finds.
-  website: z.string().optional(),
-};
-
-const portalSubmitInput = z.object({
-  ...submission,
-  churchId: churchRef,
-  requesterName: z.string().trim().max(120).optional(),
-});
-
-const publicSubmitInput = z.object({
-  ...submission,
-  slug: z.string().trim().min(1),
-  requesterName: z
-    .string()
-    .trim()
-    .min(2, "Your name is required — or tick that you would like to stay anonymous."),
-});
+const churchRef = churchRefSchema;
 
 /** Whether this reader may let a screened request onto the public wall. */
 async function mayModerate(access: {
@@ -103,7 +80,7 @@ prayerApi.post("/list", async (c) => {
 prayerApi.post("/submit", async (c) => {
   const body = await readBody(c);
   const access = await requirePortalAccess(churchIdIn(body), "prayer", "create");
-  const data = portalSubmitInput.parse(body);
+  const data = portalPrayerSubmitSchema.parse(body);
   // A signed-in member's name comes from their own record, not from the browser.
   const requesterName = (access.person?.fullName ?? data.requesterName ?? "").trim();
   if (!requesterName) throw new Error("Tell us your name, or tick that you would like to stay anonymous.");
@@ -121,7 +98,7 @@ prayerApi.post("/submit", async (c) => {
 prayerApi.post("/pray", async (c) => {
   const body = await readBody(c);
   const access = await requirePortalAccess(churchIdIn(body), "prayer", "read");
-  const data = z.object({ churchId: churchRef, id: z.string().trim().min(1, "Choose a request.") }).parse(body);
+  const data = prayerTargetSchema.parse(body);
   const { prayForRequest } = await import("@/features/prayer/prayer.server");
   return c.json(await prayForRequest(access.churchId, data.id, { personId: access.person?.id ?? null }));
 });
@@ -130,13 +107,7 @@ prayerApi.post("/pray", async (c) => {
 prayerApi.post("/praise", async (c) => {
   const body = await readBody(c);
   const known = await requirePortalAccess(churchIdIn(body), "prayer", "read");
-  const data = z
-    .object({
-      churchId: churchRef,
-      id: z.string().trim().min(1, "Choose a request."),
-      praiseReport: z.string().trim().min(3, "Write a line about how God answered.").max(2000),
-    })
-    .parse(body);
+  const data = prayerPraiseSchema.parse(body);
   const { prayerTierOf, recordPraiseReport } = await import("@/features/prayer/prayer.server");
   // The wall is read from the database, so a public-only grant cannot mark a
   // pastors' request answered.
@@ -155,9 +126,7 @@ prayerApi.post("/praise", async (c) => {
 prayerApi.post("/approve", async (c) => {
   const body = await readBody(c);
   const access = await requirePortalAccess(churchIdIn(body), "prayer", "approve");
-  const data = z
-    .object({ churchId: churchRef, id: z.string().trim().min(1, "Choose a request."), approved: z.boolean() })
-    .parse(body);
+  const data = prayerApproveSchema.parse(body);
   const { setPrayerApproval } = await import("@/features/prayer/prayer.server");
   return c.json(await setPrayerApproval(access.churchId, data.id, data.approved));
 });
@@ -166,14 +135,7 @@ prayerApi.post("/approve", async (c) => {
 prayerApi.post("/pastoral-note", async (c) => {
   const body = await readBody(c);
   const access = await requirePortalAccess(churchIdIn(body), "prayer.pastoral", "write");
-  const data = z
-    .object({
-      churchId: churchRef,
-      id: z.string().trim().min(1, "Choose a request."),
-      notes: z.string().trim().min(3, "Write at least a short note.").max(2000),
-      assignedPastorId: z.string().trim().min(1).nullish(),
-    })
-    .parse(body);
+  const data = prayerPastoralNoteSchema.parse(body);
   const { savePrayerPastoralNote } = await import("@/features/prayer/prayer.server");
   return c.json(
     await savePrayerPastoralNote(access.churchId, data.id, {
@@ -218,7 +180,7 @@ function callerMeta(c: { req: { header: (name: string) => string | undefined } }
 
 /** POST /api/public/churches/:slug/prayer-requests — anyone may send a need. */
 publicPrayerApi.post("/:slug/prayer-requests", async (c) => {
-  const data = publicSubmitInput.parse({ ...((await readBody(c)) as object), slug: c.req.param("slug") });
+  const data = publicPrayerSubmitSchema.parse({ ...((await readBody(c)) as object), slug: c.req.param("slug") });
   const { submitPublicPrayer } = await import("@/features/prayer/prayer.server");
   const result = await submitPublicPrayer(data.slug, data, callerMeta(c));
   // A refusal here is always about what was sent — a missing name, a held word, a

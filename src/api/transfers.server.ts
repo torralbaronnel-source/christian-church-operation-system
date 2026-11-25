@@ -4,6 +4,7 @@ import { requirePortalAccess } from "@/lib/auth-session.server";
 import type { TransferRecord } from "@/features/transfers/transfers-directory";
 import type { TransfersResult } from "@/features/transfers/transfers.server";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import { churchOnlyInputSchema as churchInput } from "@/schemas/common.schema";
 
 // The member-transfer endpoints, served by the `ccos-api` worker.
 //
@@ -13,7 +14,7 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // acceptance takes a person off the sending roll — those permissions did not
 // move, they are asked for here exactly as the app asked for them.
 
-const churchInput = z.object({ churchId: z.string().optional() });
+
 
 const actorInput = churchInput.extend({
   id: z.string().min(1),

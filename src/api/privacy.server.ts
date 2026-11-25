@@ -4,6 +4,7 @@ import { requirePortalAccess, requestIdentity } from "@/lib/auth-session.server"
 import { authorize } from "./guards.server";
 import { getObject } from "@/lib/storage.server";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import { churchOnlyInputSchema as churchOnly } from "@/schemas/common.schema";
 import {
   consentState,
   dataRequestQueue,
@@ -26,7 +27,7 @@ import {
 // Transport only: each handler parses, then asks the same guard the app used in
 // process, then calls one function in privacy.server.ts. The church always comes
 // from the session — the body may name one and the guard refuses a mismatch.
-const churchOnly = z.object({ churchId: z.string().optional() });
+
 const churchMember = churchOnly.extend({ memberId: z.string().min(1, "Choose the member.") });
 
 export const privacyApi = new Hono();

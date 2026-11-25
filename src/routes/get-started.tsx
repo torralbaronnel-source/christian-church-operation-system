@@ -13,6 +13,7 @@ import {
   slugApplicationVerdict,
 } from "@/lib/portal-requests-directory";
 import { submitPortalRequestFn } from "@/lib/portal-requests.functions";
+import { portalRequestSubmitSchema } from "@/schemas/portal-requests.schema";
 import { PLATFORM_SUPPORT_DISPLAY } from "@/lib/support-contact";
 
 const title = "Get started — request your church portal";
@@ -143,25 +144,32 @@ function GetStartedPage() {
     }
     setBusy(true);
     try {
-      const result = await submitPortalRequestFn({
-        data: {
-          churchName: form.churchName,
-          desiredSlug: form.desiredSlug,
-          denominationOrNetwork: form.denominationOrNetwork || undefined,
-          city: form.city,
-          province: form.province,
-          requesterFullName: form.requesterFullName,
-          requesterRole: form.requesterRole,
-          requesterEmail: form.requesterEmail,
-          requesterPhone: form.requesterPhone,
-          approxCongregationSize: form.approxCongregationSize,
-          currentSystemUsed: form.currentSystemUsed || undefined,
-          requestReason: form.requestReason,
-          targetLaunchDate: form.targetLaunchDate || undefined,
-          priorityModules: form.priorityModules,
-          website: form.website,
-        },
-      });
+      const payload = {
+        churchName: form.churchName,
+        desiredSlug: form.desiredSlug,
+        denominationOrNetwork: form.denominationOrNetwork || undefined,
+        city: form.city,
+        province: form.province,
+        requesterFullName: form.requesterFullName,
+        requesterRole: form.requesterRole,
+        requesterEmail: form.requesterEmail,
+        requesterPhone: form.requesterPhone,
+        approxCongregationSize: form.approxCongregationSize,
+        currentSystemUsed: form.currentSystemUsed || undefined,
+        requestReason: form.requestReason,
+        targetLaunchDate: form.targetLaunchDate || undefined,
+        priorityModules: form.priorityModules,
+        website: form.website,
+      };
+      // The same rules the worker applies, applied here first. A missing name or
+      // a too-short reason is answered in place, with the schema's own sentence,
+      // instead of being typed out twice and drifting apart.
+      const checked = portalRequestSubmitSchema.safeParse(payload);
+      if (!checked.success) {
+        setError(checked.error.issues[0]?.message ?? "Check the details and try again.");
+        return;
+      }
+      const result = await submitPortalRequestFn({ data: payload });
       if (!result.ok) {
         setError(result.error);
         return;

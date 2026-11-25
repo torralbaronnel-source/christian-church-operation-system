@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requirePortalAccess } from "@/lib/auth-session.server";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import { churchRefSchema as churchRef } from "@/schemas/common.schema";
 
 // The Pastoral Care endpoints, served by `ccos-api`.
 //
@@ -10,7 +11,7 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // cannot widen who reads a care note. The reason a note list is refused travels
 // back with the message — it is never swallowed.
 
-const churchRef = z.string().min(1).nullish();
+
 
 export const pastoralApi = new Hono();
 

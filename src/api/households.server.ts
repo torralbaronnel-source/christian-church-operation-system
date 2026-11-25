@@ -12,12 +12,13 @@ import {
 } from "@/features/households/households.server";
 import type { HouseholdChange, HouseholdRecord } from "@/features/households/households-directory";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import { churchOnlyInputSchema as churchInput } from "@/schemas/common.schema";
 
 // The Household / Family Unit endpoints, served by the `ccos-api` worker.
 //
 // Transport only. Tenancy and permissions stay in `households.server.ts` and in
 // the shared portal guard, so a hidden button can never link two churches.
-const churchInput = z.object({ churchId: z.string().optional() });
+
 
 const draftSchema = z.object({
   familyName: z.string().trim().min(1, "Family name is required."),

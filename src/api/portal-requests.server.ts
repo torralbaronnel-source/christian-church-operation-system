@@ -2,6 +2,13 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireDevAccess } from "@/lib/dev-access.server";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import {
+  portalRequestApproveSchema,
+  portalRequestIdSchema,
+  portalRequestRejectSchema,
+  portalRequestReviewSchema,
+  portalRequestSubmitSchema,
+} from "@/schemas/portal-requests.schema";
 
 // Church portal requests, served by `ccos-api` in two halves.
 //
@@ -10,42 +17,6 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // `platformRequestsApi` is the review side, and every route in it asks for a
 // platform staff session before it reads or writes anything.
 
-const submitInput = z.object({
-  churchName: z.string().trim().min(2, "Church name is required."),
-  desiredSlug: z.string().trim().min(1, "The address you would like is required."),
-  denominationOrNetwork: z.string().trim().max(120).optional(),
-  city: z.string().trim().min(1, "City is required."),
-  province: z.string().trim().min(1, "Province is required."),
-  requesterFullName: z.string().trim().min(2, "Your full name is required."),
-  requesterRole: z.string().trim().min(2, "Your role in the church is required."),
-  requesterEmail: z.string().trim().email("Enter a valid email address."),
-  requesterPhone: z.string().trim().min(7, "A mobile number is required."),
-  approxCongregationSize: z.string().trim().min(1, "Choose your congregation size."),
-  currentSystemUsed: z.string().trim().max(160).optional(),
-  requestReason: z.string().trim().min(20, "Tell us in a sentence what you need — at least 20 characters."),
-  targetLaunchDate: z.string().trim().max(60).optional(),
-  priorityModules: z.array(z.string()).max(20).optional(),
-  // The honeypot. A person leaves it empty; a bot fills every field it finds.
-  website: z.string().optional(),
-});
-
-const reviewInput = z.object({
-  id: z.string().trim().min(1, "Choose a request."),
-  status: z.enum(["pending", "under_review", "approved"]).optional(),
-  reviewerNotes: z.string().max(2000).nullable().optional(),
-});
-
-const rejectInput = z.object({
-  id: z.string().trim().min(1, "Choose a request."),
-  reason: z.string().trim().min(3, "Enter why the request is being declined."),
-  notify: z.boolean().default(true),
-});
-
-const approveInput = z.object({
-  id: z.string().trim().min(1, "Choose a request."),
-  reviewerNotes: z.string().max(2000).nullable().optional(),
-  sendWelcomeEmail: z.boolean().default(true),
-});
 
 export const publicRequestsApi = new Hono();
 
@@ -62,7 +33,7 @@ publicRequestsApi.use("/*", async (c, next) => {
  * form, the tenth is not.
  */
 publicRequestsApi.post("/portal-requests", async (c) => {
-  const data = submitInput.parse(await readBody(c));
+  const data = portalRequestSubmitSchema.parse(await readBody(c));
   const { submitPortalRequest } = await import("@/lib/portal-requests.server");
   const forwarded = c.req.header("x-forwarded-for") ?? "";
   const result = await submitPortalRequest(data, {
@@ -96,7 +67,7 @@ platformRequestsApi.post("/list", async (c) => {
 
 /** POST /api/platform/portal-requests/detail — one application with its trail. */
 platformRequestsApi.post("/detail", async (c) => {
-  const data = z.object({ id: z.string().trim().min(1, "Choose a request.") }).parse(await readBody(c));
+  const data = portalRequestIdSchema.parse(await readBody(c));
   await requireDevAccess("read");
   const { getPortalRequest } = await import("@/lib/portal-requests.server");
   return c.json(await getPortalRequest(data.id));
@@ -104,7 +75,7 @@ platformRequestsApi.post("/detail", async (c) => {
 
 /** POST /api/platform/portal-requests/review — move it, and record what was written. */
 platformRequestsApi.post("/review", async (c) => {
-  const data = reviewInput.parse(await readBody(c));
+  const data = portalRequestReviewSchema.parse(await readBody(c));
   const staff = await requireDevAccess();
   const { reviewPortalRequest } = await import("@/lib/portal-requests.server");
   return c.json(
@@ -118,7 +89,7 @@ platformRequestsApi.post("/review", async (c) => {
 
 /** POST /api/platform/portal-requests/approve — one click, tenant live. */
 platformRequestsApi.post("/approve", async (c) => {
-  const data = approveInput.parse(await readBody(c));
+  const data = portalRequestApproveSchema.parse(await readBody(c));
   const staff = await requireDevAccess();
   const { approvePortalRequest } = await import("@/lib/portal-requests.server");
   const result = await approvePortalRequest(data.id, {
@@ -133,7 +104,7 @@ platformRequestsApi.post("/approve", async (c) => {
 
 /** POST /api/platform/portal-requests/reject — decline, with a reason. */
 platformRequestsApi.post("/reject", async (c) => {
-  const data = rejectInput.parse(await readBody(c));
+  const data = portalRequestRejectSchema.parse(await readBody(c));
   const staff = await requireDevAccess();
   const { rejectPortalRequest } = await import("@/lib/portal-requests.server");
   const result = await rejectPortalRequest(data.id, {

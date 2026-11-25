@@ -6,6 +6,12 @@ import { parseMoneyToMinor } from "@/features/finance/finance-directory";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 import { financeResource, financeSectionIds } from "@/lib/finance-sections";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import {
+  churchRefSchema,
+  donationInputSchema,
+  expenseInputSchema,
+  sundayBatchInputSchema,
+} from "@/schemas/finance.schema";
 
 // The Church Finance endpoints, served by the `ccos-api` worker.
 //
@@ -15,48 +21,7 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // validated there, and the county chain still has one guarded step per action,
 // so a screen that only shows the counting form cannot record a deposit.
 
-const churchRef = z.string().min(1).nullish();
-
-const newBatch = z.object({
-  serviceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a service date."),
-  serviceCategory: z.string().min(1, "Choose the service."),
-  counter1: z.string().trim().min(1, "Name the first counter."),
-  counter2: z.string().trim().min(1, "Name the second counter."),
-  lines: z
-    .array(z.object({ value: z.number().int().min(1), count: z.number().int().min(0).max(9999) }))
-    .max(20),
-  onlineMinor: z.number().int().min(0).default(0),
-  checksMinor: z.number().int().min(0).default(0),
-  notes: z.string().optional(),
-  targetAccountId: z.string().optional(),
-  churchId: churchRef,
-});
-
-const newDonation = z.object({
-  campaign: z.string().min(1, "Choose a campaign."),
-  donorName: z.string().optional(),
-  anonymous: z.boolean().default(false),
-  method: z.enum(["cash", "bank-transfer", "check", "gcash", "maya", "in-kind"]),
-  reference: z.string().optional(),
-  amount: z.string().min(1, "Enter an amount."),
-  receivedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date received."),
-  fundId: z.string().optional(),
-  notes: z.string().optional(),
-  churchId: churchRef,
-});
-
-const newExpense = z.object({
-  payee: z.string().trim().min(1, "Enter who is being paid."),
-  purpose: z.string().trim().min(1, "Describe the expense."),
-  category: z.string().min(1, "Choose a budget category."),
-  amount: z.string().min(1, "Enter an amount."),
-  requestedBy: z.string().trim().min(1, "Name the requester."),
-  fundId: z.string().optional(),
-  ministryId: z.string().optional(),
-  budgetId: z.string().optional(),
-  attachmentUrl: z.string().optional(),
-  churchId: churchRef,
-});
+const churchRef = churchRefSchema;
 
 export const financeApi = new Hono();
 
@@ -106,7 +71,7 @@ financeApi.post("/load", async (c) => {
 });
 
 financeApi.post("/batch/create", async (c) => {
-  const data = newBatch.parse(await readBody(c));
+  const data = sundayBatchInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "finance.tithes", "write");
   const { createBatch } = await import("@/features/finance/finance.server");
   return c.json(await createBatch({ ...data, churchId: access.churchId }));
@@ -120,14 +85,14 @@ financeApi.post("/batch/lock", async (c) => {
 });
 
 financeApi.post("/donation/create", async (c) => {
-  const data = newDonation.parse(await readBody(c));
+  const data = donationInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "finance.donations", "write");
   const { createDonation } = await import("@/features/finance/finance.server");
   return c.json(await createDonation({ ...data, churchId: access.churchId }));
 });
 
 financeApi.post("/expense/create", async (c) => {
-  const data = newExpense.parse(await readBody(c));
+  const data = expenseInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "finance.expenses", "write");
   // The requester recorded against the expense is the signed-in person, not the
   // name typed in the form, so a record cannot claim someone else raised it.

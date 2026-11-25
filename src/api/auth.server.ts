@@ -15,6 +15,7 @@ import { platformOwnerMatrix } from "@/features/permissions/permissions-director
 import { writeAudit } from "@/features/audit-log/audit.server";
 import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { extractHost, servesDeveloperConsole } from "@/lib/host-resolution";
+import { forgotPasswordInputSchema, resetPasswordInputSchema } from "@/schemas/auth.schema";
 
 // The sign-in endpoints. Identity itself stays in WorkOS: this module only
 // turns a verified WorkOS session into a CCOS profile. A platform operator gets
@@ -446,12 +447,11 @@ authApi.get("/me", async c => {
  * answer is the same sentence whether or not the address belongs to an account,
  * so this endpoint cannot be used to learn who works at a church.
  */
-const forgotPasswordSchema = z.object({ churchId: z.string().min(1), email: z.string().min(1) });
-const resetPasswordSchema = z.object({ token: z.string().min(1), newPassword: z.string().min(1) });
+
 
 authApi.post("/forgot-password", async c => {
   if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
-  const parsed = forgotPasswordSchema.safeParse(await c.req.json().catch(() => null));
+  const parsed = forgotPasswordInputSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Enter your email address." }, 400);
   const { requestPasswordReset } = await import("@/features/password-reset/password-reset.server");
   const answer = await requestPasswordReset({
@@ -470,7 +470,7 @@ authApi.post("/forgot-password", async c => {
  */
 authApi.post("/reset-password", async c => {
   if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
-  const parsed = resetPasswordSchema.safeParse(await c.req.json().catch(() => null));
+  const parsed = resetPasswordInputSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Enter your new password." }, 400);
   const { resetForgottenPassword } = await import("@/features/password-reset/password-reset.server");
   const answer = await resetForgottenPassword({

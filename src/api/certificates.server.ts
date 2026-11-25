@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requirePortalAccess } from "@/lib/auth-session.server";
 import { normalizeMilestoneKind } from "@/features/certificates/certificates-directory";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import { churchOnlyInputSchema as churchInput } from "@/schemas/common.schema";
 
 // The spiritual milestones and certificate endpoints, served by `ccos-api`.
 //
@@ -10,7 +11,7 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // checks still live in `certificates.server.ts` and the shared portal guard, so
 // a hidden button still cannot reach another church's records.
 
-const churchInput = z.object({ churchId: z.string().optional() });
+
 
 const draftSchema = z.object({
   kind: z.string().min(1, "Choose the milestone."),

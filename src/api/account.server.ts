@@ -4,6 +4,7 @@ import { getCookie } from "hono/cookie";
 import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { requirePortalAccess } from "@/lib/auth-session.server";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import { accountProfileDraftSchema, accountScopeInputSchema } from "@/schemas/account.schema";
 
 // The account and audit endpoints, served by `ccos-api`.
 //
@@ -11,30 +12,6 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // server (name, title and email always come from the church record); the audit
 // trail is read-only and asks for the console sign-in or `users-roles` read.
 
-const draftSchema = z.object({
-  fullName: z.string(),
-  jobTitle: z.string().nullable().optional(),
-  email: z.string().nullable().optional(),
-  phone: z.string().nullable().optional(),
-  churchName: z.string().nullable().optional(),
-  density: z.enum(["comfortable", "compact"]),
-  landingPath: z.string().min(1),
-  sidebarCollapsed: z.boolean(),
-  clock24h: z.boolean(),
-  // Older clients do not send these yet, so each one falls back to the default
-  // rather than refusing an otherwise valid save.
-  themeMode: z.enum(["light", "dark", "system"]).default("light"),
-  scannerBeep: z.boolean().default(true),
-  lineupAlerts: z.boolean().default(true),
-  eventReminders: z.boolean().default(true),
-  givingReceipts: z.boolean().default(true),
-  emergencyContactName: z.string().nullable().optional(),
-  emergencyContactPhone: z.string().nullable().optional(),
-});
-
-const churchIdInput = z
-  .object({ churchId: z.string().min(1).nullish() })
-  .catch({ churchId: undefined });
 
 export const accountApi = new Hono();
 
@@ -49,7 +26,7 @@ accountApi.post("/read", async (c) => {
 });
 
 accountApi.post("/save", async (c) => {
-  const data = draftSchema.parse(await readBody(c));
+  const data = accountProfileDraftSchema.parse(await readBody(c));
   const { saveAccountProfile } = await import("@/features/account/account.server");
   return c.json(await saveAccountProfile(data));
 });
@@ -116,7 +93,7 @@ accountApi.post("/change-password", async (c) => {
 
 /** The audit trail: console staff see every church, a user only their own. */
 accountApi.post("/audit", async (c) => {
-  const data = churchIdInput.parse((await readBody(c)) ?? {});
+  const data = accountScopeInputSchema.parse((await readBody(c)) ?? {});
   const { listAuditEntries } = await import("@/features/audit-log/audit.server");
   if (await getDevStaff(getCookie(c, devCookieName)))
     return c.json(await listAuditEntries(300, data.churchId));

@@ -8,6 +8,7 @@ import {
   ticketStatuses,
 } from "@/features/support/support-directory";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
+import { churchOnlyInputSchema as churchInput } from "@/schemas/common.schema";
 
 // The support ticket endpoints, served by the `ccos-api` worker.
 //
@@ -16,7 +17,7 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 // call the church helpers — the staff ones are the only path that returns the
 // whole thread, and they ask for a platform session first.
 
-const churchInput = z.object({ churchId: z.string().optional() });
+
 
 export const supportApi = new Hono();
 

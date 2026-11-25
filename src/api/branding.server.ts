@@ -3,6 +3,7 @@ import { z } from "zod";
 import { brandingDraftSchema, logoSlotFields } from "@/features/branding/branding-directory";
 import { getBranding, saveBranding, uploadBrandImage } from "@/features/branding/branding.server";
 import { refusalStatus, messageFor } from "./route-helpers";
+import { churchOnlyInputSchema as churchInput } from "@/schemas/common.schema";
 
 // The branding endpoints, served by the `ccos-api` worker.
 //
@@ -10,7 +11,7 @@ import { refusalStatus, messageFor } from "./route-helpers";
 // used to call in-process do the work, and they still derive the church id from
 // the session through `requirePortalAccess`. A caller that names another
 // church is refused there, not here.
-const churchInput = z.object({ churchId: z.string().optional() });
+
 const slots = logoSlotFields.map((field) => field.key);
 
 const uploadInput = churchInput.extend({
