@@ -7,7 +7,7 @@ import { getDb } from "@/lib/db.server";
 import { apiApp } from "@/api/app";
 import { runWithRequest } from "../../worker/runtime-shim";
 import { sessionCookieName } from "@/lib/auth-session.server";
-import { authenticatePassword } from "@/lib/workos.server";
+import { authenticatePassword, updateWorkosUserProfile } from "@/lib/workos.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 
 // Signing in and signing out are the two moments the session cookie is written,
@@ -19,7 +19,7 @@ import { writeAudit } from "@/features/audit-log/audit.server";
 vi.mock("@/lib/db.server", () => ({ getDb: vi.fn() }));
 vi.mock("@/lib/workos.server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/workos.server")>();
-  return { ...actual, authenticatePassword: vi.fn() };
+  return { ...actual, authenticatePassword: vi.fn(), updateWorkosUserProfile: vi.fn() };
 });
 vi.mock("@/features/audit-log/audit.server", () => ({ writeAudit: vi.fn() }));
 
@@ -80,6 +80,10 @@ beforeEach(async () => {
     ok: true,
     data: { user: { id: PERSON.workosUserId, email: PERSON.email, email_verified: true } },
   } as never);
+  vi.mocked(updateWorkosUserProfile).mockResolvedValue({
+    ok: true,
+    data: { id: PERSON.workosUserId },
+  } as never);
 });
 
 afterEach(() => {
@@ -110,6 +114,41 @@ describe("a correct password", () => {
     const response = await signIn({ churchId: CHURCH.id, email: PERSON.email, password: "wrong-password" });
     expect(response.status).toBe(401);
     expect(response.headers.get("set-cookie")).toBeNull();
+  });
+});
+
+describe("an identity with the right password", () => {
+  it("signs in even though it was never marked verified, and marks it", async () => {
+    // A headless account is deliberately never mailed a confirmation link, so the
+    // flag stays false. Refusing the correct password over it locked a real church
+    // admin out of her own portal — the account was fine, the gate was not.
+    vi.mocked(authenticatePassword).mockResolvedValue({
+      ok: true,
+      data: { user: { id: PERSON.workosUserId, email: PERSON.email, email_verified: false } },
+    } as never);
+    const response = await signIn({ churchId: CHURCH.id, email: PERSON.email, password: "Faith-8392-Praise!" });
+    expect(response.status).toBe(200);
+    expect(vi.mocked(updateWorkosUserProfile)).toHaveBeenCalledWith(PERSON.workosUserId, {});
+  });
+
+  it("still refuses when the identity belongs to another address", async () => {
+    vi.mocked(authenticatePassword).mockResolvedValue({
+      ok: true,
+      data: { user: { id: PERSON.workosUserId, email: "someone.else@church.example", email_verified: true } },
+    } as never);
+    const response = await signIn({ churchId: CHURCH.id, email: PERSON.email, password: "Faith-8392-Praise!" });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("adopts the identity that signed in when the row linked an older one", async () => {
+    // A link left pointing at an identity the person no longer signs in with used to
+    // refuse a correct password for good, with no way for the admin to see why.
+    await client.execute("update people set workos_user_id = 'user_older' where id = 'ppl_maria'");
+    const response = await signIn({ churchId: CHURCH.id, email: PERSON.email, password: "Faith-8392-Praise!" });
+    expect(response.status).toBe(200);
+    const row = await client.execute("select workos_user_id from people where id = 'ppl_maria'");
+    expect(row.rows[0]?.["workos_user_id"]).toBe(PERSON.workosUserId);
   });
 });
 

@@ -7,7 +7,7 @@ import { getDb } from "@/lib/db.server";
 import { churchAuthSessions, churchAuthThrottle, churches, people, platformUsers } from "@/lib/schema";
 import { loginSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, parseTerminology, sameOrigin, sameSiteRequest, type AuthState, type ChurchBrand, type ChurchTerminology } from "@/lib/auth-directory";
 import { churchClosedMessage, type ChurchStatus } from "@/lib/church-directory";
-import { authenticatePassword } from "@/lib/workos.server";
+import { authenticatePassword, updateWorkosUserProfile } from "@/lib/workos.server";
 import { issueChurchSession, platformProfile, platformRoleLabels, platformRoles, resolveIdentity, sessionCookieName, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 import { platformOwnerMatrix } from "@/features/permissions/permissions-directory";
@@ -147,9 +147,19 @@ authApi.post("/login", async c => {
     : await db.select().from(platformUsers).where(and(eq(platformUsers.email, email), eq(platformUsers.status, "active"), eq(platformUsers.platformRole, "owner")));
   const result = await authenticatePassword(email, password);
   const user = result.ok ? result.data.user : null;
-  if (!user || user.email_verified !== true || user.email.toLowerCase() !== email) return c.json({ error: generic }, 401);
+  // A correct password is the credential, so the verification flag never refuses one:
+  // an identity the church created headlessly is deliberately never mailed a
+  // confirmation link, which leaves `email_verified` false on a good account. That
+  // flag used to lock a real admin out of her own church with the right password.
+  if (!user || user.email.toLowerCase() !== email) return c.json({ error: generic }, 401);
+  if (user.email_verified !== true) await updateWorkosUserProfile(user.id, {}).catch(() => undefined);
   if (!person && !operator) return c.json({ error: generic }, 401);
-  if (person && person.workosUserId && person.workosUserId !== user.id) return c.json({ error: generic }, 401);
+  // A link that drifted to an older identity for the same address used to refuse a
+  // correct password for good. The row adopts the identity that really signed in.
+  if (person && person.workosUserId && person.workosUserId !== user.id) {
+    person.workosUserId = user.id;
+    await db.update(people).set({ workosUserId: user.id }).where(and(eq(people.id, person.id), eq(people.churchId, churchId)));
+  }
   if (operator && operator.workosUserId && operator.workosUserId !== user.id) return c.json({ error: generic }, 401);
   // A request made on one church's own domain may only sign that church in, so a
   // visitor on church-a.com cannot post church-b's id. This runs after the

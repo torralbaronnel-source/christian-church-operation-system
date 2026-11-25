@@ -159,10 +159,10 @@ export async function createHeadlessWorkosUser(params: {
 /**
  * Sets a new password on an existing identity.
  *
- * A property omitted from this request is left unchanged, so only `password`
- * travels: an admin reset never blanks the person's name or email. WorkOS sends
- * no reset email from here, which is the whole point — the admin hands the new
- * password over in person or by message.
+ * Setting a password also marks the address verified. `email_verified: true`
+ * stops WorkOS mailing a confirmation link the person never expects, and it is
+ * what makes the account usable: an identity that was only ever invited holds a
+ * false flag, and a correct password on such an account must not be refused.
  */
 export async function updateHeadlessWorkosPassword(
   workosUserId: string,
@@ -170,7 +170,7 @@ export async function updateHeadlessWorkosPassword(
 ): Promise<WorkosResult<{ id: string }>> {
   return call<{ id: string }>(`/user_management/users/${encodeURIComponent(workosUserId)}`, {
     method: "PUT",
-    body: { password: newPassword },
+    body: { password: newPassword, email_verified: true },
   }) as Promise<WorkosResult<{ id: string }>>;
 }
 
