@@ -45,3 +45,22 @@ if (!body.success) {
   throw new Error(`Upload failed (${response.status}): ${JSON.stringify(body.errors ?? body).slice(0, 400)}`);
 }
 console.log(`ccos-api deployed (${script.length} bytes)`);
+
+// The code and the schedule are separate settings: an upload sends the code, so
+// without this the worker would exist and never wake up on its own. The times
+// come from wrangler.json, where they are named once, and the `scheduled`
+// handler in api-entry.ts answers them.
+const crons = JSON.parse(fs.readFileSync("worker/wrangler.json", "utf8")).triggers?.crons ?? [];
+if (crons.length) {
+  const scheduled = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/ccos-api/schedules`,
+    {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(crons.map((cron) => ({ cron }))),
+    },
+  );
+  const answer = await scheduled.json().catch(() => ({}));
+  if (answer.success) console.log(`Scheduled runs set: ${crons.join(", ")}`);
+  else console.warn(`Schedules not set (${scheduled.status}): ${JSON.stringify(answer.errors ?? answer).slice(0, 300)}`);
+}

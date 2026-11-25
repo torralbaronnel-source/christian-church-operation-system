@@ -32,14 +32,62 @@ async function call(token, path, init = {}) {
  * the worker and the bucket, so it is refused by the Queues endpoints, while the
  * CLI's login already covers them. Whichever is available is used.
  */
-function wrangler(args) {
+function wrangler(args, options = {}) {
   const account = envSettings().CLOUDFLARE_ACCOUNT_ID;
-  execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", ["--no-install", "wrangler", ...args], {
-    stdio: "inherit",
-    shell: process.platform === "win32",
-    env: { ...process.env, ...(account ? { CLOUDFLARE_ACCOUNT_ID: account } : {}) },
-  });
+  const tolerate = options.tolerate ?? [];
+  try {
+    const output = execFileSync(
+      process.platform === "win32" ? "npx.cmd" : "npx",
+      ["--no-install", "wrangler", ...args],
+      {
+        encoding: "utf8",
+        shell: process.platform === "win32",
+        env: { ...process.env, ...(account ? { CLOUDFLARE_ACCOUNT_ID: account } : {}) },
+      },
+    );
+    if (output?.trim()) console.log(output.trim());
+  } catch (error) {
+    const output = `${error.stdout ?? ""}${error.stderr ?? ""}`;
+    if (output.trim()) console.log(output.trim());
+    // A deploy runs this after the first one, so "it is already there" is the
+    // normal answer. That is only tolerated where the caller says so: a queue
+    // that exists is what was wanted, a binding that failed is not.
+    if (tolerate.some((pattern) => pattern.test(output))) {
+      console.log(`wrangler ${args.slice(0, 2).join(" ")}: already in place`);
+      return;
+    }
+    throw error;
+  }
 }
+
+/**
+ * Cloudflare's way of saying the job is already done.
+ *
+ * 11009 is "that queue name is taken", 11004 is "that queue already has a
+ * consumer". Both mean the state asked for is the state it is in, which is
+ * exactly what a second deploy should find.
+ */
+const ALREADY_THERE = [
+  /already taken/i,
+  /already has a consumer/i,
+  /already exist/i,
+  /code:\s*11004/i,
+  /code:\s*11009/i,
+];
+
+/**
+ * The consumer settings, spelled the way this wrangler spells them.
+ *
+ * 10 messages a batch, a 5 second wait to fill one, 3 retries 30 seconds apart:
+ * a send that fails is tried again, and only a message that fails every try
+ * reaches the dead-letter queue.
+ */
+const CONSUMER_FLAGS = [
+  "--batch-size", "10",
+  "--batch-timeout", "5",
+  "--message-retries", "3",
+  "--retry-delay-secs", "30",
+];
 
 /** True when the failure was the token's scope rather than the queue's state. */
 function isAuthFailure(status, body) {
@@ -65,8 +113,8 @@ async function ensureQueue(token, account, queueName) {
   if (!created.ok) {
     if (!isAuthFailure(created.status, created.body)) throw queueError("create", queueName, created);
     // The token cannot reach the Queues API; the CLI can.
-    wrangler(["queues", "create", queueName]);
-    console.log(`Created queue ${queueName} through wrangler`);
+    wrangler(["queues", "create", queueName], { tolerate: ALREADY_THERE });
+    console.log(`Queue ${queueName} is in place (through wrangler)`);
     return { queue_name: queueName, queue_id: "" };
   }
   console.log(`Created queue ${queueName}`);
@@ -94,10 +142,10 @@ async function ensureConsumer(token, account, queue, dlqName) {
   if (!queue.queue_id) {
     wrangler([
       "queues", "consumer", "add", queue.queue_name, SCRIPT_NAME,
-      "--batch-size", "10", "--max-wait-time-ms", "5000",
-      "--max-retries", "3", "--dead-letter-queue", dlqName,
-    ]);
-    console.log(`Attached ${SCRIPT_NAME} to ${queue.queue_name} through wrangler`);
+      ...CONSUMER_FLAGS,
+      "--dead-letter-queue", dlqName,
+    ], { tolerate: ALREADY_THERE });
+    console.log(`${SCRIPT_NAME} listens to ${queue.queue_name} (through wrangler)`);
     return;
   }
 
@@ -121,10 +169,10 @@ async function ensureConsumer(token, account, queue, dlqName) {
     }
     wrangler([
       "queues", "consumer", "add", queue.queue_name, SCRIPT_NAME,
-      "--batch-size", "10", "--max-wait-time-ms", "5000",
-      "--max-retries", "3", "--dead-letter-queue", dlqName,
-    ]);
-    console.log(`Attached ${SCRIPT_NAME} to ${queue.queue_name} through wrangler`);
+      ...CONSUMER_FLAGS,
+      "--dead-letter-queue", dlqName,
+    ], { tolerate: ALREADY_THERE });
+    console.log(`${SCRIPT_NAME} listens to ${queue.queue_name} (through wrangler)`);
     return;
   }
   console.log(`Attached ${SCRIPT_NAME} to ${queue.queue_name}`);
