@@ -85,12 +85,6 @@ export const createBudgetFn = (input: Wrapped<ChurchRef> & { data: unknown }) =>
     body: input.data,
   });
 
-export const saveAssignmentFn = (input: Wrapped<ChurchRef> & { data: unknown }) =>
-  apiRequest<{ ok: boolean; error?: string }>("/api/finance/assignment/save", {
-    method: "POST",
-    body: input.data,
-  });
-
 /* ------------------------------------------------------------ member giving */
 
 export const createGivingFn = (input: Wrapped<ChurchRef> & { data: unknown }) =>

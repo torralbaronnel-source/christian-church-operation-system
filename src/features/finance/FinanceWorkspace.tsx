@@ -9,7 +9,6 @@ import {
   Landmark,
   PiggyBank,
   Receipt,
-  ShieldCheck,
   Wallet,
   X,
 } from "lucide-react";
@@ -17,7 +16,6 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
   AccountDialog,
-  AssignmentDialog,
   BatchDialog,
   BudgetDialog,
   DecisionDialog,
@@ -28,6 +26,7 @@ import {
   TransferDialog,
 } from "./finance-dialogs";
 import { Empty, Field, Kpi, Meter, Modal, Money, Notice, Panel, Pill } from "./finance-ui";
+import { financeSections } from "@/lib/finance-sections";
 import { CashChainPanel } from "./CashChainPanel";
 import { AccountIcon, FinancialDrawer, type DrawerTarget } from "./FinancialDrawer";
 import {
@@ -37,11 +36,8 @@ import {
   budgetStatus,
   donationCampaigns,
   expenseStatusLabels,
-  financeDuties,
   financePeriodLabels,
   cockpitPeriods,
-  financeRoleLabel,
-  financeRoles,
   filterExpenses,
   filterTransactions,
   formatMoney,
@@ -49,7 +45,6 @@ import {
   givingTypeLabels,
   ledgerTotals,
   monthlyFlow,
-  parsePermissions,
   paymentMethodLabels,
   periodRange,
   requiresDualApproval,
@@ -65,7 +60,6 @@ import {
   type FinanceSummary,
   type GivingRecord,
   type TransactionRecord,
-  type AssignmentRecord,
 } from "./finance-directory";
 import {
   approveExpenseFn,
@@ -80,7 +74,6 @@ import {
   loadFinanceFn,
   lockBatchFn,
   rejectExpenseFn,
-  saveAssignmentFn,
   searchGivingMembersFn,
   secondApprovalFn,
   transferAccountsFn,
@@ -99,7 +92,6 @@ type DialogState =
   | { kind: "expense" }
   | { kind: "account" }
   | { kind: "budget" }
-  | { kind: "assignment" }
   | { kind: "decision"; expense: ExpenseRecord; mode: "approve" | "reject" | "second" }
   | { kind: "disburse"; expense: ExpenseRecord }
   | { kind: "void"; expense: ExpenseRecord };
@@ -184,14 +176,14 @@ export function FinanceWorkspace({
     );
   }
 
-  if (!snapshot) return <p className="text-xs text-muted-foreground">Loading finance data…</p>;
+  if (!snapshot) return <p className="text-xs text-muted-foreground">Loading finance dataâ€¦</p>;
 
   if (!snapshot.churchId) {
     return (
       <Empty
         icon={Landmark}
         title="No church set up yet"
-        text="Create a church in the platform console first — finance records belong to a church."
+        text="Create a church in the platform console first â€” finance records belong to a church."
         action={
           <Button size="sm" className="text-xs" asChild>
             <Link to="/dev">Open the platform console</Link>
@@ -301,9 +293,6 @@ export function FinanceWorkspace({
 
       {section === "reports" && <ReportsSection snapshot={snapshot} summary={reportSummary} />}
 
-      {section === "users" && (
-        <UsersSection assignments={snapshot.assignments} onAssign={() => setDialog({ kind: "assignment" })} />
-      )}
 
       {dialog.kind === "batch" && (
         <BatchDialog
@@ -332,7 +321,7 @@ export function FinanceWorkspace({
           onClose={close}
           batches={snapshot.batches.map((batch) => ({
             id: batch.id,
-            label: `${batch.serviceDate} · ${batch.serviceCategory}`,
+            label: `${batch.serviceDate} Â· ${batch.serviceCategory}`,
           }))}
           onSearchMembers={(query) =>
             searchGivingMembersFn({ data: { query, churchId: churchId ?? null } })
@@ -391,16 +380,6 @@ export function FinanceWorkspace({
           onClose={close}
           onSubmit={async (input) =>
             done(await createBudgetFn({ data: { ...input, churchId: churchId ?? null } }))
-          }
-        />
-      )}
-
-      {dialog.kind === "assignment" && (
-        <AssignmentDialog
-          open
-          onClose={close}
-          onSubmit={async (input) =>
-            done(await saveAssignmentFn({ data: { ...input, churchId: churchId ?? null } }))
           }
         />
       )}
@@ -470,7 +449,7 @@ export function FinanceWorkspace({
                   close();
                 }}
               >
-                {busyVoid ? "Voiding…" : "Void with reason"}
+                {busyVoid ? "Voidingâ€¦" : "Void with reason"}
               </Button>
             </>
           }
@@ -535,6 +514,36 @@ function OverviewSection({
     .slice(0, 6);
   const budgetTone = summary.budgets.percent >= 90 ? "red" : summary.budgets.percent >= 75 ? "amber" : "green";
 
+  // The launchpad: one click into each of the seven sub-modules, carrying whatever
+  // is waiting there so the overview says what needs a person, not just totals.
+  const launchpad = financeSections
+    .filter((section) => section.id !== "overview")
+    .map((section) => {
+      const badge =
+        section.id === "expenses" && summary.approvalsWaiting > 0
+          ? `${summary.approvalsWaiting} to approve`
+          : section.id === "tithes" && summary.depositsWaiting > 0
+            ? `${summary.depositsWaiting} to bank`
+            : section.id === "budgets" && snapshot.budgets.length > 0
+              ? `${snapshot.budgets.length} active`
+              : undefined;
+      const hint =
+        section.id === "tithes"
+          ? "Envelopes, counting chain, receipts"
+          : section.id === "donations"
+            ? "Designated gifts and campaigns"
+            : section.id === "expenses"
+              ? "Requests, approvals, disbursement"
+              : section.id === "transactions"
+                ? "General ledger and reconciliation"
+                : section.id === "funds"
+                  ? "Bank, cash and designated funds"
+                  : section.id === "budgets"
+                    ? "Allocations and variances"
+                    : "Statements and giving trends";
+      return { ...section, badge, hint };
+    });
+
   return (
     <div className="space-y-4">
       {/* The cockpit bar: one date range drives every number below it. */}
@@ -556,7 +565,7 @@ function OverviewSection({
             ))}
           </select>
           <span className="text-[10px] text-muted-foreground tabular-nums">
-            {summary.range.start} → {summary.range.end}
+            {summary.range.start} â†’ {summary.range.end}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -570,21 +579,21 @@ function OverviewSection({
             + Member giving
           </Button>
           <Button size="sm" variant="outline" className="text-xs" onClick={onTransfer}>
-            ⇄ Transfer funds
+            â‡„ Transfer funds
           </Button>
         </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi
-          label={`Income — ${summary.range.label}`}
+          label={`Income â€” ${summary.range.label}`}
           value={formatMoney(summary.incomeMinor)}
           hint={`${summary.movements} posted movement${summary.movements === 1 ? "" : "s"}`}
           icon={HandCoins}
           tone="positive"
         />
         <Kpi
-          label={`Expenses — ${summary.range.label}`}
+          label={`Expenses â€” ${summary.range.label}`}
           value={formatMoney(summary.expenseMinor)}
           hint={summary.netMinor >= 0 ? `${formatMoney(summary.netMinor)} net surplus` : `${formatMoney(-summary.netMinor)} net shortfall`}
           icon={Receipt}
@@ -606,6 +615,25 @@ function OverviewSection({
           }
           icon={PiggyBank}
         />
+      </div>
+
+      {/* Launchpad — the seven sub-modules of Finance, each one click away. */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7">
+        {launchpad.map(({ id, label, icon: Icon, badge, hint }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onSection(id)}
+            className="flex flex-col gap-1 rounded-lg border border-border bg-card px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
+          >
+            <span className="flex items-center justify-between gap-2">
+              <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+              {badge && <Pill tone="amber">{badge}</Pill>}
+            </span>
+            <span className="text-[11px] font-semibold leading-tight text-foreground">{label}</span>
+            <span className="text-[10px] leading-tight text-muted-foreground">{hint}</span>
+          </button>
+        ))}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -637,7 +665,7 @@ function OverviewSection({
                   </div>
                   <div className="w-28 shrink-0 text-right">
                     <p className="text-[10px] tabular-nums text-emerald-700">+{formatMoney(point.incomeMinor)}</p>
-                    <p className="text-[10px] tabular-nums text-rose-700">−{formatMoney(point.expenseMinor)}</p>
+                    <p className="text-[10px] tabular-nums text-rose-700">âˆ’{formatMoney(point.expenseMinor)}</p>
                   </div>
                 </div>
               ))}
@@ -647,11 +675,11 @@ function OverviewSection({
 
         <Panel
           title="Account balances"
-          description="Cash, bank and e-wallet balances read from the ledger — never typed in."
+          description="Cash, bank and e-wallet balances read from the ledger â€” never typed in."
           actions={
             <>
               <Button size="sm" variant="outline" className="text-xs" onClick={onTransfer}>
-                ⇄ Transfer
+                â‡„ Transfer
               </Button>
               <Button size="sm" variant="ghost" className="text-xs" onClick={() => onSection("funds")}>
                 Add account
@@ -682,8 +710,8 @@ function OverviewSection({
                       <span className="truncate">
                         {account.name}
                         <span className="text-muted-foreground">
-                          {" "}· {accountKindLabels[account.kind]}
-                          {fund ? ` · ${fund.name}` : ""}
+                          {" "}Â· {accountKindLabels[account.kind]}
+                          {fund ? ` Â· ${fund.name}` : ""}
                         </span>
                       </span>
                     </span>
@@ -714,8 +742,8 @@ function OverviewSection({
                   className="min-w-0 flex-1 truncate text-left hover:underline"
                   onClick={() => onOpen({ kind: "expense", expense })}
                 >
-                  <span className="font-mono text-[10px] text-muted-foreground">{expense.id}</span> — {expense.payee}{" "}
-                  <span className="text-muted-foreground">· {expense.category}</span>
+                  <span className="font-mono text-[10px] text-muted-foreground">{expense.id}</span> â€” {expense.payee}{" "}
+                  <span className="text-muted-foreground">Â· {expense.category}</span>
                 </button>
                 <div className="flex shrink-0 items-center gap-2">
                   <Money minor={expense.amountMinor} className="font-medium" />
@@ -732,8 +760,8 @@ function OverviewSection({
                   className="min-w-0 flex-1 truncate text-left hover:underline"
                   onClick={() => onOpen({ kind: "batch", batch })}
                 >
-                  <span className="font-mono text-[10px] text-muted-foreground">{batch.id}</span> — {batch.serviceDate}{" "}
-                  <span className="text-muted-foreground">· {batch.serviceCategory} · waiting on a bank deposit</span>
+                  <span className="font-mono text-[10px] text-muted-foreground">{batch.id}</span> â€” {batch.serviceDate}{" "}
+                  <span className="text-muted-foreground">Â· {batch.serviceCategory} Â· waiting on a bank deposit</span>
                 </button>
                 <div className="flex shrink-0 items-center gap-2">
                   <Money minor={batch.totalMinor} className="font-medium" />
@@ -864,7 +892,7 @@ function TithesSection({
                             setBusyId(null);
                           }}
                         >
-                          {busyId === batch.id ? "Locking…" : "Finalize & lock"}
+                          {busyId === batch.id ? "Lockingâ€¦" : "Finalize & lock"}
                         </Button>
                       )}
                     </td>
@@ -921,7 +949,7 @@ function TithesSection({
                           <span className="ml-1 text-[9px] text-muted-foreground">confidential</span>
                         )}
                       </td>
-                      <td className="px-3 py-2 text-muted-foreground">{record.envelopeNo ?? "—"}</td>
+                      <td className="px-3 py-2 text-muted-foreground">{record.envelopeNo ?? "â€”"}</td>
                       <td className="px-3 py-2">{paymentMethodLabels[record.method]}</td>
                       <td className="px-3 py-2 text-right font-medium">
                         <Money minor={record.amountMinor} />
@@ -944,7 +972,7 @@ function TithesSection({
               </table>
             </div>
             <p className="border-t border-border px-3 py-2 text-[11px]">
-              {giving.length} gift{giving.length === 1 ? "" : "s"} · <span className="font-semibold tabular-nums">{formatMoney(givingTotal)}</span>
+              {giving.length} gift{giving.length === 1 ? "" : "s"} Â· <span className="font-semibold tabular-nums">{formatMoney(givingTotal)}</span>
             </p>
           </>
         )}
@@ -1052,7 +1080,7 @@ function StatementDialog({
     <Modal
       open
       onClose={onClose}
-      title={`Annual giving statement — ${memberName}`}
+      title={`Annual giving statement â€” ${memberName}`}
       description="A year of giving for this member, built from the envelopes recorded."
       footer={
         <>
@@ -1081,7 +1109,7 @@ function StatementDialog({
       </Field>
 
       {busy ? (
-        <p className="text-[11px] text-muted-foreground">Building the statement…</p>
+        <p className="text-[11px] text-muted-foreground">Building the statementâ€¦</p>
       ) : error ? (
         <Notice onDismiss={() => setError(null)}>{error}</Notice>
       ) : statement ? (
@@ -1094,7 +1122,7 @@ function StatementDialog({
             <p className="text-[10px] text-muted-foreground">
               Across {statement.giftCount} gift{statement.giftCount === 1 ? "" : "s"}
               {statement.confidentialCount > 0
-                ? ` · ${statement.confidentialCount} confidential, counted but not listed`
+                ? ` Â· ${statement.confidentialCount} confidential, counted but not listed`
                 : ""}
             </p>
           </div>
@@ -1132,8 +1160,8 @@ function StatementDialog({
                 {statement.entries.map((record) => (
                   <li key={record.id} className="flex items-center justify-between gap-3 py-1">
                     <span className="text-muted-foreground">
-                      {record.receivedAt} · {givingTypeLabels[record.givingType]}
-                      {record.envelopeNo ? ` · envelope ${record.envelopeNo}` : ""}
+                      {record.receivedAt} Â· {givingTypeLabels[record.givingType]}
+                      {record.envelopeNo ? ` Â· envelope ${record.envelopeNo}` : ""}
                     </span>
                     <span className="tabular-nums">{formatMoney(record.amountMinor)}</span>
                   </li>
@@ -1197,7 +1225,7 @@ function DonationsSection({
         <Empty
           icon={HandCoins}
           title="No donations recorded yet"
-          text="Record a gift and pick its campaign — it will post to the matching fund account."
+          text="Record a gift and pick its campaign â€” it will post to the matching fund account."
           action={
             <Button size="sm" className="text-xs" onClick={onNew}>
               Record donation
@@ -1220,9 +1248,9 @@ function DonationsSection({
                   <tr key={donation.id} className="hover:bg-muted/30">
                     <td className="whitespace-nowrap px-3 py-2 tabular-nums">{donation.receivedAt}</td>
                     <td className="px-3 py-2">{donation.campaign}</td>
-                    <td className="px-3 py-2">{donation.anonymous ? "Anonymous" : donation.donorName ?? "—"}</td>
+                    <td className="px-3 py-2">{donation.anonymous ? "Anonymous" : donation.donorName ?? "â€”"}</td>
                     <td className="px-3 py-2">{paymentMethodLabels[donation.method]}</td>
-                    <td className="px-3 py-2 text-muted-foreground">{donation.reference ?? "—"}</td>
+                    <td className="px-3 py-2 text-muted-foreground">{donation.reference ?? "â€”"}</td>
                     <td className="px-3 py-2 text-right font-medium"><Money minor={donation.amountMinor} /></td>
                   </tr>
                 ))}
@@ -1230,7 +1258,7 @@ function DonationsSection({
             </table>
           </div>
           <p className="border-t border-border px-3 py-2 text-[11px]">
-            {shown.length} gift{shown.length === 1 ? "" : "s"} · <span className="font-semibold tabular-nums">{formatMoney(total)}</span>
+            {shown.length} gift{shown.length === 1 ? "" : "s"} Â· <span className="font-semibold tabular-nums">{formatMoney(total)}</span>
           </p>
         </>
       )}
@@ -1270,13 +1298,13 @@ function ExpensesSection({
   return (
     <div className="space-y-3">
       <Notice tone="blue">
-        The person who requests an expense cannot approve it. Amounts of ₱20,000 and up need a second approver, and
-        nothing approved is ever deleted — it is voided with a reason.
+        The person who requests an expense cannot approve it. Amounts of â‚±20,000 and up need a second approver, and
+        nothing approved is ever deleted â€” it is voided with a reason.
       </Notice>
 
       <Panel
         title="Expenses & disbursements"
-        description="Request → approve → disburse. Every step is logged."
+        description="Request â†’ approve â†’ disburse. Every step is logged."
         actions={
           <Button size="sm" className="text-xs" onClick={onNew}>
             + New expense request
@@ -1348,7 +1376,7 @@ function ExpensesSection({
                       </td>
                       <td className="max-w-[140px] truncate px-3 py-2 text-muted-foreground">{expense.requestedBy}</td>
                       <td className="max-w-[140px] truncate px-3 py-2 text-muted-foreground">
-                        {expense.approvedBy ?? "—"}
+                        {expense.approvedBy ?? "â€”"}
                         {expense.secondApprover && ` + ${expense.secondApprover}`}
                       </td>
                       <td className="px-3 py-2">
@@ -1507,9 +1535,9 @@ function TransactionsSection({
                     <td className="px-3 py-2">
                       <Pill tone={txn.kind === "outflow" ? "red" : txn.kind === "transfer" ? "blue" : "green"}>{txn.kind}</Pill>
                     </td>
-                    <td className="max-w-[240px] truncate px-3 py-2 text-muted-foreground">{txn.memo ?? "—"}</td>
+                    <td className="max-w-[240px] truncate px-3 py-2 text-muted-foreground">{txn.memo ?? "â€”"}</td>
                     <td className={`whitespace-nowrap px-3 py-2 text-right font-medium ${txn.kind === "outflow" ? "text-rose-700" : "text-emerald-700"}`}>
-                      {txn.kind === "outflow" ? "−" : "+"}
+                      {txn.kind === "outflow" ? "âˆ’" : "+"}
                       <Money minor={txn.amountMinor} />
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-right text-muted-foreground"><Money minor={balance} /></td>
@@ -1543,7 +1571,7 @@ function FundsSection({
         actions={
           <>
             <Button size="sm" variant="outline" className="text-xs" onClick={onTransfer}>
-              ⇄ Transfer funds
+              â‡„ Transfer funds
             </Button>
             <Button size="sm" className="text-xs" onClick={onAdd}>
               + Add fund or account
@@ -1576,7 +1604,7 @@ function FundsSection({
                     <tr key={account.id} className="hover:bg-muted/30">
                       <td className="px-3 py-2 font-medium">{account.name}</td>
                       <td className="px-3 py-2">{accountKindLabels[account.kind]}</td>
-                      <td className="px-3 py-2 text-muted-foreground">{fund?.name ?? "—"}</td>
+                      <td className="px-3 py-2 text-muted-foreground">{fund?.name ?? "â€”"}</td>
                       <td className="px-3 py-2 text-right text-muted-foreground"><Money minor={account.openingMinor} /></td>
                       <td className={`px-3 py-2 text-right font-medium ${account.balanceMinor < 0 ? "text-rose-700" : ""}`}>
                         <Money minor={account.balanceMinor} />
@@ -1656,10 +1684,10 @@ function BudgetsSection({ budgets, onNew }: { budgets: BudgetRecord[]; onNew: ()
               <li key={budget.id}>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <p className="text-[11px] font-medium">
-                    {budget.department} <span className="text-muted-foreground">· {budget.period}</span>
+                    {budget.department} <span className="text-muted-foreground">Â· {budget.period}</span>
                   </p>
                   <p className="text-[10px] text-muted-foreground">
-                    <Money minor={budget.approvedMinor} /> approved · <Money minor={budget.spentMinor} /> spent ·{" "}
+                    <Money minor={budget.approvedMinor} /> approved Â· <Money minor={budget.spentMinor} /> spent Â·{" "}
                     <Money minor={remaining} /> left
                   </p>
                 </div>
@@ -1667,7 +1695,7 @@ function BudgetsSection({ budgets, onNew }: { budgets: BudgetRecord[]; onNew: ()
                   <Meter percent={percent} tone={tone} />
                 </div>
                 <p className="mt-1 text-[10px] text-muted-foreground">
-                  {percent}% used{state === "over-budget" ? " — flagged for special review" : state === "near-limit" ? " — nearing the limit" : ""}
+                  {percent}% used{state === "over-budget" ? " â€” flagged for special review" : state === "near-limit" ? " â€” nearing the limit" : ""}
                 </p>
               </li>
             );
@@ -1764,95 +1792,9 @@ function ReportsSection({ snapshot, summary }: { snapshot: FinanceSnapshot; summ
   );
 }
 
-/* ------------------------------------------------------------------- users */
+/* ------------------------------------------------------------------ users */
 
-function UsersSection({ assignments, onAssign }: { assignments: AssignmentRecord[]; onAssign: () => void }) {
-  return (
-    <div className="space-y-3">
-      <Notice tone="blue">
-        These are finance duties, not church membership roles. Each duty is granted separately so counting, approving
-        and disbursing never sit with one person.
-      </Notice>
+// The finance team used to be assigned on a Finance tab of its own. Counting,
+// approving and disbursing are now granted from User Management roles, so one
+// screen governs every permission the church hands out.
 
-      <Panel
-        title="Finance team"
-        description="Who may count, record, approve, disburse and reconcile."
-        actions={
-          <Button size="sm" className="text-xs" onClick={onAssign}>
-            + Assign finance role
-          </Button>
-        }
-        padded={false}
-      >
-        {assignments.length === 0 ? (
-          <Empty
-            icon={ShieldCheck}
-            title="No finance team assigned"
-            text="Assign the counters, bookkeeper, approver, treasurer and auditor."
-            action={<Button size="sm" className="text-xs" onClick={onAssign}>Assign finance role</Button>}
-          />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-[11px]">
-              <thead className="border-b border-border bg-muted/40 text-[10px] uppercase text-muted-foreground">
-                <tr>
-                  <th className="whitespace-nowrap px-3 py-2 text-left font-semibold">Name</th>
-                  <th className="whitespace-nowrap px-3 py-2 text-left font-semibold">Finance role</th>
-                  {financeDuties.map((duty) => (
-                    <th key={duty} className="whitespace-nowrap px-3 py-2 text-center font-semibold capitalize">
-                      {duty}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {assignments.map((assignment) => {
-                  const perms = parsePermissions(JSON.stringify(assignment.permissions));
-                  return (
-                    <tr key={assignment.id} className="hover:bg-muted/30">
-                      <td className="px-3 py-2">
-                        <span className="block font-medium">{assignment.fullName}</span>
-                        {assignment.email && <span className="block text-[10px] text-muted-foreground">{assignment.email}</span>}
-                      </td>
-                      <td className="px-3 py-2">{financeRoleLabel(assignment.roleSlug)}</td>
-                      {financeDuties.map((duty) => (
-                        <td key={duty} className="px-3 py-2 text-center">
-                          {perms[duty] ? (
-                            <Check className="mx-auto h-3.5 w-3.5 text-emerald-700" aria-label="allowed" />
-                          ) : (
-                            <X className="mx-auto h-3.5 w-3.5 text-muted-foreground" aria-label="not allowed" />
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
-
-      <Panel title="Default duties per role" description="The preset each role starts with.">
-        <ul className="divide-y divide-border text-[11px]">
-          {financeRoles.map((role) => (
-            <li key={role.slug} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <span className="font-medium">{role.label}</span>
-              <span className="text-[10px] text-muted-foreground">
-                {role.slug === "offering-counter"
-                  ? "count, record"
-                  : role.slug === "bookkeeper"
-                    ? "record"
-                    : role.slug === "finance-approver"
-                      ? "approve"
-                      : role.slug === "treasurer"
-                        ? "record, disburse, reconcile"
-                        : "reconcile"}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </Panel>
-    </div>
-  );
-}

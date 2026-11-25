@@ -629,15 +629,6 @@ export type BudgetRecord = {
   allocatedFundId?: string | undefined;
 };
 
-export type AssignmentRecord = {
-  id: string;
-  fullName: string;
-  email?: string | undefined;
-  roleSlug: string;
-  status: "active" | "revoked";
-  permissions: FinancePermissions;
-};
-
 export type FinanceSnapshot = {
   churchId: string | null;
   churchName: string;
@@ -649,7 +640,6 @@ export type FinanceSnapshot = {
   transactions: TransactionRecord[];
   budgets: BudgetRecord[];
   giving: GivingRecord[];
-  assignments: AssignmentRecord[];
 };
 
 /**
@@ -696,7 +686,6 @@ export const emptySnapshot: FinanceSnapshot = {
   transactions: [],
   budgets: [],
   giving: [],
-  assignments: [],
 };
 
 /* --------------------------------------------------------------- summaries */

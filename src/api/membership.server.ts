@@ -4,6 +4,7 @@ import { requirePortalAccess } from "@/lib/auth-session.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
 import { memberStatuses } from "@/features/membership/membership-directory";
 import {
+  mayReadUnmaskedContacts,
   redactMemberForViewer,
   type RedactCapabilities,
   type RedactableMember,
@@ -81,25 +82,67 @@ const draftSchema = z.object({
 async function redactCapabilities(churchId: string): Promise<RedactCapabilities> {
   const identity = await import("@/lib/auth-session.server").then((m) => m.requestIdentity());
   if (identity.developer) return { contacts: true, demographics: true, pastoral: true };
-  const personId = identity.session?.person.id;
-  if (!personId) return { contacts: false, demographics: false, pastoral: false };
+  const person = identity.session?.person;
+  if (!person) return { contacts: false, demographics: false, pastoral: false };
+  const privileged = mayReadUnmaskedContacts(person.roleSlug);
   const held = async (resource: string, action: "read" | "view-confidential") =>
-    (await effectivePersonAccess(churchId, personId, resource, action)).allowed;
-  const [contacts, demographics, pastoral] = await Promise.all([
-    held("membership", "read"),
+    (await effectivePersonAccess(churchId, person.id, resource, action)).allowed;
+  const [demographics, pastoral] = await Promise.all([
     held("membership", "view-confidential"),
     held("membership.pastoral-notes", "read"),
   ]);
-  return { contacts, demographics, pastoral };
+  return {
+    contacts: privileged,
+    demographics: privileged || demographics,
+    pastoral: privileged || pastoral,
+  };
+}
+
+/**
+ * RA 10173 s.11(c): reading unmasked contact details is written down.
+ *
+ * Only a reply that really carried raw values writes a row. A masked reply is not
+ * an access to personal data — the data never left the server — so a leader who
+ * sees `0917-***-4567` is not logged as having read the number.
+ */
+async function logUnmaskedRead(
+  churchId: string,
+  target: { count: number; memberId?: string; memberNo?: string | null },
+  headers: { ip: string | null; agent: string | null },
+): Promise<void> {
+  const identity = await import("@/lib/auth-session.server").then((m) => m.requestIdentity());
+  const { logDataAccess } = await import("@/features/privacy/privacy.server");
+  const person = identity.session?.person;
+  await logDataAccess({
+    churchId,
+    actorEmail: person?.email ?? "unknown",
+    actorRole: person?.roleSlug ?? (identity.developer ? "developer" : "unknown"),
+    action: "view_unmasked_pii",
+    resource: "church_members",
+    targetEntityId: target.memberId ?? null,
+    targetMemberNo: target.memberNo ?? `batch_list_${target.count}`,
+    ipAddress: headers.ip,
+    userAgent: headers.agent,
+    justification: "Pastoral care and member contact inspection",
+  });
+}
+
+/** The caller's side of the wire, as far as Cloudflare reports it. */
+function wireHeaders(c: { req: { header: (name: string) => string | undefined } }) {
+  return {
+    ip: c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for") ?? null,
+    agent: c.req.header("user-agent") ?? null,
+  };
 }
 
 /** Apply the visibility tiers to whatever the member query returned. */
 async function redactResult<T extends MemberRecord | MemberRecord[]>(
   result: MembershipResult<T>,
   churchId: string,
+  known?: RedactCapabilities,
 ): Promise<MembershipResult<T>> {
   if (!result.ok) return result;
-  const capabilities = await redactCapabilities(churchId);
+  const capabilities = known ?? (await redactCapabilities(churchId));
   const redact = (member: MemberRecord) =>
     redactMemberForViewer(member as MemberRecord & RedactableMember, capabilities) as MemberRecord;
   return {
@@ -118,9 +161,21 @@ membershipApi.use("/*", async (c, next) => {
 membershipApi.post("/list", async (c) => {
   const data = churchInput.parse((await readBody(c)) || {});
   const access = await requirePortalAccess(data.churchId, "membership", "read");
-  return c.json(
-    await redactResult(await listMembers(access.churchId, "church-admin"), access.churchId),
+  const capabilities = await redactCapabilities(access.churchId);
+  const result = await redactResult(
+    await listMembers(access.churchId, "church-admin"),
+    access.churchId,
+    capabilities,
   );
+  // One row per visit to the directory, not one per member: the record that
+  // matters is that this person opened fifty contact details in one go.
+  if (capabilities.contacts && result.ok)
+    await logUnmaskedRead(
+      access.churchId,
+      { count: Array.isArray(result.data) ? result.data.length : 1 },
+      wireHeaders(c),
+    );
+  return c.json(result);
 });
 
 membershipApi.post("/attendance-recency", async (c) => {
@@ -196,9 +251,23 @@ membershipApi.post("/archive", async (c) => {
 membershipApi.post("/get", async (c) => {
   const data = idInput.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "membership", "read");
-  return c.json(
-    await redactResult(await getMember(data.id, "church-admin", access.churchId), access.churchId),
+  const capabilities = await redactCapabilities(access.churchId);
+  const result = await redactResult(
+    await getMember(data.id, "church-admin", access.churchId),
+    access.churchId,
+    capabilities,
   );
+  if (capabilities.contacts && result.ok)
+    await logUnmaskedRead(
+      access.churchId,
+      {
+        count: 1,
+        memberId: result.data.id,
+        memberNo: result.data.permanentMemberNo ?? null,
+      },
+      wireHeaders(c),
+    );
+  return c.json(result);
 });
 
 // The check-in desk: resolve a scanned permanent member number, and type-ahead

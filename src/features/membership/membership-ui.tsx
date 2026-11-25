@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { ChevronDown, Mail, Phone, QrCode, UserRound, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, Copy, Mail, Phone, QrCode, UserRound, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isMaskedContact } from "@/features/privacy/privacy-directory";
 import {
   formatDate,
   fullName,
@@ -339,3 +340,83 @@ export function MemberCard({
 }
 
 export { ChevronDown };
+
+/**
+ * A member's phone and email as the directory shows them.
+ *
+ * A masked value is printed as plain text and gets no call, mail or copy action:
+ * the server already hid it, and a dialler pointed at `0917-***-4567` would try to
+ * reach a number that does not exist. An unmasked value becomes a working `tel:`
+ * or `mailto:` link with a one-click copy beside it, which is how a pastor rings
+ * someone during an emergency.
+ */
+export function ContactCell({
+  phone,
+  email,
+}: {
+  phone?: string | null | undefined;
+  email?: string | null | undefined;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 text-[11px] text-muted-foreground">
+      <ContactLine value={phone} kind="phone" />
+      <ContactLine value={email} kind="email" />
+    </div>
+  );
+}
+
+function ContactLine({
+  value,
+  kind,
+}: {
+  value?: string | null | undefined;
+  kind: "phone" | "email";
+}) {
+  const text = (value ?? "").trim();
+  if (!text) return <span>—</span>;
+  if (isMaskedContact(text))
+    return (
+      <span className="truncate font-mono" title="Hidden for your role">
+        {text}
+      </span>
+    );
+  const href = kind === "phone" ? `tel:${text.replace(/[^\d+]/g, "")}` : `mailto:${text}`;
+  return (
+    <span className="group/contact flex min-w-0 items-center gap-1">
+      <a
+        href={href}
+        onClick={(event) => event.stopPropagation()}
+        title={kind === "phone" ? "Call this number" : "Send an email"}
+        className="truncate font-medium text-foreground hover:text-primary hover:underline"
+      >
+        {text}
+      </a>
+      <CopyContactButton text={text} label={kind === "phone" ? "phone number" : "email address"} />
+    </span>
+  );
+}
+
+/** Copies one value and shows a tick, because a silent copy looks like a miss. */
+function CopyContactButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      aria-label={`Copy ${label}`}
+      title={`Copy ${label}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        void navigator.clipboard
+          ?.writeText(text)
+          .then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1600);
+          })
+          .catch(() => setCopied(false));
+      }}
+      className="shrink-0 rounded p-0.5 opacity-40 transition hover:bg-accent hover:text-foreground group-hover/contact:opacity-100"
+    >
+      {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+    </button>
+  );
+}

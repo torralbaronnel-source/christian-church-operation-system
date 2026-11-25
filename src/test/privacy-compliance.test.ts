@@ -5,9 +5,11 @@ import {
   consentTypeIds,
   guestPrivacyNotice,
   isConsentType,
+  isMaskedContact,
   maskAmount,
   maskEmail,
   maskPhone,
+  mayReadUnmaskedContacts,
   needsExportAlert,
   privacyNotice,
   redactMemberForViewer,
@@ -67,10 +69,12 @@ function member() {
 
 describe("masking a detail instead of hiding it", () => {
   it("keeps a phone recognisable to its owner but useless to a harvester", () => {
-    expect(maskPhone("09171234567")).toBe("0917-***-567");
-    expect(maskPhone("+63 917 123 4567")).toBe("6391-***-567");
+    expect(maskPhone("09171234567")).toBe("0917-***-4567");
+    expect(maskPhone("+63 917 123 4567")).toBe("6391-***-4567");
     // Too short to mask safely, so nothing of it is shown.
     expect(maskPhone("12345")).toBe("***");
+    // A nine-digit number is not a Philippine mobile, so it is hidden outright.
+    expect(maskPhone("917123456")).toBe("***");
     expect(maskPhone(null)).toBeNull();
     expect(maskPhone("   ")).toBeNull();
   });
@@ -87,11 +91,34 @@ describe("masking a detail instead of hiding it", () => {
   });
 });
 
+describe("who may read a contact detail unmasked", () => {
+  it("lets the seats that answer a pastoral call see the real number", () => {
+    for (const role of ["church-admin", "senior-pastor", "associate-pastor"])
+      expect(mayReadUnmaskedContacts(role)).toBe(true);
+  });
+
+  it("keeps the roster visible but the numbers masked for everyone else", () => {
+    for (const role of ["ministry-leader", "usher", "member", "finance-officer"])
+      expect(mayReadUnmaskedContacts(role)).toBe(false);
+    // Nothing usable: signed out, unknown, or a missing role reads nothing raw.
+    expect(mayReadUnmaskedContacts(null)).toBe(false);
+    expect(mayReadUnmaskedContacts(undefined)).toBe(false);
+    expect(mayReadUnmaskedContacts("")).toBe(false);
+  });
+
+  it("matches a role name the database stored in a different case", () => {
+    expect(mayReadUnmaskedContacts(" Senior-Pastor ")).toBe(true);
+  });
+});
+
 describe("the three visibility tiers", () => {
   it("shows everything to a reader who holds all three grants", () => {
     const seen = redactMemberForViewer(member(), full);
     expect(seen.phone).toBe("09171234567");
     expect(seen.email).toBe("joy@gmail.com");
+    // A raw value the screen may turn into a working call link.
+    expect(isMaskedContact(seen.phone)).toBe(false);
+    expect(isMaskedContact(seen.email)).toBe(false);
     expect(seen.homeAddress).toBe("12 Sampaguita St, Quezon City");
     expect(seen.birthday).toBe("1994-03-02");
     expect(seen.pastoralNotes).toContain("Grieving");
@@ -99,11 +126,14 @@ describe("the three visibility tiers", () => {
 
   it("masks contact details for a reader without them, and keeps the public fields", () => {
     const seen = redactMemberForViewer(member(), none);
-    expect(seen.phone).toBe("0917-***-567");
+    expect(seen.phone).toBe("0917-***-4567");
     expect(seen.email).toBe("j**@gmail.com");
     expect(seen.homeAddress).toBeNull();
     expect(seen.socialMedia).toBeNull();
-    expect(seen.emergencyPhone).toBe("0918-***-888");
+    expect(seen.emergencyPhone).toBe("0918-***-8888");
+    // What the screen needs in order to draw plain text instead of a call button.
+    expect(isMaskedContact(seen.phone)).toBe(true);
+    expect(isMaskedContact(seen.email)).toBe(true);
     // The directory still shows who the person is.
     expect(seen.firstName).toBe("Joyful");
     expect(seen.lastName).toBe("Papilla");

@@ -6,12 +6,9 @@ import { Field, Modal, Notice, SubmitButton } from "./finance-ui";
 import { ministryDirectory } from "@/lib/ministry-directory";
 import {
   cashDenominations,
-  defaultFinancePermissions,
   disbursementMethods,
   donationCampaigns,
   expenseCategories,
-  financeDuties,
-  financeRoles,
   formatMoney,
   givingTypeLabels,
   givingTypes,
@@ -20,7 +17,6 @@ import {
   paymentMethodLabels,
   paymentMethods,
   serviceCategories,
-  type AssignmentRecord,
   type AccountRecord,
   type DenominationCount,
   type DisbursementMethod,
@@ -33,7 +29,7 @@ import {
 
 // Every dialog here validates on the client before it calls the server, so a
 // clerk sees the problem at the field instead of after a round trip. The server
-// re-checks the same rules — the client check is courtesy, not the guard.
+// re-checks the same rules â€” the client check is courtesy, not the guard.
 
 type Done = { ok: boolean; error?: string };
 
@@ -115,7 +111,7 @@ export function BatchDialog({
       return;
     }
     if (total <= 0) {
-      setError("Count the cash, online or checks — the total must be above zero.");
+      setError("Count the cash, online or checks â€” the total must be above zero.");
       return;
     }
     setBusy(true);
@@ -182,8 +178,8 @@ export function BatchDialog({
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
             {cashDenominations.map((value) => (
               <label key={value} className="flex items-center gap-2 text-[11px]">
-                <span className="w-16 shrink-0 tabular-nums text-muted-foreground">₱{value}</span>
-                <span className="text-muted-foreground">×</span>
+                <span className="w-16 shrink-0 tabular-nums text-muted-foreground">â‚±{value}</span>
+                <span className="text-muted-foreground">Ã—</span>
                 <Input
                   aria-label={`Count of ${value} peso bills`}
                   type="number"
@@ -197,7 +193,7 @@ export function BatchDialog({
             ))}
             <label className="flex items-center gap-2 text-[11px]">
               <span className="w-16 shrink-0 text-muted-foreground">Coins</span>
-              <span className="text-muted-foreground">₱</span>
+              <span className="text-muted-foreground">â‚±</span>
               <Input
                 aria-label="Coins total in pesos"
                 placeholder="0.00"
@@ -576,7 +572,7 @@ export function ExpenseDialog({
         </Field>
 
         <Field label="Receipt / quotation link (optional)" id="exp-attachment">
-          <Input id="exp-attachment" value={attachmentUrl} onChange={(e) => setAttachmentUrl(e.target.value)} className="h-8 text-xs" placeholder="https://…" />
+          <Input id="exp-attachment" value={attachmentUrl} onChange={(e) => setAttachmentUrl(e.target.value)} className="h-8 text-xs" placeholder="https://â€¦" />
         </Field>
       </form>
     </Modal>
@@ -646,7 +642,7 @@ export function DecisionDialog({
       onClose={close}
       busy={busy}
       title={title}
-      description={`${expense.payee} — ${formatMoney(expense.amountMinor)} requested by ${expense.requestedBy}`}
+      description={`${expense.payee} â€” ${formatMoney(expense.amountMinor)} requested by ${expense.requestedBy}`}
       footer={
         <>
           <Button type="button" variant="ghost" size="sm" className="text-xs" onClick={close} disabled={busy}>
@@ -662,7 +658,7 @@ export function DecisionDialog({
           <Input id="decision-name" value={name} onChange={(e) => setName(e.target.value)} className="h-8 text-xs" required />
         </Field>
         {mode === "reject" && (
-          <Field label="Reason / comment" id="decision-reason" hint="Required — the requester will see this.">
+          <Field label="Reason / comment" id="decision-reason" hint="Required â€” the requester will see this.">
             <Textarea id="decision-reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={3} className="text-xs" required />
           </Field>
         )}
@@ -714,7 +710,7 @@ export function DisburseDialog({
       onClose={close}
       busy={busy}
       title="Disburse & issue voucher"
-      description={`${target.payee} — ${formatMoney(target.amountMinor)}`}
+      description={`${target.payee} â€” ${formatMoney(target.amountMinor)}`}
       footer={
         <>
           <Button type="button" variant="ghost" size="sm" className="text-xs" onClick={close} disabled={busy}>
@@ -947,108 +943,6 @@ export function BudgetDialog({
   );
 }
 
-export function AssignmentDialog({
-  open,
-  onClose,
-  onSubmit,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onSubmit: (input: { fullName: string; email?: string; roleSlug: string; permissions: Record<string, boolean> }) => Promise<Done>;
-}) {
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
-  const [roleSlug, setRoleSlug] = useState<string>(financeRoles[0].slug);
-  const [permissions, setPermissions] = useState<Record<string, boolean>>({ ...defaultFinancePermissions[financeRoles[0].slug] });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  function pickRole(slug: string) {
-    setRoleSlug(slug);
-    const preset = defaultFinancePermissions[slug as keyof typeof defaultFinancePermissions];
-    if (preset) setPermissions({ ...preset });
-  }
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setError(null);
-    if (!fullName.trim()) return setError("Enter the person's name.");
-    if (email && !/^\S+@\S+\.\S+$/.test(email.trim())) return setError("Enter a valid email or leave it blank.");
-    setBusy(true);
-    const result = await onSubmit({ fullName: fullName.trim(), roleSlug, permissions, ...(email.trim() ? { email: email.trim() } : {}) });
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error ?? "Could not assign the role.");
-      return;
-    }
-    setFullName("");
-    setEmail("");
-    onClose();
-  }
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      busy={busy}
-      title="Assign finance role"
-      description="Each duty is checked separately, so one person never collects every duty."
-      footer={
-        <>
-          <Button type="button" variant="ghost" size="sm" className="text-xs" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <SubmitButton busy={busy} form="finance-dialog-form" label="Assign" />
-        </>
-      }
-    >
-      <form id="finance-dialog-form" onSubmit={submit} className="space-y-3">
-        {error && <Notice onDismiss={() => setError(null)}>{error}</Notice>}
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Full name" id="asg-name">
-            <Input id="asg-name" value={fullName} onChange={(e) => setFullName(e.target.value)} className="h-8 text-xs" required />
-          </Field>
-          <Field label="Email (optional)" id="asg-email">
-            <Input id="asg-email" value={email} onChange={(e) => setEmail(e.target.value)} className="h-8 text-xs" />
-          </Field>
-        </div>
-        <Field label="Finance role" id="asg-role" hint="Picking a role fills in the usual duties; you can still change each one.">
-          <select
-            id="asg-role"
-            value={roleSlug}
-            onChange={(e) => pickRole(e.target.value)}
-            className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-          >
-            {financeRoles.map((role) => (
-              <option key={role.slug} value={role.slug}>
-                {role.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <div className="rounded-md border border-border p-3">
-          <p className="text-[11px] font-medium">Permissions</p>
-          <div className="mt-2 flex flex-wrap gap-3">
-            {financeDuties.map((duty) => (
-              <label key={duty} className="flex items-center gap-1.5 text-[11px] capitalize">
-                <input
-                  type="checkbox"
-                  checked={permissions[duty] ?? false}
-                  onChange={(e) => setPermissions((prev) => ({ ...prev, [duty]: e.target.checked }))}
-                  className="h-3.5 w-3.5"
-                />
-                {duty}
-              </label>
-            ))}
-          </div>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-
-export type AssignmentTarget = AssignmentRecord;
 export type DonationFund = FundRecord;
 
 /* -------------------------------------------------------- account transfer */
@@ -1141,7 +1035,7 @@ export function TransferDialog({
       onClose={onClose}
       busy={busy}
       title="Transfer funds"
-      description="Move money between the church's own accounts — GCash to bank, bank to petty cash."
+      description="Move money between the church's own accounts â€” GCash to bank, bank to petty cash."
       footer={
         <>
           <Button type="button" variant="ghost" size="sm" className="text-xs" onClick={onClose} disabled={busy}>
@@ -1170,7 +1064,7 @@ export function TransferDialog({
             >
               {accounts.map((account) => (
                 <option key={account.id} value={account.id}>
-                  {account.name} · {formatMoney(account.balanceMinor)}
+                  {account.name} Â· {formatMoney(account.balanceMinor)}
                 </option>
               ))}
             </select>
@@ -1240,7 +1134,7 @@ export function TransferDialog({
         </Field>
 
         <p className="text-[10px] text-muted-foreground">
-          Both sides are recorded together, so the church's total balance stays the same — only where the money sits
+          Both sides are recorded together, so the church's total balance stays the same â€” only where the money sits
           changes.
         </p>
       </form>
@@ -1255,7 +1149,7 @@ export function TransferDialog({
  *
  * The member is chosen by typing a name or member number and picking from the
  * list, so a gift is credited to a real directory row instead of free text. The
- * dialog says plainly that this does not add income a second time — the money
+ * dialog says plainly that this does not add income a second time â€” the money
  * was already counted in the batch or the donation.
  */
 export function MemberGivingDialog({
@@ -1422,7 +1316,7 @@ export function MemberGivingDialog({
                     className="block w-full px-2 py-1 text-left text-[11px] hover:bg-accent"
                   >
                     {option.label}
-                    {option.email ? <span className="text-muted-foreground"> · {option.email}</span> : null}
+                    {option.email ? <span className="text-muted-foreground"> Â· {option.email}</span> : null}
                   </button>
                 </li>
               ))}
@@ -1555,7 +1449,7 @@ export function MemberGivingDialog({
         </Field>
 
         <p className="text-[10px] text-muted-foreground">
-          This does not post income again — the money was already counted in the batch or the donation. It only
+          This does not post income again â€” the money was already counted in the batch or the donation. It only
           records who gave it.
         </p>
       </form>

@@ -1,11 +1,18 @@
 import {
-  ArrowLeftRight, BarChart3, Gift, HandCoins, Landmark, LayoutGrid, PiggyBank, Receipt, ShieldCheck,
+  ArrowLeftRight, BarChart3, Gift, HandCoins, Landmark, LayoutGrid, PiggyBank, Receipt,
   type LucideIcon,
 } from "lucide-react";
 
+/**
+ * The seven finance sub-modules, plus the Overview that is their root.
+ *
+ * There used to be an eighth tab here for assigning the finance team. That is gone:
+ * counting, approving and disbursing are granted from User Management roles, so a
+ * church has one place that says who may do what.
+ */
 export type FinanceSectionId =
   | "overview" | "tithes" | "donations" | "expenses" | "transactions"
-  | "funds" | "budgets" | "reports" | "users";
+  | "funds" | "budgets" | "reports";
 
 export interface FinanceSection {
   id: FinanceSectionId;
@@ -26,7 +33,38 @@ export const financeSections: FinanceSection[] = [
   { id: "funds", label: "Funds & Accounts", icon: Landmark, description: "Cash, bank accounts and designated funds.", columns: ["Name", "Type", "Restriction", "Balance"], emptyText: "No funds or accounts set up yet.", action: "Add fund or account" },
   { id: "budgets", label: "Budgets", icon: PiggyBank, description: "Approved budgets and spending limits.", columns: ["Department", "Period", "Approved", "Spent", "Remaining"], emptyText: "No budgets created yet.", action: "Create budget" },
   { id: "reports", label: "Financial Reports", icon: BarChart3, description: "Monthly, quarterly and annual reports.", columns: ["Report", "Period", "Prepared by", "Status"], emptyText: "Reports will be available once transactions are recorded." },
-  { id: "users", label: "Finance User Management", icon: ShieldCheck, description: "Deacons, treasurers and finance officers.", columns: ["Name", "Finance role", "Record", "Approve", "Reconcile"], emptyText: "No finance team members assigned yet.", action: "Assign finance role" },
 ];
 
 export const financeSectionIds = financeSections.map((s) => s.id) as [FinanceSectionId, ...FinanceSectionId[]];
+
+/** Grants are held per sub-module, e.g. `finance.budgets`. */
+export function financeResource(id: FinanceSectionId): string {
+  return `finance.${id}`;
+}
+
+export type PermissionMap = Record<string, Record<string, boolean>>;
+
+/**
+ * The finance sub-modules one person may open.
+ *
+ * Each sub-module asks for its own read grant, so a role trusted with Tithes does
+ * not reach Budgets or Reports by typing the address. Pass `null` for a visitor
+ * with no account (the demo), who sees the whole module.
+ */
+export function readableFinanceSections(permissions: PermissionMap | null): FinanceSection[] {
+  if (!permissions) return [...financeSections];
+  return financeSections.filter((section) => Boolean(permissions[financeResource(section.id)]?.["read"]));
+}
+
+/** Does this person hold read on one sub-module? */
+export function canReadFinanceSection(id: FinanceSectionId, permissions: PermissionMap | null): boolean {
+  if (!permissions) return true;
+  return Boolean(permissions[financeResource(id)]?.["read"]);
+}
+
+/** "Finance › Tithes & Offerings" — the trail shown above the page title. */
+export function financeBreadcrumb(id: FinanceSectionId): string[] {
+  if (id === "overview") return ["Finance"];
+  const section = financeSections.find((s) => s.id === id);
+  return ["Finance", section?.label ?? "Overview"];
+}

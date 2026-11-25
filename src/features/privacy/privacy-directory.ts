@@ -67,16 +67,22 @@ export function guestPrivacyNotice(churchName: string): string {
   return `The details you send go to ${church} and are used only to respond to what you sent. Ask ${church} at any time to correct or erase them.`;
 }
 
-/** `09171234567` becomes `0917-***-567`, so a number is recognisable but not harvestable. */
+/**
+ * `+63 917 123 4567` becomes `6391-***-4567`, so a number is recognisable to the
+ * person who already knows it but cannot be harvested or guessed.
+ *
+ * Anything shorter than a real Philippine mobile number is hidden outright: in a
+ * seven-digit number, a four-digit prefix and suffix is most of the number.
+ */
 export function maskPhone(phone: string | null | undefined): string | null {
   const value = (phone ?? "").trim();
   if (!value) return null;
   const digits = value.replace(/\D/g, "");
-  if (digits.length < 7) return "***";
-  return `${digits.slice(0, 4)}-***-${digits.slice(-3)}`;
+  if (digits.length < 10) return "***";
+  return `${digits.slice(0, 4)}-***-${digits.slice(-4)}`;
 }
 
-/** `joy@gmail.com` becomes `j**@gmail.com`. A short address is fully hidden. */
+/** `joy@gmail.com` becomes `j****@gmail.com`. A short address keeps one letter and no more. */
 export function maskEmail(email: string | null | undefined): string | null {
   const value = (email ?? "").trim();
   if (!value) return null;
@@ -84,7 +90,34 @@ export function maskEmail(email: string | null | undefined): string | null {
   if (at < 1) return "***";
   const local = value.slice(0, at);
   const domain = value.slice(at + 1);
-  return `${local.slice(0, 1)}${"*".repeat(Math.max(1, Math.min(6, local.length - 1)))}@${domain}`;
+  return `${local.slice(0, 1)}${"*".repeat(Math.max(1, Math.min(5, local.length - 1)))}@${domain}`;
+}
+
+/**
+ * True when a contact value the server sent carries no recoverable detail.
+ *
+ * The screen uses this to decide between a link and plain text: an empty or
+ * masked value gets no `tel:` or `mailto:`, because dialling `0917-***-4567`
+ * would reach a stranger.
+ */
+export function isMaskedContact(value: string | null | undefined): boolean {
+  const text = (value ?? "").trim();
+  if (!text) return true;
+  return text.includes("***") || text.includes("*@");
+}
+
+/**
+ * The seats allowed to read a member's phone and email unmasked.
+ *
+ * RA 10173 draws this line by role, not by "can open the member list": a
+ * department head needs the roster, but not fifty phone numbers they could carry
+ * home in their pocket. These three are the seats that answer a pastoral
+ * emergency at eleven at night. Anyone else gets the masked form.
+ */
+const unmaskedContactRoles = new Set(["church-admin", "senior-pastor", "associate-pastor"]);
+
+export function mayReadUnmaskedContacts(roleSlug: string | null | undefined): boolean {
+  return unmaskedContactRoles.has((roleSlug ?? "").trim().toLowerCase());
 }
 
 /** Money a viewer may not read, in the currency sign the church already prints. */

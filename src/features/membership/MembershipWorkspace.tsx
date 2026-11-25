@@ -35,7 +35,8 @@ import {
 } from "./membership-directory";
 import { householdForMemberFn, listHouseholdsFn } from "@/features/households/households.functions";
 import { MemberForm } from "./MemberForm";
-import { MemberWorkspace, MemberCard, MetricTile, Avatar, MemberNoBadge, MilestoneBadge, StatusBadge } from "./membership-ui";
+import { MemberWorkspace, MemberCard, MetricTile, Avatar, MemberNoBadge, MilestoneBadge, StatusBadge, ContactCell } from "./membership-ui";
+import { isMaskedContact } from "@/features/privacy/privacy-directory";
 import { MembershipPass } from "./MembershipPass";
 import { MemberMilestones } from "@/features/certificates/MemberMilestones";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -507,9 +508,8 @@ export function MembershipWorkspace({ role }: { role: string }) {
                           </span>
                         </button>
                       </td>
-                      <td className="hidden px-2.5 py-2 text-[11px] text-muted-foreground lg:table-cell">
-                        <div>{member.phone || "—"}</div>
-                        <div className="truncate">{member.email || "—"}</div>
+                      <td className="hidden max-w-[210px] px-2.5 py-2 lg:table-cell">
+                        <ContactCell phone={member.phone} email={member.email} />
                       </td>
                       <td className="hidden whitespace-nowrap px-2.5 py-2 sm:table-cell">
                         <MilestoneBadge member={member} />
@@ -675,12 +675,18 @@ export function MembershipWorkspace({ role }: { role: string }) {
                 </div>
               )}
               <div className="sticky bottom-0 flex gap-1 border-t border-border bg-card px-2 py-1 md:hidden">
-                <a href={`tel:${(pane.member.phone ?? "").replace(/\s/g, "")}`} className="flex flex-1 flex-col items-center rounded-md py-1 text-[10px] font-medium text-primary">
-                  Call
-                </a>
-                <a href={`sms:${(pane.member.phone ?? "").replace(/\s/g, "")}`} className="flex flex-1 flex-col items-center rounded-md py-1 text-[10px] font-medium text-primary">
-                  SMS
-                </a>
+                {/* Dialling a masked number would reach a stranger, so the call
+                    and SMS buttons only appear when the server sent the real one. */}
+                {!isMaskedContact(pane.member.phone) && (
+                  <>
+                    <a href={`tel:${(pane.member.phone ?? "").replace(/\s/g, "")}`} className="flex flex-1 flex-col items-center rounded-md py-1 text-[10px] font-medium text-primary">
+                      Call
+                    </a>
+                    <a href={`sms:${(pane.member.phone ?? "").replace(/\s/g, "")}`} className="flex flex-1 flex-col items-center rounded-md py-1 text-[10px] font-medium text-primary">
+                      SMS
+                    </a>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => setPane({ kind: "pass", member: pane.member })}

@@ -64,14 +64,6 @@ const routes: [string, unknown][] = [
       approved: "50000",
     },
   ],
-  [
-    "/api/finance/assignment/save",
-    {
-      fullName: "Sis. Ana",
-      roleSlug: "finance-officer",
-      permissions: {},
-    },
-  ],
   // Finance — the Sunday cash chain, one guarded step per action.
   ["/api/finance/cash/collection", { id: "bat_1", bagNo: "12", headUsher: "Bro. Dan" }],
   ["/api/finance/cash/handover", { id: "bat_1", handedBy: "Bro. Dan", receivedBy: "Sis. Ana" }],
@@ -134,6 +126,17 @@ describe("finance and transfer endpoints on ccos-api", () => {
     const response = await call(path, body);
     expect(response.status).toBe(401);
     expect((await response.json()).error).toMatch(/sign in/i);
+  });
+
+  it("no longer routes the retired finance assignment endpoint", async () => {
+    // Finance duties are granted from User Management roles now, so the local
+    // assignment endpoint is gone on purpose. A 404 says nothing serves it any more.
+    const response = await call("/api/finance/assignment/save", {
+      fullName: "Sis. Ana",
+      roleSlug: "bookkeeper",
+      permissions: {},
+    });
+    expect(response.status).toBe(404);
   });
 
   it("names the missing field when an expense has no purpose", async () => {

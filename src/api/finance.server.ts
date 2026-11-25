@@ -4,6 +4,7 @@ import { requirePortalAccess } from "@/lib/auth-session.server";
 import type { FinanceSnapshot } from "@/features/finance/finance-directory";
 import { parseMoneyToMinor } from "@/features/finance/finance-directory";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
+import { financeResource, financeSectionIds } from "@/lib/finance-sections";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
 
 // The Church Finance endpoints, served by the `ccos-api` worker.
@@ -68,7 +69,23 @@ financeApi.use("/*", async (c, next) => {
 // user with only tithes access must not receive the expense ledger.
 financeApi.post("/load", async (c) => {
   const data = z.object({ churchId: churchRef }).parse((await readBody(c)) ?? {});
-  const access = await requirePortalAccess(data.churchId, "finance", "read");
+  // A counting-team seat holds `finance.tithes` and nothing else, so the page has to
+  // open for it too: read on the module itself, or read on any one of its sub-modules.
+  // Only "this role cannot read that" is worth another try — a signed-out caller or a
+  // request aimed at another church keeps its own message.
+  const targets = ["finance", ...financeSectionIds.map(financeResource)];
+  let access: Awaited<ReturnType<typeof requirePortalAccess>> | undefined;
+  let lastError: unknown;
+  for (const resource of targets) {
+    try {
+      access = await requirePortalAccess(data.churchId, resource, "read");
+      break;
+    } catch (error) {
+      lastError = error;
+      if ((error instanceof Error ? error.message : String(error)) !== "Permission denied.") throw error;
+    }
+  }
+  if (!access) throw lastError;
   const { loadFinance } = await import("@/features/finance/finance.server");
   const snapshot: FinanceSnapshot = await loadFinance(access.churchId);
   if (!access.person) return c.json(snapshot);
@@ -85,7 +102,6 @@ financeApi.post("/load", async (c) => {
     transactions: read("finance.transactions") || summary ? snapshot.transactions : [],
     budgets: read("finance.budgets") ? snapshot.budgets : [],
     giving: read("finance.tithes") ? snapshot.giving : [],
-    assignments: read("finance.users") ? snapshot.assignments : [],
   });
 });
 
@@ -227,23 +243,6 @@ financeApi.post("/budget/create", async (c) => {
   const access = await requirePortalAccess(data.churchId, "finance.budgets", "write");
   const { createBudget } = await import("@/features/finance/finance.server");
   return c.json(await createBudget({ ...data, churchId: access.churchId }));
-});
-
-financeApi.post("/assignment/save", async (c) => {
-  const data = z
-    .object({
-      fullName: z.string().trim().min(1, "Enter the person's name."),
-      email: z.string().email().optional().or(z.literal("")),
-      roleSlug: z.string().min(1, "Choose a finance role."),
-      permissions: z.record(z.string(), z.boolean()),
-      churchId: churchRef,
-    })
-    .parse(await readBody(c));
-  const access = await requirePortalAccess(data.churchId, "finance.users", "delegate");
-  const { saveAssignment } = await import("@/features/finance/finance.server");
-  return c.json(
-    await saveAssignment({ ...data, email: data.email || undefined, churchId: access.churchId }),
-  );
 });
 
 /* ------------------------------------------------ Sunday cash chain */

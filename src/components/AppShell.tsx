@@ -27,7 +27,7 @@ import { ChurchSwitcher } from "@/components/ChurchSwitcher";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ministryDirectory } from "@/lib/ministry-directory";
-import { financeSections } from "@/lib/finance-sections";
+import { readableFinanceSections } from "@/lib/finance-sections";
 import {
   brandingSections,
   certificateSections,
@@ -116,7 +116,9 @@ function Navigation({
   const moduleOn = (moduleId: string) => activeModules === undefined || activeModules.includes(moduleId);
   const canSee = (moduleId: string, resource: string) =>
     moduleOn(moduleId) && (!auth.authenticated || Boolean(auth.user.permissions[resource]?.["read"]));
-  const canRead = (resource: string) => !auth.authenticated || Boolean(auth.user.permissions[resource]?.["read"]);
+  // Finance holds seven sub-modules of its own, each behind its own read grant, so
+  // the group shows only what this person may actually open.
+  const financeLinks = readableFinanceSections(auth.authenticated ? auth.user.permissions : null);
   const ministryActive = activePath.startsWith("/ministries");
   const activeSection = useRouterState({
     select: (state) => ((state.location.search as { section?: string }).section ?? "overview"),
@@ -340,14 +342,14 @@ function Navigation({
           </div>
         )}
       </div>}
-      {canSee("finance", "finance") && <div className="mt-5">
+      {canSee("finance", "finance") && financeLinks.length > 0 && <div className="mt-5">
         {!collapsed ? (
           <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase text-muted-foreground">Finance</p>
         ) : (
           <div className="mx-2 mb-1 flex justify-center text-muted-foreground"><Wallet className="h-3 w-3" /></div>
         )}
         <div className="space-y-0.5">
-          {financeSections.filter(section => canRead(`finance.${section.id}`)).map(({ id, label, icon: Icon }) => (
+          {financeLinks.map(({ id, label, icon: Icon }) => (
             <Link
               key={id}
               to="/finance"

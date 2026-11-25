@@ -8,7 +8,6 @@ import {
   donations,
   expenses,
   financeAccounts,
-  financeAssignments,
   financeTransactions,
   funds,
   memberGivingRecords,
@@ -48,11 +47,10 @@ import {
   type GivingType,
   type PaymentMethod,
   type TransactionRecord,
-  type AssignmentRecord,
 } from "./finance-directory";
 
 // Server-only database work for the Church Finance module.
-// Every write also appends a row to the audit trail (best effort — a logging
+// Every write also appends a row to the audit trail (best effort â€” a logging
 // failure never loses the saved record). Never import this from a route file.
 
 export type FinanceResult<T> = { ok: true; data: T; warning?: string } | { ok: false; error: string };
@@ -304,17 +302,6 @@ function toBudget(row: typeof budgets.$inferSelect): BudgetRecord {
   };
 }
 
-function toAssignment(row: typeof financeAssignments.$inferSelect): AssignmentRecord {
-  return {
-    id: row.id,
-    fullName: row.fullName,
-    email: row.email ?? undefined,
-    roleSlug: row.roleSlug,
-    status: row.status as AssignmentRecord["status"],
-    permissions: parsePermissions(row.permissionsJson),
-  };
-}
-
 /** Everything the finance screens read, for one church. */
 export async function loadFinance(churchId?: string | null): Promise<FinanceSnapshot> {
   const resolved = await resolveChurchId(churchId);
@@ -330,11 +317,10 @@ export async function loadFinance(churchId?: string | null): Promise<FinanceSnap
       transactions: [],
       budgets: [],
       giving: [],
-      assignments: [],
     };
   }
 
-  const [fundRows, accountRows, batchRows, donationRows, expenseRows, txnRows, budgetRows, givingRows, memberRows, assignmentRows] =
+  const [fundRows, accountRows, batchRows, donationRows, expenseRows, txnRows, budgetRows, givingRows, memberRows] =
     await Promise.all([
       seedDefaultFunds(resolved),
       (await getDb()).select().from(financeAccounts).where(eq(financeAccounts.churchId, resolved)).orderBy(asc(financeAccounts.name)),
@@ -360,11 +346,6 @@ export async function loadFinance(churchId?: string | null): Promise<FinanceSnap
         .select({ id: churchMembers.id, firstName: churchMembers.firstName, lastName: churchMembers.lastName })
         .from(churchMembers)
         .where(eq(churchMembers.churchId, resolved)),
-      (await getDb())
-        .select()
-        .from(financeAssignments)
-        .where(eq(financeAssignments.churchId, resolved))
-        .orderBy(asc(financeAssignments.fullName)),
     ]);
 
   const [church] = await (await getDb())
@@ -403,7 +384,6 @@ export async function loadFinance(churchId?: string | null): Promise<FinanceSnap
     transactions: posted,
     budgets: budgetRows.map(toBudget),
     giving: givingRows.map((row) => toGiving(row, row.memberId ? memberLabel.get(row.memberId) : undefined)),
-    assignments: assignmentRows.map(toAssignment),
   };
 }
 
@@ -470,7 +450,7 @@ export async function createBatch(input: NewBatchInput): Promise<FinanceResult<B
       entity: "offering_batches",
       entityId: id,
       churchId,
-      summary: `Counted offering batch ${input.serviceDate} — ${input.serviceCategory}`,
+      summary: `Counted offering batch ${input.serviceDate} â€” ${input.serviceCategory}`,
       after: { total: String(totalMinor), counters: `${input.counter1} / ${input.counter2}` },
     });
 
@@ -527,7 +507,7 @@ export async function lockBatch(
       fundId: generalFund[0]?.id ?? null,
       kind: "inflow",
       reference: `OFFERING-${id}`,
-      memo: `Offering batch ${row.serviceDate} — ${row.serviceCategory}`,
+      memo: `Offering batch ${row.serviceDate} â€” ${row.serviceCategory}`,
       amountMinor: row.totalMinor,
       occurredAt: row.serviceDate,
       status: "posted",
@@ -613,7 +593,7 @@ export async function createDonation(input: NewDonationInput): Promise<FinanceRe
       fundId: input.fundId?.trim() || null,
       kind: "inflow",
       reference: `DONATION-${id}`,
-      memo: `${input.campaign} — ${input.anonymous ? "anonymous" : input.donorName?.trim()}`,
+      memo: `${input.campaign} â€” ${input.anonymous ? "anonymous" : input.donorName?.trim()}`,
       amountMinor,
       occurredAt: input.receivedAt,
       status: "posted",
@@ -954,7 +934,7 @@ export async function disburseExpense(
       fundId: row.fundId,
       kind: "outflow",
       reference: input.checkNo?.trim() ? `CHECK-${input.checkNo.trim()}` : `EXPENSE-${id}`,
-      memo: `${row.category} — ${row.payee}`,
+      memo: `${row.category} â€” ${row.payee}`,
       amountMinor: row.amountMinor,
       occurredAt: paidAt,
       status: "posted",
@@ -993,7 +973,7 @@ export async function disburseExpense(
   }
 }
 
-/** Golden Rule 3 — void instead of delete, with a mandatory reason. */
+/** Golden Rule 3 â€” void instead of delete, with a mandatory reason. */
 export async function voidExpense(
   id: string,
   reason: string,
@@ -1009,7 +989,7 @@ export async function voidExpense(
 
     await db.update(expenses).set({ status: "void", rejectedReason: reason.trim() }).where(eq(expenses.id, id));
 
-    // If the money had already gone out, the budget line must give it back too —
+    // If the money had already gone out, the budget line must give it back too â€”
     // otherwise a corrected bill keeps eating the department's allowance.
     if (row.status === "paid") {
       await db
@@ -1174,61 +1154,6 @@ export async function createBudget(input: {
   }
 }
 
-/* ------------------------------------------------------- finance assignments */
-
-export async function saveAssignment(input: {
-  fullName: string;
-  email?: string | undefined;
-  roleSlug: string;
-  permissions: Record<string, boolean>;
-  churchId?: string | null | undefined;
-}): Promise<FinanceResult<AssignmentRecord>> {
-  try {
-    const gate = await requireChurchId(input.churchId);
-    if ("error" in gate) return { ok: false, error: gate.error };
-    const churchId = gate.id;
-    if (!input.fullName.trim()) return { ok: false, error: "Enter the person's name." };
-
-    const db = await getDb();
-    const existing = await db.select({ id: financeAssignments.id }).from(financeAssignments).where(eq(financeAssignments.churchId, churchId));
-    const id = `fas_${churchId.slice(-6)}_${String(existing.length + 1).padStart(3, "0")}`;
-
-    await db.insert(financeAssignments).values({
-      id,
-      churchId,
-      fullName: input.fullName.trim(),
-      email: input.email?.trim() || null,
-      roleSlug: input.roleSlug,
-      permissionsJson: JSON.stringify(input.permissions),
-      status: "active",
-    });
-
-    const warning = await audit({
-      action: "create",
-      entity: "finance_assignments",
-      entityId: id,
-      churchId,
-      summary: `Assigned ${input.fullName.trim()} as ${input.roleSlug}`,
-      after: { role: input.roleSlug },
-    });
-
-    return {
-      ok: true,
-      data: {
-        id,
-        fullName: input.fullName.trim(),
-        email: input.email,
-        roleSlug: input.roleSlug,
-        status: "active",
-        permissions: parsePermissions(JSON.stringify(input.permissions)),
-      },
-      ...(warning ? { warning } : {}),
-    };
-  } catch (error) {
-    return fail(error, "Could not assign the finance role.");
-  }
-}
-
 /* ------------------------------------------------------- Sunday cash chain */
 
 async function readBatch(id: string, churchId?: string | null) {
@@ -1240,7 +1165,7 @@ async function readBatch(id: string, churchId?: string | null) {
 }
 
 /**
- * Step 1 — the head usher seals the bag at the end of service and names it.
+ * Step 1 â€” the head usher seals the bag at the end of service and names it.
  * Nothing is posted to the ledger here: the money is only located, not counted.
  */
 export async function recordCollection(input: {
@@ -1284,7 +1209,7 @@ export async function recordCollection(input: {
 }
 
 /**
- * Step 3 — the two counters sign the total over to the treasury.
+ * Step 3 â€” the two counters sign the total over to the treasury.
  * Both names are on the record afterwards, and the chain can no longer be
  * rewound: the batch freezes at the handover point.
  */
@@ -1331,7 +1256,7 @@ export async function recordHandover(input: {
 }
 
 /**
- * Step 4 — the treasury banks the money and records the slip reference.
+ * Step 4 â€” the treasury banks the money and records the slip reference.
  * The batch is locked at the same moment, which posts the inflow to the ledger:
  * the ledger entry therefore means "counted, handed over and banked", not just
  * "counted".
@@ -1387,7 +1312,7 @@ export async function recordDeposit(input: {
         amountMinor: input.depositMinor,
         occurredAt: depositAt.slice(0, 10),
         reference: `DEPOSIT-${row.id}-${input.reference.trim()}`,
-        memo: `Offering ${row.serviceDate} — ${row.serviceCategory} banked`,
+        memo: `Offering ${row.serviceDate} â€” ${row.serviceCategory} banked`,
         sourceType: "offering-deposit",
         sourceId: row.id,
       });
@@ -1404,7 +1329,7 @@ export async function recordDeposit(input: {
         fundId: generalFund[0]?.id ?? null,
         kind: "inflow",
         reference: `DEPOSIT-${row.id}-${input.reference.trim()}`,
-        memo: `Offering ${row.serviceDate} — ${row.serviceCategory} banked`,
+        memo: `Offering ${row.serviceDate} â€” ${row.serviceCategory} banked`,
         amountMinor: input.depositMinor,
         occurredAt: depositAt.slice(0, 10),
         status: "posted",
@@ -1418,7 +1343,7 @@ export async function recordDeposit(input: {
       entity: "offering_batches",
       entityId: row.id,
       churchId: row.churchId,
-      summary: `Banked ${input.depositMinor / 100} against ${row.totalMinor / 100} counted — ref ${input.reference.trim()}`,
+      summary: `Banked ${input.depositMinor / 100} against ${row.totalMinor / 100} counted â€” ref ${input.reference.trim()}`,
       before: { deposit_at: row.depositAt, deposit_minor: String(row.depositMinor) },
       after: { deposit_at: depositAt, deposit_minor: String(input.depositMinor), deposit_ref: input.reference.trim() },
     });
@@ -1447,8 +1372,8 @@ export function batchChainLine(batch: BatchRecord): string {
  * Move money between the church's own accounts: GCash to bank, bank to the
  * petty cash float, and so on.
  *
- * A transfer is two ledger rows in one go — an outflow from the account the
- * money left and an inflow into the account it reached — so the church's total
+ * A transfer is two ledger rows in one go â€” an outflow from the account the
+ * money left and an inflow into the account it reached â€” so the church's total
  * balance never changes, only where it sits. An optional transfer fee is posted
  * as its own outflow, because that money really does leave.
  */
@@ -1545,7 +1470,7 @@ export async function transferBetweenAccounts(input: {
     if (!to) return { ok: false, error: "That destination account is not in this church." };
 
     const reference = `TRANSFER-${input.reference.trim()}`;
-    const memo = input.notes?.trim() || `Transfer ${from.name} → ${to.name}`;
+    const memo = input.notes?.trim() || `Transfer ${from.name} â†’ ${to.name}`;
 
     await postAccountTransfer({
       churchId,
@@ -1561,7 +1486,7 @@ export async function transferBetweenAccounts(input: {
       sourceId: to.id,
     });
 
-    // A bank fee is church money that left, so it is its own outflow — never
+    // A bank fee is church money that left, so it is its own outflow â€” never
     // folded into the moved amount, or the two sides stop matching.
     if (feeMinor > 0) {
       const feeTxn = await db.select({ id: financeTransactions.id }).from(financeTransactions);
@@ -1572,7 +1497,7 @@ export async function transferBetweenAccounts(input: {
         fundId: from.fundId ?? null,
         kind: "outflow",
         reference: `${reference}-FEE`,
-        memo: `Transfer fee — ${input.reference.trim()}`,
+        memo: `Transfer fee â€” ${input.reference.trim()}`,
         amountMinor: feeMinor,
         occurredAt,
         status: "posted",
@@ -1724,7 +1649,7 @@ export async function searchGivingMembers(
 }
 
 /**
- * One member's giving for one year — the annual statement.
+ * One member's giving for one year â€” the annual statement.
  * Confidential gifts stay in the total but are never itemised, so a pastoral
  * gift is not listed line by line.
  */
