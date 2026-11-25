@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   Check,
-  Eye,
-  EyeOff,
-  KeyRound,
   Loader2,
   Lock,
   Settings as SettingsIcon,
@@ -31,8 +28,7 @@ import {
   type ThemeMode,
 } from "./account-directory";
 import { getAccountPassFn, getAccountProfileFn, saveAccountProfileFn } from "./account.functions";
-import { changeOwnPasswordFn } from "@/features/access-provisioning/provisioning.functions";
-import { validatePassword } from "@/features/access-provisioning/credential-directory";
+import { PasswordSecurityCard } from "@/components/PasswordSecurityCard";
 
 const fieldClass =
   "h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -372,7 +368,7 @@ export function SettingsWorkspace() {
         </div>
       </section>
 
-      <PasswordCard />
+      <PasswordSecurityCard />
 
       <div className="flex items-center gap-2">
         <Button
@@ -406,108 +402,6 @@ export function SettingsWorkspace() {
   );
 }
 
-function PasswordCard() {
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [reveal, setReveal] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState("");
-
-  const problem = next.length === 0 ? null : validatePassword(next);
-  const mismatch =
-    confirm.length > 0 && next !== confirm ? "The two new passwords do not match." : null;
-  const ready = Boolean(current) && Boolean(next) && next === confirm && !problem && !busy;
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    setSaved("");
-    try {
-      const result = await changeOwnPasswordFn({ currentPassword: current, newPassword: next });
-      setSaved(result.message);
-      setCurrent("");
-      setNext("");
-      setConfirm("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update your password.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function input(value: string, onChange: (value: string) => void, label: string, id: string) {
-    return (
-      <Field label={label} id={id}>
-        <Input
-          id={id}
-          type={reveal ? "text" : "password"}
-          autoComplete="new-password"
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className={fieldClass}
-        />
-      </Field>
-    );
-  }
-
-  return (
-    <section className="rounded-lg border border-border bg-card">
-      <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-        <div>
-          <p className="text-xs font-semibold">Security &amp; password</p>
-          <p className="text-[10px] text-muted-foreground">
-            Update your password. Your current one is checked on the server before anything changes.
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => setReveal((value) => !value)}
-        >
-          {reveal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-          {reveal ? "Hide" : "Show"}
-        </Button>
-      </div>
-      <form
-        className="grid gap-3 px-4 py-3 sm:grid-cols-3"
-        onSubmit={(event) => void submit(event)}
-      >
-        {input(current, setCurrent, "Current password", "account-current-password")}
-        {input(next, setNext, "New password", "account-new-password")}
-        {input(confirm, setConfirm, "Confirm new password", "account-confirm-password")}
-        <div className="sm:col-span-3 space-y-2">
-          <p className="text-[10px] text-muted-foreground">
-            At least 8 characters, with a number or a symbol.
-          </p>
-          {(problem || mismatch) && (
-            <p role="alert" className="text-[11px] text-destructive">
-              {problem ?? mismatch}
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="text-[11px] text-destructive">
-              {error}
-            </p>
-          )}
-          {saved && (
-            <p className="flex items-center gap-1.5 text-[11px] text-emerald-700">
-              <Check className="h-3.5 w-3.5" /> {saved}
-            </p>
-          )}
-          <Button type="submit" size="sm" className="text-xs" disabled={!ready}>
-            <KeyRound className="h-3.5 w-3.5" />
-            {busy ? "Updating…" : "Update password"}
-          </Button>
-        </div>
-      </form>
-    </section>
-  );
-}
-
 function toDraft(profile: AccountProfile): AccountDraft {
   return {
     fullName: profile.fullName,
@@ -537,7 +431,7 @@ function Field({
 }: {
   label: string;
   id: string;
-  hint?: string;
+  hint?: string | undefined;
   children: React.ReactNode;
 }) {
   return (

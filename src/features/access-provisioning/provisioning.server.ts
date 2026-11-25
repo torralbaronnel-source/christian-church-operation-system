@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { getCookie } from "@tanstack/react-start/server";
 import { getDb } from "@/lib/db.server";
 import { DEFAULT_PLATFORM_DOMAIN } from "@/lib/platform-domain";
 import {
@@ -19,6 +20,14 @@ import {
 } from "@/lib/workos.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import { requestIdentity } from "@/lib/auth-session.server";
+import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
+import { emailConfigured, sendTransactionalEmail } from "@/lib/email.server";
+import {
+  buildPasswordChangedEmail,
+  passwordChangedSubject,
+  passwordChangedText,
+  philippineTimestamp,
+} from "@/lib/email-templates";
 import {
   generateTempPassword,
   validatePassword,
@@ -53,6 +62,22 @@ export type UnlinkedMember = {
   email: string | null;
   phone: string | null;
   status: string;
+};
+
+export type PasswordChangeInput = {
+  currentPassword: string;
+  newPassword: string;
+  /** Sign the person's other browsers out. On unless the caller says otherwise. */
+  signOutOthers?: boolean | undefined;
+  /** Where the change came from, for the audit trail and the email notice. */
+  ip?: string | undefined;
+  userAgent?: string | undefined;
+};
+
+export type PasswordChangeResult = {
+  message: string;
+  revokedSessionsCount: number;
+  notified: boolean;
 };
 
 function normalizeEmail(value: string): string {
@@ -344,55 +369,189 @@ export async function resetPersonPassword(
  * so possession of a session alone cannot overwrite the password and lock the
  * real owner out. Every other session of this person is revoked afterwards — a
  * stolen cookie should stop working the moment the password changes.
+ *
+ * Two older failure modes are handled here:
+ * - The address is compared in lower case, because a CRM record saved as
+ *   `Pastor@Church.org` must still authenticate.
+ * - A person row with no `workosUserId` is healed by adopting the identity that
+ *   already exists in WorkOS for that address. An identity is never created
+ *   here: without an existing one there is nothing to check the current
+ *   password against, and minting one would let a stolen session take over.
  */
 export async function changeOwnPassword(
-  currentPassword: string,
-  newPassword: string,
-): Promise<{ message: string }> {
+  input: PasswordChangeInput,
+): Promise<PasswordChangeResult> {
   const identity = await requestIdentity();
   if (!identity.session) throw new Error("Sign in required.");
-  if (identity.session.isPlatform)
-    throw new Error("Use the developer console to change a platform password.");
 
-  const problem = validatePassword(newPassword);
+  const problem = validatePassword(input.newPassword);
   if (problem) throw new Error(problem);
-  const current = currentPassword.trim();
+  const current = input.currentPassword.trim();
   if (!current) throw new Error("Enter your current password.");
 
-  const person = identity.session.person;
-  if (!person.workosUserId)
-    throw new Error("This account has no sign-in identity yet. Ask a church admin to set one up.");
+  // A platform operator has no church person row; their identity is the staff
+  // account, and the password lives in WorkOS exactly the same way.
+  const changing = identity.session.isPlatform
+    ? await platformPasswordSubject()
+    : {
+        personId: identity.session.person.id,
+        fullName: identity.session.person.fullName,
+        email: identity.session.person.email,
+        workosUserId: identity.session.person.workosUserId,
+        churchId: identity.session.church.id,
+      };
 
-  const verified = await authenticatePassword(person.email, current);
+  const email = changing.email.trim().toLowerCase();
+  if (!email) throw new Error("Your account has no email address on file. Ask a church admin to add one.");
+
+  let workosUserId = (changing.workosUserId ?? "").trim();
+  if (!workosUserId) {
+    const adopted = await adoptWorkosIdentity(email);
+    if (!adopted) {
+      throw new Error(
+        "This account has no sign-in identity yet. Ask a church admin to set one up.",
+      );
+    }
+    workosUserId = adopted;
+  }
+
+  const verified = await authenticatePassword(email, current);
   if (!verified.ok) throw new Error("That current password is not right.");
 
-  const updated = await updateHeadlessWorkosPassword(person.workosUserId, newPassword.trim());
+  const updated = await updateHeadlessWorkosPassword(workosUserId, input.newPassword.trim());
   if (!updated.ok) throw new Error(updated.error);
 
-  await revokeOtherSessions(person.workosUserId, identity.session.claims?.jti ?? null);
+  const signOutOthers = input.signOutOthers !== false;
+  const revokedSessionsCount = signOutOthers
+    ? await revokeOtherSessions(workosUserId, identity.session.claims?.jti ?? null)
+    : 0;
+
+  const notified = await sendPasswordChangedNotice({
+    to: email,
+    fullName: changing.fullName,
+    churchId: changing.churchId,
+    revokedSessions: revokedSessionsCount,
+    ip: input.ip ?? "",
+    userAgent: input.userAgent ?? "",
+  });
+
   await writeAudit({
     action: "update",
     entity: "people",
-    entityId: person.id,
-    churchId: identity.session.church.id,
-    actor: person.id,
-    summary: `${person.fullName} changed their own portal password`,
+    entityId: changing.personId,
+    churchId: changing.churchId,
+    actor: changing.personId,
+    summary: `${changing.fullName} changed their own portal password${
+      revokedSessionsCount > 0 ? ` and signed out ${revokedSessionsCount} other device(s)` : ""
+    }`,
     before: { passwordSource: "previous" },
-    after: { passwordSource: "self-service" },
+    after: {
+      passwordSource: "self-service",
+      ip: input.ip ?? null,
+      userAgent: input.userAgent ?? null,
+      revokedOtherSessions: String(revokedSessionsCount),
+      notifiedVia: notified ? "resend" : "none",
+    },
   }).catch(() => undefined);
 
-  return { message: "Password updated. Other devices were signed out." };
+  return {
+    message: revokedSessionsCount
+      ? `Password updated. ${revokedSessionsCount} other device(s) were signed out.`
+      : "Password updated.",
+    revokedSessionsCount,
+    notified,
+  };
 }
 
-/** Keeps the session that changed the password; drops the rest of this person's. */
-async function revokeOtherSessions(workosUserId: string, keepId: string | null): Promise<void> {
+/**
+ * The identity an address really has in WorkOS, so a person row that lost its
+ * link is repaired instead of blocking a legitimate password change.
+ */
+async function adoptWorkosIdentity(email: string): Promise<string | null> {
+  const found = await findWorkosStaff(email.trim().toLowerCase());
+  if (!found.ok) return null;
+  const match = found.data.data.find(
+    (user) => user.email.trim().toLowerCase() === email.trim().toLowerCase(),
+  );
+  if (!match) return null;
+
+  const db = await getDb();
+  await db
+    .update(people)
+    .set({ workosUserId: match.id })
+    .where(eq(people.email, email.trim().toLowerCase()))
+    .catch(() => undefined);
+  return match.id;
+}
+
+/** The platform staff row behind a console session — no church person row. */
+async function platformPasswordSubject() {
+  let staff = null;
+  try {
+    staff = await getDevStaff(getCookie(devCookieName));
+  } catch {
+    /* Outside a request context there is no console session to read. */
+  }
+  if (!staff) throw new Error("Sign in required.");
+  return {
+    personId: staff.id,
+    fullName: staff.fullName,
+    email: staff.email,
+    workosUserId: null as string | null,
+    churchId: undefined as string | undefined,
+  };
+}
+
+/**
+ * Emails the member that their password changed. Never throws: a mail outage
+ * must not undo a password that WorkOS already accepted.
+ */
+async function sendPasswordChangedNotice(params: {
+  to: string;
+  fullName: string;
+  churchId: string | undefined;
+  revokedSessions: number;
+  ip: string;
+  userAgent: string;
+}): Promise<boolean> {
+  if (!emailConfigured()) return false;
+  try {
+    const church = params.churchId ? await churchById(params.churchId) : null;
+    const churchName = church?.name ?? "Christian Church Operation System";
+    const base = (process.env["APP_ORIGIN"] ?? "https://coss.life")
+      .trim()
+      .replace(/^['"]|['"]$/g, "")
+      .replace(/\/+$/, "");
+    const body = {
+      memberName: params.fullName,
+      churchName,
+      ipAddress: params.ip,
+      userAgent: params.userAgent,
+      timestamp: philippineTimestamp(new Date()),
+      supportUrl: `${base}/support`,
+      revokedSessions: params.revokedSessions,
+    };
+    const result = await sendTransactionalEmail({
+      to: params.to,
+      subject: passwordChangedSubject(churchName),
+      html: buildPasswordChangedEmail(body),
+      text: passwordChangedText(body),
+    });
+    return result.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Keeps the session that changed the password, drops the rest of this person's. */
+async function revokeOtherSessions(workosUserId: string, keepId: string | null): Promise<number> {
   const db = await getDb();
   const rows = await db
     .select({ id: churchAuthSessions.id })
     .from(churchAuthSessions)
     .where(eq(churchAuthSessions.workosUserId, workosUserId));
   const doomed = rows.filter((row) => row.id !== keepId);
-  if (!doomed.length) return;
   for (const row of doomed)
     await db.delete(churchAuthSessions).where(eq(churchAuthSessions.id, row.id));
+  return doomed.length;
 }

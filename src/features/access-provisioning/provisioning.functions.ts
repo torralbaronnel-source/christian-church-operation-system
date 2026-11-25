@@ -47,11 +47,22 @@ export const resetPersonPasswordFn = (input: {
     { method: "POST", body: { customPassword: input.customPassword ?? null } },
   );
 
-export const changeOwnPasswordFn = (input: { currentPassword: string; newPassword: string }) =>
-  apiRequest<{ message: string }>("/api/account/change-password", {
-    method: "POST",
-    body: input,
-  });
+export const changeOwnPasswordFn = (input: {
+  currentPassword: string;
+  newPassword: string;
+  signOutOthers?: boolean;
+}) =>
+  apiRequest<{ message: string; revokedSessionsCount: number; notified: boolean }>(
+    "/api/account/change-password",
+    {
+      method: "POST",
+      body: {
+        currentPassword: input.currentPassword,
+        newPassword: input.newPassword,
+        signOutOthers: input.signOutOthers !== false,
+      },
+    },
+  );
 
 /** Kept for the dialog's church reference typing, unused elsewhere. */
 export type AccessChurchRef = ChurchRef;

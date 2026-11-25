@@ -97,10 +97,21 @@ accountApi.post("/change-password", async (c) => {
     .object({
       currentPassword: z.string().min(1, "Enter your current password."),
       newPassword: z.string().min(1, "Enter a new password."),
+      // Older screens send nothing; signing other devices out is the safe default.
+      signOutOthers: z.boolean().default(true),
     })
     .parse(await readBody(c));
   const { changeOwnPassword } = await import("@/features/access-provisioning/provisioning.server");
-  return c.json(await changeOwnPassword(data.currentPassword, data.newPassword));
+  return c.json(
+    await changeOwnPassword({
+      currentPassword: data.currentPassword,
+      newPassword: data.newPassword,
+      signOutOthers: data.signOutOthers,
+      // Cloudflare sets the client address; the fallback covers local dev.
+      ip: c.req.header("CF-Connecting-IP") ?? c.req.header("X-Forwarded-For") ?? "",
+      userAgent: c.req.header("User-Agent") ?? "",
+    }),
+  );
 });
 
 /** The audit trail: console staff see every church, a user only their own. */

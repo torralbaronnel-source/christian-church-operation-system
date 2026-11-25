@@ -106,3 +106,65 @@ export function credentialSlipText(slip: CredentialSlip): string {
 export function maskPassword(value: string): string {
   return "•".repeat(Math.max(8, value.length));
 }
+
+export type PasswordCheck = {
+  /** The rule's short name, used as the badge label. */
+  key: "length" | "mixedCase" | "number" | "symbol";
+  label: string;
+  met: boolean;
+};
+
+export type PasswordStrength = {
+  /** 0–100, for the meter's width and the printed number. */
+  score: number;
+  tier: "empty" | "weak" | "fair" | "good" | "strong";
+  /** What the meter says, e.g. `Strong`. */
+  label: string;
+  checks: PasswordCheck[];
+  /** True only when every rule passes — the server's rule is a subset of these. */
+  complete: boolean;
+};
+
+/**
+ * Live strength for the password screen.
+ *
+ * Deliberately simple arithmetic instead of a library: four rules at 20 points
+ * each plus a small length bonus. The label is what a person acts on, and the
+ * score only decides the colour of the bar.
+ */
+export function passwordStrength(value: string): PasswordStrength {
+  const password = value.trim();
+  const checks: PasswordCheck[] = [
+    {
+      key: "length",
+      label: `At least ${PASSWORD_MIN_LENGTH} characters`,
+      met: password.length >= PASSWORD_MIN_LENGTH,
+    },
+    {
+      key: "mixedCase",
+      label: "Upper and lower case",
+      met: /[a-z]/.test(password) && /[A-Z]/.test(password),
+    },
+    { key: "number", label: "At least one number", met: /[0-9]/.test(password) },
+    { key: "symbol", label: "At least one symbol", met: /[^A-Za-z0-9\s]/.test(password) },
+  ];
+
+  if (!password) {
+    return { score: 0, tier: "empty", label: "Enter a password", checks, complete: false };
+  }
+
+  const rulePoints = checks.filter((check) => check.met).length * 20;
+  const lengthBonus = Math.min(20, Math.max(0, (password.length - PASSWORD_MIN_LENGTH) * 2));
+  const score = Math.min(100, rulePoints + lengthBonus);
+  const tier: PasswordStrength["tier"] =
+    score >= 80 ? "strong" : score >= 60 ? "good" : score >= 40 ? "fair" : "weak";
+  const label = tier === "strong" ? "Strong" : tier === "good" ? "Good" : tier === "fair" ? "Fair" : "Weak";
+
+  return {
+    score,
+    tier,
+    label,
+    checks,
+    complete: checks.every((check) => check.met),
+  };
+}

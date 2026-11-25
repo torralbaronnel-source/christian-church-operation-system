@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PlatformStaffPanel } from "@/components/dev/PlatformStaffPanel";
 import { DevShell } from "@/components/dev/DevShell";
+import { PasswordSecurityCard } from "@/components/PasswordSecurityCard";
 import {
   AdminsSection,
   ChurchDetail,
@@ -274,6 +275,17 @@ function DevConsole() {
           onSelect={(churchId) => patchSearch({ section: "churches", church: churchId })}
           onCreate={() => setWizardOpen(true)}
         />
+      )}
+
+      {/* Staff can change their own console password here: the same WorkOS
+          identity, so one screen serves members and platform operators. */}
+      {section === "overview" && (
+        <div className="mt-4">
+          <PasswordSecurityCard
+            heading="Your staff password"
+            note="The account you sign in to this console with. Changing it ends your other browser sessions."
+          />
+        </div>
       )}
 
       {section === "churches" && (

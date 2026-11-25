@@ -901,6 +901,30 @@ export const churchAuthSessions = sqliteTable("church_auth_sessions", {
   isPlatform: integer("is_platform", { mode: "boolean" }).notNull().default(false),
   createdAt: text("created_at").notNull().default(sql`(current_timestamp)`),
 });
+// Single-use, short-lived tokens for a member who forgot their password.
+//
+// Only the SHA-256 hash is stored: a leaked database copy cannot be replayed at
+// the reset link. The row is claimed once (`usedAt`) and expires after 15
+// minutes, so a link sitting in an inbox stops working on its own.
+export const passwordResetTokens = sqliteTable(
+  "password_reset_tokens",
+  {
+    id: text("id").primaryKey(),
+    churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
+    personId: text("person_id").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    usedAt: integer("used_at"),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("password_reset_token_hash_idx").on(t.tokenHash),
+    index("password_reset_person_idx").on(t.personId, t.expiresAt),
+  ],
+);
+
 export const churchAuthThrottle = sqliteTable("church_auth_throttle", {
   // A digest of `<churchId>|<email>`, or `ip|<address>` for the platform-wide
   // counter. The digest alone cannot be read back, so the owner is stored too.

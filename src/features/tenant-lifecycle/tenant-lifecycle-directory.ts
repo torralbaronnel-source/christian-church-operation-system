@@ -80,6 +80,7 @@ export const tenantSharedTables: SharedTable[] = [
 export const tenantTables: TenantTable[] = [
   { table: "church_auth_sessions", key: "churchId", tier: "identity", label: "live sign-ins" },
   { table: "church_auth_throttle", key: "churchId", tier: "identity", label: "sign-in attempt counters" },
+  { table: "password_reset_tokens", key: "churchId", tier: "identity", label: "password reset links" },
   { table: "support_ticket_messages", key: "churchId", tier: "web", label: "support replies" },
   { table: "support_tickets", key: "churchId", tier: "web", label: "support tickets" },
   { table: "church_landing_pages", key: "churchId", tier: "web", label: "landing pages" },
