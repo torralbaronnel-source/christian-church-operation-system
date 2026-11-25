@@ -24,6 +24,10 @@ import { requestIdentity } from "@/lib/auth-session.server";
 import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { emailConfigured, sendTransactionalEmail } from "@/lib/email.server";
 import {
+  sendGeneratedPasswordEmail,
+  sendPortalWelcomeEmail,
+} from "@/lib/credential-email.server";
+import {
   clearPasswordFailures,
   passwordAttemptBlocked,
   passwordAttemptKeys,
@@ -360,7 +364,7 @@ export async function provisionMemberAccess(
 
   return {
     person: { id: personId, fullName, email, roleSlug, title },
-    credentials: {
+    credentials: await withWelcomeEmail({
       churchName: church.name,
       loginUrl: loginUrlFor(church),
       email,
@@ -368,7 +372,7 @@ export async function provisionMemberAccess(
       passwordSet,
       roleName: await roleName(churchId, roleSlug),
       fullName,
-    },
+    }),
   };
 }
 
@@ -457,7 +461,7 @@ export async function resetPersonPassword(
     after: { passwordSource: typed ? "admin-typed" : "server-generated" },
   }).catch(() => undefined);
 
-  return {
+  const slip: CredentialSlip = {
     churchName: church.name,
     loginUrl: loginUrlFor(church),
     email: person.email,
@@ -467,6 +471,55 @@ export async function resetPersonPassword(
     roleName: await roleName(churchId, person.roleSlug),
     fullName: person.fullName,
   };
+  // The password was just generated: mail it, so the person learns it without
+  // the admin having to paste a credential slip into a chat app.
+  const sent = await sendGeneratedPasswordEmail({
+    to: slip.email,
+    churchName: slip.churchName,
+    fullName: slip.fullName,
+    password: slip.password,
+    loginUrl: slip.loginUrl,
+    generatedBy: actor,
+  });
+  // A mail outage must never undo a password WorkOS already accepted, so the
+  // outcome is recorded rather than thrown.
+  await writeAudit({
+    action: "update",
+    entity: "people",
+    entityId: person.id,
+    churchId,
+    actor,
+    summary: sent.ok
+      ? `Emailed ${person.fullName} the new password`
+      : `Could not email ${person.fullName} the new password`,
+    before: { emailSent: "false" },
+    after: {
+      emailSent: sent.ok ? "true" : "false",
+      reason: sent.ok ? "sent" : (sent.error ?? "unknown"),
+    },
+  }).catch(() => undefined);
+  return slip;
+}
+
+/**
+ * Appends the welcome mail to a freshly issued credential slip.
+ *
+ * Kept out of `provisionMemberAccess` so the write path stays readable: the
+ * person row, the identity and the audit line are one transaction, and the mail
+ * is a report about it that must never fail the grant.
+ */
+async function withWelcomeEmail(slip: CredentialSlip): Promise<CredentialSlip> {
+  if (!slip.passwordSet || !slip.password) return slip;
+  await sendPortalWelcomeEmail({
+    to: slip.email,
+    churchName: slip.churchName,
+    fullName: slip.fullName,
+    password: slip.password,
+    loginUrl: slip.loginUrl,
+    roleName: slip.roleName,
+    passwordSet: slip.passwordSet,
+  });
+  return slip;
 }
 
 /**

@@ -7,6 +7,7 @@
 // records it in the audit trail.
 
 import { PLATFORM_SUPPORT_EMAIL } from "./support-contact";
+import { recipientList } from "./email-routing";
 
 const RESEND_API = "https://api.resend.com/emails";
 
@@ -126,6 +127,69 @@ export async function sendTransactionalEmail(payload: EmailPayload): Promise<Ema
       /* an accepted send without an id is still a send */
     }
     return { ok: true, id };
+  } catch {
+    return { ok: false, error: "Could not reach the mail service." };
+  }
+}
+
+const RESEND_RECEIVING_API = "https://api.resend.com/emails/receiving";
+
+export type ReceivedEmail =
+  | { ok: true; text: string; html: string; subject: string; from: string; to: string[] }
+  | { ok: false; error: string };
+
+/**
+ * The body of a message that already arrived.
+ *
+ * A receiving webhook is metadata only — the words are kept by Resend and read
+ * back through this call. Without it a supported mailbox would forward an empty
+ * envelope, which looks exactly like spam and is worse than no forward at all.
+ */
+export async function fetchReceivedEmail(id: string): Promise<ReceivedEmail> {
+  const apiKey = env("RESEND_API_KEY");
+  if (!apiKey) {
+    return { ok: false, error: "Email is not configured (RESEND_API_KEY is missing)." };
+  }
+  const messageId = id.trim();
+  if (!messageId) return { ok: false, error: "There is no message to fetch." };
+
+  try {
+    // `html_format=cid` keeps an inline photo as a reference instead of base64,
+    // so a picture-heavy message does not arrive as a multi-megabyte string.
+    const url = `${RESEND_RECEIVING_API}/${encodeURIComponent(messageId)}?html_format=cid`;
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    const raw = await response.text();
+    if (!response.ok) {
+      let reason = `The mail service returned ${response.status}.`;
+      try {
+        const parsed = JSON.parse(raw) as { message?: string };
+        if (parsed.message) reason = parsed.message;
+      } catch {
+        /* keep the status-only reason */
+      }
+      return { ok: false, error: reason };
+    }
+
+    const parsed = JSON.parse(raw) as {
+      text?: unknown;
+      html?: unknown;
+      subject?: unknown;
+      from?: unknown;
+      to?: unknown;
+    };
+    const asText = (value: unknown) => (typeof value === "string" ? value : "");
+    return {
+      ok: true,
+      text: asText(parsed.text),
+      html: asText(parsed.html),
+      subject: asText(parsed.subject),
+      from: asText(parsed.from),
+      to: recipientList(parsed.to),
+    };
   } catch {
     return { ok: false, error: "Could not reach the mail service." };
   }

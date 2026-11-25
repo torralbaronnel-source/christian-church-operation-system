@@ -26,6 +26,7 @@ import { prayerApi, publicPrayerApi } from "./prayer.server";
 import { privacyApi } from "./privacy.server";
 import { platformHealthApi } from "./platform-health.server";
 import { docsApi } from "./docs.server";
+import { inboundEmailApi } from "./inbound-email.server";
 import { reportError } from "@/lib/monitoring.server";
 
 // The CCOS API: one modular Hono app that owns all REST endpoints.
@@ -86,6 +87,9 @@ apiApp.route("/platform/organization", platformOrganizationApi);
 // Service health for the console. Mounted before `/platform` so it is matched first.
 apiApp.route("/platform/health", platformHealthApi);
 apiApp.route("/docs", docsApi);
+// Mail arriving at support@coss.life, carried to the inbox that is read. Guarded
+// by a shared secret, and silent for replies to noreply@coss.life.
+apiApp.route("/email", inboundEmailApi);
 apiApp.route("/platform", platformApi);
 
 // GET /api/health â€” reports the API and database status.

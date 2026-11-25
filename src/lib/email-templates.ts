@@ -583,3 +583,257 @@ export function buildDataRequestReceivedEmail(params: {
       <p>A church administrator will review it and act on it. Your member number is kept even if the rest is erased, so the church's records stay consistent.</p>`,
   });
 }
+
+/* ------------------------------------------------------------------ *
+ * Credentials: the first sign-in, and a password an admin made.
+ *
+ * Both mails carry a password in clear text, which is the point of them: the
+ * person cannot sign in without one. Two rules keep that honest —
+ * - it is a temporary password, and the mail says so twice, next to the way to
+ *   replace it;
+ * - it is never written to the notification ledger, because that table is read
+ *   by the console and a password there would outlive the mail.
+ * ------------------------------------------------------------------ */
+
+/** The password, set apart so it can be read off a phone and typed. */
+function passwordBox(password: string): string {
+  return `<div style="margin:14px 0 6px;padding:14px 16px;background:#0f172a;border-radius:6px;color:#ffffff;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:16px;letter-spacing:1px;text-align:center;word-break:break-all;">${escapeHtml(password)}</div>`;
+}
+
+/** The reminders both credential mails share, so neither can forget one. */
+const CREDENTIAL_REMINDERS = [
+  "Sign in, then change this password in <strong>Settings</strong> — it is temporary.",
+  "Keep this message to yourself. Anybody who reads it can sign in as you.",
+  "Bookmark your sign-in address so you do not have to hunt for it later.",
+] as const;
+
+function credentialRemindersHtml(): string {
+  return `<p style="margin:22px 0 8px;font-weight:600;font-size:13px;color:#0f172a;">Three reminders</p>
+      <ol style="margin:0;padding-left:18px;font-size:13px;color:#334155;line-height:1.7;">
+        ${CREDENTIAL_REMINDERS.map((line) => `<li>${line}</li>`).join("\n        ")}
+      </ol>`;
+}
+
+function credentialRemindersText(): string {
+  return [
+    "Three reminders:",
+    "1. Sign in, then change this password in Settings - it is temporary.",
+    "2. Keep this message to yourself. Anybody who reads it can sign in as you.",
+    "3. Bookmark your sign-in address so you do not have to hunt for it later.",
+  ].join("\n");
+}
+
+/**
+ * The first message a person receives when their portal account is created.
+ *
+ * It carries the sign-in address, the email and the generated password together,
+ * because a welcome without credentials is a message that only makes somebody
+ * ask how to get in.
+ */
+export function portalWelcomeSubject(churchName: string): string {
+  return `Welcome to ${churchName} - your sign-in details`;
+}
+
+export function buildPortalWelcomeEmail(params: {
+  churchName: string;
+  fullName: string;
+  email: string;
+  password: string;
+  loginUrl: string;
+  roleName: string;
+  supportEmail: string;
+}): string {
+  const church = escapeHtml(params.churchName);
+  const name = escapeHtml(params.fullName || "friend");
+  const login = escapeHtml(params.loginUrl);
+  const support = escapeHtml(params.supportEmail);
+  return requestEmailShell({
+    heading: "Your church portal account is ready",
+    subheading: `${church} &bull; sign-in details`,
+    body: `<p>Hello <strong>${name}</strong>,</p>
+      <p>${church} has given you an account on its church portal. Below is everything you need for your first sign-in.</p>
+
+      <div class="info">
+        <div class="row"><span class="label">Sign-in address</span><span class="value">${login}</span></div>
+        <div class="row"><span class="label">Email</span><span class="value">${escapeHtml(params.email)}</span></div>
+        <div class="row"><span class="label">Your role</span><span class="value">${escapeHtml(params.roleName)}</span></div>
+      </div>
+
+      <p style="margin-bottom:0;font-size:13px;color:#334155;">Your temporary password</p>
+      ${passwordBox(params.password)}
+
+      <p><a href="${login}" class="btn">Sign in and change it</a></p>
+
+      ${credentialRemindersHtml()}
+
+      <p style="font-size:12px;color:#64748b;margin-top:22px;">
+        Stuck? Write to <a href="mailto:${support}" style="color:#315eab;">${support}</a> and a person will answer.
+      </p>`,
+  });
+}
+
+export function portalWelcomeText(params: {
+  churchName: string;
+  fullName: string;
+  email: string;
+  password: string;
+  loginUrl: string;
+  roleName: string;
+  supportEmail: string;
+}): string {
+  return [
+    `Hello ${params.fullName || "friend"},`,
+    "",
+    `${params.churchName} has given you an account on its church portal.`,
+    "",
+    `Sign-in address: ${params.loginUrl}`,
+    `Email: ${params.email}`,
+    `Your role: ${params.roleName}`,
+    `Temporary password: ${params.password}`,
+    "",
+    credentialRemindersText(),
+    "",
+    `Stuck? Write to ${params.supportEmail} and a person will answer.`,
+    "",
+    "Christian Church Operation System",
+  ].join("\n");
+}
+
+/**
+ * Sent when an administrator makes a new password for somebody.
+ *
+ * The person may not have asked for this, so the mail names who did it and when,
+ * and says what to do if it was not expected — the same honesty the
+ * password-changed notice uses, with the password added because it is new.
+ */
+export function generatedPasswordSubject(churchName: string): string {
+  return `Your new ${churchName} password`;
+}
+
+export function buildGeneratedPasswordEmail(params: {
+  churchName: string;
+  fullName: string;
+  email: string;
+  password: string;
+  loginUrl: string;
+  generatedBy: string;
+  timestamp: string;
+  supportEmail: string;
+}): string {
+  const church = escapeHtml(params.churchName);
+  const name = escapeHtml(params.fullName || "friend");
+  const login = escapeHtml(params.loginUrl);
+  const support = escapeHtml(params.supportEmail);
+  return requestEmailShell({
+    heading: "A new password was generated for you",
+    subheading: `${church} &bull; sign-in details`,
+    body: `<p>Hello <strong>${name}</strong>,</p>
+      <p>An administrator of ${church} generated a new password for your church portal account.</p>
+
+      <div class="info">
+        <div class="row"><span class="label">Sign-in address</span><span class="value">${login}</span></div>
+        <div class="row"><span class="label">Email</span><span class="value">${escapeHtml(params.email)}</span></div>
+        <div class="row"><span class="label">Generated by</span><span class="value">${escapeHtml(params.generatedBy)}</span></div>
+        <div class="row"><span class="label">When</span><span class="value">${escapeHtml(params.timestamp)}</span></div>
+      </div>
+
+      <p style="margin-bottom:0;font-size:13px;color:#334155;">Your new temporary password</p>
+      ${passwordBox(params.password)}
+
+      <p><a href="${login}" class="btn">Sign in and change it</a></p>
+
+      ${credentialRemindersHtml()}
+
+      <p style="font-size:12px;color:#64748b;margin-top:22px;">
+        If you did not expect this, write to <a href="mailto:${support}" style="color:#315eab;">${support}</a> before you sign in.
+      </p>`,
+  });
+}
+
+export function generatedPasswordText(params: {
+  churchName: string;
+  fullName: string;
+  email: string;
+  password: string;
+  loginUrl: string;
+  generatedBy: string;
+  timestamp: string;
+  supportEmail: string;
+}): string {
+  return [
+    `Hello ${params.fullName || "friend"},`,
+    "",
+    `An administrator of ${params.churchName} generated a new password for your church portal account.`,
+    "",
+    `Sign-in address: ${params.loginUrl}`,
+    `Email: ${params.email}`,
+    `Generated by: ${params.generatedBy}`,
+    `When: ${params.timestamp}`,
+    `New temporary password: ${params.password}`,
+    "",
+    credentialRemindersText(),
+    "",
+    `If you did not expect this, write to ${params.supportEmail} before you sign in.`,
+    "",
+    "Christian Church Operation System",
+  ].join("\n");
+}
+
+/* ------------------------------------------------------------------ *
+ * Inbound mail carried to the owner.
+ *
+ * Nobody logs in to read `support@coss.life`, so the message itself travels to
+ * the inbox that is actually opened. The reply address is set by the caller, so
+ * answering from that inbox writes back to the person who asked, not to a robot.
+ * ------------------------------------------------------------------ */
+
+export function buildSupportForwardEmail(params: {
+  fromName: string;
+  fromAddress: string;
+  toAddresses: string[];
+  subject: string;
+  receivedAt: string;
+  body: string;
+}): string {
+  const from = escapeHtml(params.fromAddress);
+  const name = escapeHtml(params.fromName);
+  const to = escapeHtml(params.toAddresses.join(", "));
+  const original = escapeHtml(params.body).replace(/\n/g, "<br>");
+  return requestEmailShell({
+    heading: "Support mail forwarded",
+    subheading: "support@coss.life",
+    body: `<p>A message arrived at the platform support address and was carried here.</p>
+      <div class="info">
+        <div class="row"><span class="label">From</span><span class="value">${name ? `${name} &lt;${from}&gt;` : from}</span></div>
+        <div class="row"><span class="label">To</span><span class="value">${to}</span></div>
+        <div class="row"><span class="label">Subject</span><span class="value">${escapeHtml(params.subject || "(no subject)")}</span></div>
+        <div class="row"><span class="label">Received</span><span class="value">${escapeHtml(params.receivedAt)}</span></div>
+      </div>
+      <p style="font-weight:600;font-size:13px;margin-bottom:6px;">The message</p>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:14px;font-size:13px;line-height:1.6;color:#0f172a;">${original || "(the message had no text)"}</div>
+      <p style="font-size:12px;color:#64748b;margin-top:18px;">Press reply and your answer goes straight to ${from}.</p>`,
+  });
+}
+
+export function supportForwardText(params: {
+  fromName: string;
+  fromAddress: string;
+  toAddresses: string[];
+  subject: string;
+  receivedAt: string;
+  body: string;
+}): string {
+  return [
+    "A message arrived at support@coss.life and was carried here.",
+    "",
+    `From: ${params.fromName ? `${params.fromName} <${params.fromAddress}>` : params.fromAddress}`,
+    `To: ${params.toAddresses.join(", ")}`,
+    `Subject: ${params.subject || "(no subject)"}`,
+    `Received: ${params.receivedAt}`,
+    "",
+    "--- The message ---",
+    params.body || "(the message had no text)",
+    "",
+    "Press reply and your answer goes straight to the sender.",
+  ].join("\n");
+}
