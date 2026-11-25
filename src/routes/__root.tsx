@@ -15,6 +15,7 @@ import appCss from "../styles.css?url";
 import { AppShell } from "@/components/AppShell";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { PortalSession } from "@/components/PortalSession";
+import { isPlatformLevelPath } from "@/lib/platform-routes";
 
 function NotFoundComponent() {
   return (
@@ -125,16 +126,8 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const isMarketing = pathname === "/platform";
   // Platform-level pages bring their own full-screen frame, not the church app shell.
-  const isPlatformLevel =
-    pathname === "/platform" ||
-    pathname === "/get-started" ||
-    pathname === "/terms" ||
-    pathname === "/privacy" ||
-    pathname === "/login" ||
-    pathname === "/dev" ||
-    pathname.startsWith("/dev/");
+  const isPlatformLevel = isPlatformLevelPath(pathname);
 
   return (
     <QueryClientProvider client={queryClient}>
