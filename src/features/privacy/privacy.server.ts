@@ -15,6 +15,7 @@ import {
   prayerRequests,
 } from "@/lib/schema";
 import { deleteObject, presignedGetUrl } from "@/lib/storage.server";
+import { storagePathProblem } from "@/lib/storage-rules";
 import { sendTransactionalEmail } from "@/lib/email.server";
 import {
   buildDataRequestReceivedEmail,
@@ -1109,11 +1110,8 @@ export async function secureFileLink(input: {
   expiresInSeconds?: number;
 }): Promise<PrivacyResult<FileLinkResult>> {
   const key = input.key.trim().replace(/^\/+/, "");
-  if (!key) return fail("Name the file to open.");
-  if (key.includes("..")) return fail("That file path is not allowed.");
-  if (!key.startsWith(`churches/${input.churchId}/`)) {
-    return fail("That file belongs to another church.");
-  }
+  const pathProblem = storagePathProblem(key, input.churchId);
+  if (pathProblem) return fail(pathProblem);
   const seconds = input.expiresInSeconds ?? 900;
   const url = await presignedGetUrl(key, seconds);
   return { ok: true, data: { url, expiresInSeconds: seconds, key } };

@@ -11,6 +11,7 @@ export const devSections = [
   "overview",
   "requests",
   "churches",
+  "organization",
   "admins",
   "people",
   "tickets",
@@ -18,6 +19,7 @@ export const devSections = [
   "themes",
   "audit",
   "privacy",
+  "health",
 ] as const;
 export type DevSection = (typeof devSections)[number];
 
@@ -51,6 +53,7 @@ export const sectionTitles: Record<DevSection, string> = {
   overview: "Overview",
   requests: "Portal Requests",
   churches: "Churches",
+  organization: "Organization",
   admins: "Admins",
   people: "People Desk",
   tickets: "Support tickets",
@@ -58,6 +61,7 @@ export const sectionTitles: Record<DevSection, string> = {
   themes: "Branding",
   audit: "Audit log",
   privacy: "Privacy desk",
+  health: "System health",
 };
 
 export const sectionBlurbs: Record<DevSection, string> = {
@@ -65,6 +69,8 @@ export const sectionBlurbs: Record<DevSection, string> = {
     "Church applications from the website — review the leader, then provision the tenant in one click.",
   overview: "The whole platform at a glance — tenants, admins and billing-ready modules.",
   churches: "Every church running on CCOS. Open one to edit its domain, branding and modules.",
+  organization:
+    "Group churches into districts and regions, record mother and daughter churches, and narrow a staff member's reach to one place — grouping only, never a church's records.",
   admins: "Who was provisioned for each church. Credentials live in WorkOS, never in Turso.",
   people: "Admins, pastors, staff and volunteers across every church — roles and status only.",
   tickets: "Every ticket raised by a church, with public replies and internal staff notes.",
@@ -73,6 +79,8 @@ export const sectionBlurbs: Record<DevSection, string> = {
   audit: "Every change made in this console, with before and after snapshots.",
   privacy:
     "One church's data protection officer, consent choices, erasure requests and the incident button — kept out of personal settings.",
+  health:
+    "Whether the database, files, mail, queue and schedule answer — one line each, so a single outage cannot hide the rest.",
 };
 
 /** Filter the tenant list by the search box and the status chip row. */

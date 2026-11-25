@@ -10,8 +10,10 @@ import {
   Inbox,
   LayoutDashboard,
   LifeBuoy,
+  Network,
   Palette,
   Search,
+  Server,
   ShieldCheck,
   UsersRound,
   X,
@@ -27,9 +29,11 @@ import {
 } from "@/lib/dev-search";
 
 const icons: Record<DevSection, LucideIcon> = {
+  health: Server,
   overview: LayoutDashboard,
   requests: Inbox,
   churches: Building2,
+  organization: Network,
   admins: UsersRound,
   people: UsersRound,
   tickets: LifeBuoy,
@@ -40,7 +44,7 @@ const icons: Record<DevSection, LucideIcon> = {
 };
 
 const navGroups: { label: string; items: DevSection[] }[] = [
-  { label: "Platform", items: ["overview", "requests", "churches", "admins"] },
+  { label: "Platform", items: ["overview", "requests", "churches", "organization", "admins", "health"] },
   { label: "Team", items: ["people", "tickets", "audit", "privacy"] },
   { label: "White-label", items: ["domains", "themes"] },
 ];

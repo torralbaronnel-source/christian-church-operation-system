@@ -5,6 +5,18 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "triggers": {
-    "crons": ["0 2 1 * *"]
+    "crons": ["0 2 1 * *", "0 3 * * *", "0 8 * * *"]
+  },
+  "queues": {
+    "producers": [{ "binding": "NOTIFICATIONS", "queue": "ccos-notifications" }],
+    "consumers": [
+      {
+        "queue": "ccos-notifications",
+        "max_batch_size": 10,
+        "max_wait_time_ms": 5000,
+        "max_retries": 3,
+        "dead_letter_queue": "ccos-notifications-dlq"
+      }
+    ]
   }
 }

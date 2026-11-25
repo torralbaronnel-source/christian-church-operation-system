@@ -1,0 +1,201 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { requireDevAccess } from "@/lib/dev-access.server";
+import { messageFor, readBody, refusalStatus } from "./route-helpers";
+
+// The organizational hierarchy, served by `ccos-api` for the developer console.
+//
+// Every route here asks for a platform staff session first, so nothing about the
+// hierarchy is readable from a church's own portal. Region → District → Church is
+// administration: it decides which churches a leader may see, never what may be
+// read inside one.
+//
+// A refusal that a person can act on — "that would run in a circle" — comes back
+// as a 409 with the sentence, because it is an answer, not a server fault.
+
+export const platformOrganizationApi = new Hono();
+
+platformOrganizationApi.use("*", async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  await next();
+});
+
+const createRegionInput = z.object({
+  name: z.string().trim().min(2, "A region name is required."),
+  description: z.string().trim().max(500).nullable().optional(),
+  countryCode: z.string().trim().max(2).nullable().optional(),
+});
+
+const createDistrictInput = z.object({
+  regionId: z.string().trim().min(1, "Choose the region this district belongs to."),
+  name: z.string().trim().min(2, "A district name is required."),
+  description: z.string().trim().max(500).nullable().optional(),
+});
+
+const placeChurchInput = z.object({
+  churchId: z.string().trim().min(1, "Choose the church."),
+  districtId: z.string().trim().min(1).nullable(),
+});
+
+const relationshipInput = z.object({
+  parentChurchId: z.string().trim().min(1, "Choose the church this relationship starts from."),
+  childChurchId: z.string().trim().min(1, "Choose the church this relationship points to."),
+  type: z.string().trim().min(1, "Choose the kind of relationship."),
+  notes: z.string().trim().max(500).nullable().optional(),
+});
+
+const seatInput = z.object({
+  staffId: z.string().trim().min(1, "Choose the staff member."),
+  level: z.string().trim().min(1, "Choose a level for this seat."),
+  regionId: z.string().trim().nullable().optional(),
+  districtId: z.string().trim().nullable().optional(),
+  churchId: z.string().trim().nullable().optional(),
+  title: z.string().trim().max(120).nullable().optional(),
+});
+
+/** POST /api/platform/organization/hierarchy — regions, districts and placements. */
+platformOrganizationApi.post("/hierarchy", async (c) => {
+  await requireDevAccess("read");
+  const { listRegions, listChurchPlacements } = await import(
+    "@/features/organization/organization.server"
+  );
+  const [regions, churches] = await Promise.all([listRegions(), listChurchPlacements()]);
+  return c.json({ regions, churches });
+});
+
+/** POST /api/platform/organization/region/create */
+platformOrganizationApi.post("/region/create", async (c) => {
+  const staff = await requireDevAccess();
+  const data = createRegionInput.parse(await readBody(c));
+  const { createRegion } = await import("@/features/organization/organization.server");
+  return c.json(
+    await createRegion({
+      name: data.name,
+      description: data.description ?? null,
+      countryCode: data.countryCode ?? null,
+      actor: staff.email,
+    }),
+    201,
+  );
+});
+
+/** POST /api/platform/organization/district/create */
+platformOrganizationApi.post("/district/create", async (c) => {
+  const staff = await requireDevAccess();
+  const data = createDistrictInput.parse(await readBody(c));
+  const { createDistrict } = await import("@/features/organization/organization.server");
+  return c.json(
+    await createDistrict({
+      regionId: data.regionId,
+      name: data.name,
+      description: data.description ?? null,
+      actor: staff.email,
+    }),
+    201,
+  );
+});
+
+/** POST /api/platform/organization/church/place — move a church, or clear its district. */
+platformOrganizationApi.post("/church/place", async (c) => {
+  const staff = await requireDevAccess();
+  const data = placeChurchInput.parse(await readBody(c));
+  const { setChurchDistrict } = await import("@/features/organization/organization.server");
+  return c.json(await setChurchDistrict({ ...data, actor: staff.email }));
+});
+
+/** POST /api/platform/organization/relationships — every bond, both churches named. */
+platformOrganizationApi.post("/relationships", async (c) => {
+  await requireDevAccess("read");
+  const { listChurchRelationships } = await import(
+    "@/features/organization/organization.server"
+  );
+  return c.json(await listChurchRelationships());
+});
+
+/**
+ * POST /api/platform/organization/relationship/create
+ *
+ * A rule refusal answers 409 with the sentence, so the console can show it as
+ * guidance next to the form instead of as a crash.
+ */
+platformOrganizationApi.post("/relationship/create", async (c) => {
+  const staff = await requireDevAccess();
+  const data = relationshipInput.parse(await readBody(c));
+  const { createChurchRelationship } = await import(
+    "@/features/organization/organization.server"
+  );
+  const result = await createChurchRelationship({
+    parentChurchId: data.parentChurchId,
+    childChurchId: data.childChurchId,
+    type: data.type,
+    notes: data.notes ?? null,
+    actor: staff.email,
+  });
+  if (!result.ok) return c.json({ error: result.reason }, 409);
+  return c.json(result, 201);
+});
+
+/** POST /api/platform/organization/relationship/end — history stays, nobody is deleted. */
+platformOrganizationApi.post("/relationship/end", async (c) => {
+  const staff = await requireDevAccess();
+  const data = z
+    .object({ id: z.string().trim().min(1, "Choose the relationship.") })
+    .parse(await readBody(c));
+  const { endChurchRelationship } = await import(
+    "@/features/organization/organization.server"
+  );
+  return c.json(await endChurchRelationship({ id: data.id, actor: staff.email }));
+});
+
+/** POST /api/platform/organization/seats — who reaches which place. */
+platformOrganizationApi.post("/seats", async (c) => {
+  await requireDevAccess("read");
+  const { listOrganizationalSeats } = await import(
+    "@/features/organization/organization.server"
+  );
+  return c.json(await listOrganizationalSeats());
+});
+
+/** POST /api/platform/organization/seat/save */
+platformOrganizationApi.post("/seat/save", async (c) => {
+  const staff = await requireDevAccess();
+  const data = seatInput.parse(await readBody(c));
+  const { saveOrganizationalSeat } = await import(
+    "@/features/organization/organization.server"
+  );
+  const result = await saveOrganizationalSeat({
+    staffId: data.staffId,
+    level: data.level,
+    regionId: data.regionId ?? null,
+    districtId: data.districtId ?? null,
+    churchId: data.churchId ?? null,
+    title: data.title ?? null,
+    actor: staff.email,
+  });
+  if (!result.ok) return c.json({ error: result.reason }, 409);
+  return c.json(result, 201);
+});
+
+/** POST /api/platform/organization/seat/revoke */
+platformOrganizationApi.post("/seat/revoke", async (c) => {
+  const staff = await requireDevAccess();
+  const data = z
+    .object({ id: z.string().trim().min(1, "Choose the seat.") })
+    .parse(await readBody(c));
+  const { revokeOrganizationalSeat } = await import(
+    "@/features/organization/organization.server"
+  );
+  return c.json(await revokeOrganizationalSeat({ id: data.id, actor: staff.email }));
+});
+
+/** POST /api/platform/organization/reach — what the signed-in staff member reaches. */
+platformOrganizationApi.post("/reach", async (c) => {
+  const staff = await requireDevAccess("read");
+  const { staffReach } = await import("@/features/organization/organization.server");
+  return c.json(await staffReach(staff.id));
+});
+
+platformOrganizationApi.onError((err, c) => {
+  const message = messageFor(err);
+  return c.json({ error: message }, refusalStatus(message));
+});

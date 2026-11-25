@@ -18,6 +18,8 @@ import {
 } from "@/components/dev/DevSections";
 import { DevBrandingStudio } from "@/features/platform-branding/DevBrandingStudio";
 import { PortalRequestsSection } from "@/features/portal-requests/PortalRequestsSection";
+import { OrganizationSection } from "@/features/organization/OrganizationSection";
+import { InfraHealthSection } from "@/features/platform-health/InfraHealthSection";
 import { PrivacySection } from "@/features/privacy/PrivacySection";
 import {
   approvePortalRequestFn,
@@ -469,6 +471,10 @@ function DevConsole() {
           onCreate={() => setWizardOpen(true)}
         />
       )}
+
+      {section === "organization" && <OrganizationSection canWrite={canWrite} />}
+
+      {section === "health" && <InfraHealthSection />}
 
       {section === "admins" && (
         <AdminsSection

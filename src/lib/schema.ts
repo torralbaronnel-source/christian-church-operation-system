@@ -44,6 +44,13 @@ export const churches = sqliteTable(
     slug: text("slug").notNull(),
     legalName: text("legal_name"),
     country: text("country"),
+    // Organizational grouping (Region → District → Church). Grouping is not
+    // tenancy: a church belongs to no other church's data, and clearing this
+    // link — a district dissolves, a network splits — leaves the church standing
+    // on its own rather than taking it down with the district.
+    districtId: text("district_id").references((): AnySQLiteColumn => districts.id, {
+      onDelete: "set null",
+    }),
     customDomain: text("custom_domain"),
     faviconUrl: text("favicon_url"),
     logoUrl: text("logo_url"), // horizontal logo, light background
@@ -98,6 +105,9 @@ export const churches = sqliteTable(
     index("churches_branding_lookup_idx").on(table.id, table.status, table.primaryColor, table.sidebarStyle),
     // The governance list filters by lock state and preset, so that trio is indexed.
     index("churches_branding_governance_idx").on(table.brandingLocked, table.appliedPresetId, table.status),
+    // The console groups churches by district, and a district's page lists its
+    // own churches, so that column is indexed.
+    index("churches_district_idx").on(table.districtId),
   ],
 );
 
@@ -1462,3 +1472,232 @@ export const churchPrivacySettings = sqliteTable("church_privacy_settings", {
 });
 
 export type ChurchPrivacySettingsRow = typeof churchPrivacySettings.$inferSelect;
+
+/**
+ * Organizational grouping, top level: a region holds districts.
+ *
+ * A region is an administrative grouping, never a data tenant. It answers "which
+ * churches does this leader oversee?", not "whose records are these?".
+ */
+export const regions = sqliteTable(
+  "regions",
+  {
+    id: text("id").primaryKey(), // rgn_<uuid>
+    name: text("name").notNull(),
+    description: text("description"),
+    countryCode: text("country_code"), // ISO 3166-1 alpha-2, e.g. PH
+    status: text("status").notNull().default("active"), // active | archived
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("regions_name_idx").on(table.name),
+    index("regions_status_idx").on(table.status),
+  ],
+);
+
+/**
+ * A district belongs to exactly one region and holds churches.
+ *
+ * `onDelete: "restrict"` on the region is deliberate: deleting a region must not
+ * silently orphan or delete the districts (and their churches) underneath it.
+ */
+export const districts = sqliteTable(
+  "districts",
+  {
+    id: text("id").primaryKey(), // dst_<uuid>
+    regionId: text("region_id")
+      .notNull()
+      .references(() => regions.id, { onDelete: "restrict" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    status: text("status").notNull().default("active"), // active | archived
+    ...timestamps,
+  },
+  (table) => [
+    // A district name only has to be unique inside its own region, because two
+    // regions may each have a "Central" district.
+    uniqueIndex("districts_region_name_idx").on(table.regionId, table.name),
+    index("districts_region_status_idx").on(table.regionId, table.status),
+  ],
+);
+
+/**
+ * A recorded link between two churches: mother/daughter, church plant, partner
+ * or affiliated.
+ *
+ * Both ends stay independent tenants. The link is stored here — separately from
+ * the region/district grouping — on purpose: a mother church may plant a
+ * daughter in another district or region, and a relationship must survive an
+ * organizational re-shuffle without moving anyone's records.
+ *
+ * Removing a link sets `status` to `ended` and stamps `endedAt`: history stays,
+ * and neither church is touched. The row's rules (no self-link, no circle, no
+ * duplicate) live in `features/organization/organization-directory.ts`.
+ */
+export const churchRelationships = sqliteTable(
+  "church_relationships",
+  {
+    id: text("id").primaryKey(), // rel_<uuid>
+    parentChurchId: text("parent_church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    childChurchId: text("child_church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    relationshipType: text("relationship_type").notNull(), // mother-daughter | church-plant | partner | affiliated
+    status: text("status").notNull().default("active"), // active | ended
+    notes: text("notes"),
+    createdBy: text("created_by"), // platform staff email that recorded it
+    endedAt: text("ended_at"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("church_relationships_pair_idx").on(
+      table.parentChurchId,
+      table.childChurchId,
+      table.relationshipType,
+    ),
+    index("church_relationships_parent_idx").on(table.parentChurchId, table.status),
+    index("church_relationships_child_idx").on(table.childChurchId, table.status),
+  ],
+);
+
+/**
+ * How far one platform staff member's authority reaches.
+ *
+ * The platform tiers in `platform_users.platform_role` say what a person may do
+ * (read, write, manage staff). This table says where: everywhere, one region, one
+ * district, or one church. A row with `level = 'platform'` keeps today's global
+ * reach.
+ *
+ * Exactly one scope column is set, matching `level`, and the check below names
+ * that pairing. Records themselves stay guarded by church-level permissions: a
+ * regional leader sees which churches exist, not what is inside their pastoral
+ * notes.
+ */
+export const organizationalMemberships = sqliteTable(
+  "organizational_memberships",
+  {
+    id: text("id").primaryKey(), // orm_<uuid>
+    staffId: text("staff_id")
+      .notNull()
+      .references(() => platformUsers.id, { onDelete: "cascade" }),
+    level: text("level").notNull(), // platform | region | district | church
+    regionId: text("region_id").references(() => regions.id, { onDelete: "cascade" }),
+    districtId: text("district_id").references(() => districts.id, { onDelete: "cascade" }),
+    churchId: text("church_id").references(() => churches.id, { onDelete: "cascade" }),
+    title: text("title"), // the seat as the person describes it, e.g. "Regional Overseer"
+    status: text("status").notNull().default("active"), // active | revoked
+    ...timestamps,
+  },
+  (table) => [
+    // One live seat per place per person, so a leader cannot be granted the same
+    // region twice and end up with two rows to keep in step.
+    uniqueIndex("organizational_memberships_scope_idx").on(
+      table.staffId,
+      table.level,
+      table.regionId,
+      table.districtId,
+      table.churchId,
+    ),
+    index("organizational_memberships_staff_idx").on(table.staffId, table.status),
+  ],
+);
+
+export type RegionRow = typeof regions.$inferSelect;
+export type DistrictRow = typeof districts.$inferSelect;
+export type ChurchRelationshipRow = typeof churchRelationships.$inferSelect;
+export type OrganizationalMembershipRow = typeof organizationalMemberships.$inferSelect;
+
+/**
+ * One message waiting to leave the platform.
+ *
+ * The row is the message: a queue holds only the job id, so a retry re-reads the
+ * same words instead of trusting a copy that may have drifted, and a delivery
+ * that never happened stays visible in the table rather than vanishing with a
+ * lost queue message. `dedupe_key` is what stops a retried request from sending
+ * a pastor two copies of the same welcome.
+ */
+export const notificationJobs = sqliteTable(
+  "notification_jobs",
+  {
+    id: text("id").primaryKey(), // ntj_<uuid>
+    churchId: text("church_id").references(() => churches.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // welcome | portal_received | portal_decision | password_reset | crisis_alert …
+    channel: text("channel").notNull().default("email"), // email | in_app
+    toAddress: text("to_address").notNull(),
+    subject: text("subject").notNull(),
+    html: text("html").notNull(),
+    textBody: text("text_body"),
+    churchName: text("church_name"),
+    replyTo: text("reply_to"),
+    dedupeKey: text("dedupe_key"),
+    status: text("status").notNull().default("queued"), // queued | sending | sent | failed | skipped
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    providerId: text("provider_id"), // Resend's id, when it accepted the message
+    scheduledFor: text("scheduled_for"), // null = as soon as possible
+    sentAt: text("sent_at"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("notification_jobs_dedupe_idx").on(table.dedupeKey),
+    index("notification_jobs_status_idx").on(table.status, table.scheduledFor),
+    index("notification_jobs_church_idx").on(table.churchId, table.createdAt),
+  ],
+);
+
+/**
+ * A short message a person reads inside the app.
+ *
+ * Routine updates belong here rather than in an inbox: an email for every roster
+ * reminder trains people to ignore the mail that matters.
+ */
+export const notifications = sqliteTable(
+  "notifications",
+  {
+    id: text("id").primaryKey(), // ntf_<uuid>
+    churchId: text("church_id").references(() => churches.id, { onDelete: "cascade" }),
+    personId: text("person_id").references((): AnySQLiteColumn => people.id, {
+      onDelete: "cascade",
+    }), // null = everyone in the church
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    actionUrl: text("action_url"),
+    readAt: text("read_at"),
+    ...timestamps,
+  },
+  (table) => [
+    index("notifications_person_idx").on(table.churchId, table.personId, table.readAt),
+    index("notifications_church_idx").on(table.churchId, table.createdAt),
+  ],
+);
+
+/**
+ * A record of every scheduled or background run.
+ *
+ * A cron that silently stops is the hardest failure to notice, so each run
+ * writes its outcome and the health dashboard reads the latest per job. A run
+ * that never started simply has no row — the absence is the alarm.
+ */
+export const jobRuns = sqliteTable(
+  "job_runs",
+  {
+    id: text("id").primaryKey(), // job_<uuid>
+    job: text("job").notNull(), // retention | reminders | birthdays | cleanup | health | delivery_retry
+    status: text("status").notNull(), // ok | failed | skipped
+    detail: text("detail"),
+    durationMs: integer("duration_ms"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at"),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (table) => [index("job_runs_job_idx").on(table.job, table.startedAt)],
+);
+
+export type NotificationJobRow = typeof notificationJobs.$inferSelect;
+export type NotificationRow = typeof notifications.$inferSelect;
+export type JobRunRow = typeof jobRuns.$inferSelect;

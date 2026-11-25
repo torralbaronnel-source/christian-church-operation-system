@@ -1,7 +1,9 @@
 import apiApp from "../src/api/app";
 import { bindBucket, getObject, type ObjectBucket } from "../src/lib/storage.server";
-import { runRetentionForAllChurches } from "../src/features/privacy/privacy.server";
+import { bindQueue } from "../src/lib/queue.server";
+import { runScheduled } from "../src/lib/scheduler.server";
 import { runWithRequest } from "@tanstack/react-start/server";
+import { handleQueue, type MessageBatch } from "./queue";
 
 // Cloudflare Worker entry for `ccos-api`.
 //
@@ -92,6 +94,9 @@ export default {
     // pair and cannot expire. Bindings are fixed for the isolate, so this is a
     // cheap assignment on every request.
     bindBucket((env as { FILES?: ObjectBucket }).FILES ?? null);
+    // The same deal for the queue: bound when the account has one, absent
+    // otherwise, and the notification service sends inline when it is absent.
+    bindQueue((env as { NOTIFICATIONS?: { send(message: unknown): Promise<void> } }).NOTIFICATIONS ?? null);
 
     if (url.hostname.startsWith(FILES_HOST_PREFIX)) {
       if (request.method !== "GET" && request.method !== "HEAD") {
@@ -157,19 +162,31 @@ export default {
   },
 
   /**
-   * The monthly retention run, on the 1st at 02:00 as the privacy policy states.
+   * Work handed over by a Cloudflare Queue.
    *
-   * It never throws into the platform: a church whose sweep fails is logged and
-   * the rest still run, because one bad row must not stop every church's cleanup.
+   * The request has already been answered by the time this runs, so nothing here
+   * may depend on a signed-in caller: the instruction on the message is the whole
+   * authority, and every effect is re-read from the database.
    */
-  scheduled: async () => {
+  queue: async (batch: MessageBatch, env: Record<string, unknown>) => {
+    await handleQueue(batch, env as { FILES?: ObjectBucket; NOTIFICATIONS?: { send(message: unknown): Promise<void> } });
+  },
+
+  /**
+   * Everything the platform does on a clock, dispatched by expression.
+   *
+   * The expression is passed through rather than assumed, so the same handler
+   * answers all three schedules and the mapping lives in one reviewable place.
+   * A failure is already recorded per job, so nothing here throws.
+   */
+  scheduled: async (event: { cron?: string } | undefined) => {
     try {
-      const report = await runRetentionForAllChurches();
-      console.log(
-        `Retention run: ${report.churches} church(es), ${report.visitorNamesCleared} visitor name(s) cleared, ${report.answeredPrayersArchived} prayer need(s) archived, ${report.inactiveMembersDue} inactive member(s) due.`,
-      );
+      const results = await runScheduled(event?.cron ?? "");
+      for (const result of results) {
+        console.log(`${result.job}: ${result.ok ? "ok" : "failed"} - ${result.detail}`);
+      }
     } catch (error) {
-      console.error("Retention run failed:", error);
+      console.error("Scheduled run failed:", error);
     }
   },
 };

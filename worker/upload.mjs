@@ -1,10 +1,22 @@
 // Uploads worker/dist/api.js as the ccos-api Worker.
 import fs from "node:fs";
 import { accountId, credential } from "./cf.mjs";
+import { ensureNotificationQueue } from "./queues.mjs";
 
 const token = credential();
 const account = await accountId(token);
 const script = fs.readFileSync("worker/dist/api.js", "utf8");
+
+// The queue must exist before a binding can name it, so it is created first. A
+// missing queue must not block a deploy: the API still works with the work done
+// inline, so this is reported and skipped rather than thrown.
+const bindings = [{ type: "r2_bucket", name: "FILES", bucket_name: "ccos-storage" }];
+try {
+  const queue = await ensureNotificationQueue();
+  bindings.push({ type: "queue", name: "NOTIFICATIONS", queue_name: queue.queue_name });
+} catch (error) {
+  console.warn(`Queue binding skipped: ${error instanceof Error ? error.message : error}`);
+}
 
 const form = new FormData();
 form.set(
@@ -16,7 +28,7 @@ form.set(
         compatibility_date: "2026-11-24",
         compatibility_flags: ["nodejs_compat"],
         // The bucket is bound directly, so stored files need no key pair.
-        bindings: [{ type: "r2_bucket", name: "FILES", bucket_name: "ccos-storage" }],
+        bindings,
       }),
     ],
     { type: "application/json" },

@@ -1,0 +1,646 @@
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { getDb } from "@/lib/db.server";
+import {
+  churchRelationships,
+  churches,
+  districts,
+  organizationalMemberships,
+  platformUsers,
+  regions,
+} from "@/lib/schema";
+import { writeAudit } from "@/features/audit-log/audit.server";
+import {
+  canSeeChurch,
+  churchRelationshipTypes,
+  isChurchRelationshipType,
+  isOrgLevel,
+  orgScopeVerdict,
+  relationshipTypeLabels,
+  relationshipVerdict,
+  type ChurchPlacement,
+  type ChurchRelationshipType,
+  type OrgLevel,
+  type OrgScope,
+  type RelationshipLink,
+} from "./organization-directory";
+
+// Server-only work for the organizational hierarchy.
+//
+// The rules live in `organization-directory.ts`; this file is the part that
+// touches Turso. Two invariants hold throughout:
+//   - grouping never moves data. A church keeps its members, gifts and events
+//     when it joins a district, changes district, or leaves one;
+//   - nothing here deletes a church. Ending a relationship or clearing a district
+//     leaves both churches standing.
+
+function newId(prefix: string): string {
+  return `${prefix}_${crypto.randomUUID()}`;
+}
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+/**
+ * The audit actor, present only when there is one.
+ *
+ * `exactOptionalPropertyTypes` refuses an explicit `undefined`, so the field is
+ * spread in rather than set to `undefined` — an audit row written from a script
+ * simply has no actor, which is different from an empty one.
+ */
+function auditActor(actor: string | undefined): { actor?: string } {
+  return actor ? { actor } : {};
+}
+
+export type ChurchPlacementRow = ChurchPlacement & {
+  name: string;
+  slug: string;
+  districtName: string | null;
+  regionName: string | null;
+  regionId: string | null;
+  districtId: string | null;
+};
+
+export type RegionWithDistricts = {
+  id: string;
+  name: string;
+  description: string | null;
+  countryCode: string | null;
+  status: string;
+  districts: { id: string; name: string; description: string | null; status: string; churchCount: number }[];
+  churchCount: number;
+};
+
+/** Every church with where it sits, for the console's hierarchy view. */
+export async function listChurchPlacements(): Promise<ChurchPlacementRow[]> {
+  const db = await getDb();
+  const rows = await db
+    .select({
+      churchId: churches.id,
+      name: churches.name,
+      slug: churches.slug,
+      districtId: churches.districtId,
+      districtName: districts.name,
+      regionId: districts.regionId,
+      regionName: regions.name,
+    })
+    .from(churches)
+    .leftJoin(districts, eq(churches.districtId, districts.id))
+    .leftJoin(regions, eq(districts.regionId, regions.id))
+    .orderBy(asc(churches.name));
+  return rows.map((row) => ({
+    churchId: row.churchId,
+    name: row.name,
+    slug: row.slug,
+    districtId: row.districtId ?? null,
+    districtName: row.districtName ?? null,
+    regionId: row.regionId ?? null,
+    regionName: row.regionName ?? null,
+  }));
+}
+
+/** Regions with their districts and how many churches sit in each. */
+export async function listRegions(): Promise<RegionWithDistricts[]> {
+  const db = await getDb();
+  const [regionRows, districtRows, placements] = await Promise.all([
+    db.select().from(regions).orderBy(asc(regions.name)),
+    db.select().from(districts).orderBy(asc(districts.name)),
+    listChurchPlacements(),
+  ]);
+
+  return regionRows.map((region) => {
+    const mine = districtRows.filter((district) => district.regionId === region.id);
+    return {
+      id: region.id,
+      name: region.name,
+      description: region.description,
+      countryCode: region.countryCode,
+      status: region.status,
+      districts: mine.map((district) => ({
+        id: district.id,
+        name: district.name,
+        description: district.description,
+        status: district.status,
+        churchCount: placements.filter((church) => church.districtId === district.id).length,
+      })),
+      churchCount: placements.filter((church) => church.regionId === region.id).length,
+    };
+  });
+}
+
+/** A region's name identifies it, so a second region with the same name is refused. */
+export async function createRegion(input: {
+  name: string;
+  description?: string | null;
+  countryCode?: string | null;
+  actor?: string;
+}): Promise<RegionWithDistricts> {
+  const name = input.name.trim();
+  const db = await getDb();
+  const clash = await db.select({ id: regions.id }).from(regions).where(eq(regions.name, name)).limit(1);
+  if (clash.length > 0) {
+    throw new Error("A region with that name already exists. Choose another name.");
+  }
+
+  const id = newId("rgn");
+  await db.insert(regions).values({
+    id,
+    name,
+    description: input.description?.trim() || null,
+    countryCode: input.countryCode?.trim().toUpperCase() || null,
+    updatedAt: now(),
+  });
+  await writeAudit({
+    action: "create",
+    entity: "regions",
+    entityId: id,
+    ...auditActor(input.actor),
+    summary: `Created region ${name}.`,
+    after: { name, description: input.description ?? null, countryCode: input.countryCode ?? null },
+  });
+
+  const created = (await listRegions()).find((region) => region.id === id);
+  if (!created) throw new Error("That region was not found after it was created.");
+  return created;
+}
+
+/** Two districts inside one region cannot share a name. */
+export async function createDistrict(input: {
+  regionId: string;
+  name: string;
+  description?: string | null;
+  actor?: string;
+}): Promise<{ id: string; regionId: string; name: string }> {
+  const name = input.name.trim();
+  const db = await getDb();
+  const region = await db
+    .select({ id: regions.id })
+    .from(regions)
+    .where(eq(regions.id, input.regionId))
+    .limit(1);
+  if (region.length === 0) throw new Error("That region was not found.");
+
+  const clash = await db
+    .select({ id: districts.id })
+    .from(districts)
+    .where(and(eq(districts.regionId, input.regionId), eq(districts.name, name)))
+    .limit(1);
+  if (clash.length > 0) {
+    throw new Error("That district already exists in this region. Choose another name.");
+  }
+
+  const id = newId("dst");
+  await db.insert(districts).values({
+    id,
+    regionId: input.regionId,
+    name,
+    description: input.description?.trim() || null,
+    updatedAt: now(),
+  });
+  await writeAudit({
+    action: "create",
+    entity: "districts",
+    entityId: id,
+    ...auditActor(input.actor),
+    summary: `Created district ${name}.`,
+    after: { regionId: input.regionId, name },
+  });
+  return { id, regionId: input.regionId, name };
+}
+
+/**
+ * Put a church in a district, move it, or clear it (`districtId: null`).
+ *
+ * Only the church row is touched: its members, ministries, money, attendance and
+ * certificates are never read, copied or moved. A district that no longer suits a
+ * church is cleared, never replaced by deleting the church.
+ */
+export async function setChurchDistrict(input: {
+  churchId: string;
+  districtId: string | null;
+  actor?: string;
+}): Promise<{ churchId: string; districtId: string | null }> {
+  const db = await getDb();
+  const found = await db
+    .select({ id: churches.id, name: churches.name, districtId: churches.districtId })
+    .from(churches)
+    .where(eq(churches.id, input.churchId))
+    .limit(1);
+  const current = found[0];
+  if (!current) throw new Error("That church was not found.");
+
+  if (input.districtId) {
+    const district = await db
+      .select({ id: districts.id })
+      .from(districts)
+      .where(eq(districts.id, input.districtId))
+      .limit(1);
+    if (district.length === 0) throw new Error("That district was not found.");
+  }
+
+  await db
+    .update(churches)
+    .set({ districtId: input.districtId, updatedAt: now() })
+    .where(eq(churches.id, input.churchId));
+
+  await writeAudit({
+    action: "update",
+    entity: "churches",
+    entityId: input.churchId,
+    churchId: input.churchId,
+    ...auditActor(input.actor),
+    summary: input.districtId
+      ? `Moved ${current.name} into a district.`
+      : `Took ${current.name} out of its district.`,
+    before: { districtId: current.districtId ?? null },
+    after: { districtId: input.districtId },
+  });
+  return { churchId: input.churchId, districtId: input.districtId };
+}
+
+export type ChurchRelationshipView = {
+  id: string;
+  parentChurchId: string;
+  parentName: string;
+  childChurchId: string;
+  childName: string;
+  type: ChurchRelationshipType;
+  typeLabel: string;
+  status: string;
+  notes: string | null;
+  endedAt: string | null;
+};
+
+/** Every recorded bond, with both churches named. */
+export async function listChurchRelationships(): Promise<ChurchRelationshipView[]> {
+  const db = await getDb();
+  const [rows, churchRows] = await Promise.all([
+    db.select().from(churchRelationships).orderBy(asc(churchRelationships.createdAt)),
+    db.select({ id: churches.id, name: churches.name }).from(churches),
+  ]);
+  const names = new Map(churchRows.map((church) => [church.id, church.name]));
+  return rows.map((row) => {
+    const type: ChurchRelationshipType = isChurchRelationshipType(row.relationshipType)
+      ? row.relationshipType
+      : "affiliated";
+    return {
+      id: row.id,
+      parentChurchId: row.parentChurchId,
+      parentName: names.get(row.parentChurchId) ?? "Removed church",
+      childChurchId: row.childChurchId,
+      childName: names.get(row.childChurchId) ?? "Removed church",
+      type,
+      typeLabel: relationshipTypeLabels[type],
+      status: row.status,
+      notes: row.notes,
+      endedAt: row.endedAt,
+    };
+  });
+}
+
+/**
+ * Record a relationship between two churches.
+ *
+ * The rules are checked against every live bond, not only this pair, so a circle
+ * that runs through a third church is caught. A refusal is returned as a sentence
+ * rather than thrown, because "that would run in a circle" is an answer a person
+ * acts on, not a server fault.
+ */
+export async function createChurchRelationship(input: {
+  parentChurchId: string;
+  childChurchId: string;
+  type: string;
+  notes?: string | null;
+  actor?: string;
+}): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
+  if (!isChurchRelationshipType(input.type)) {
+    return {
+      ok: false,
+      reason: `Choose one of: ${churchRelationshipTypes
+        .map((type) => relationshipTypeLabels[type])
+        .join(", ")}.`,
+    };
+  }
+
+  const db = await getDb();
+  const ids = [input.parentChurchId, input.childChurchId];
+  const found = await db
+    .select({ id: churches.id })
+    .from(churches)
+    .where(inArray(churches.id, ids));
+  const known = new Set(found.map((row) => row.id));
+  const missing = ids.find((id) => !known.has(id));
+  if (missing) return { ok: false, reason: "One of those churches was not found." };
+
+  const live = await db
+    .select({
+      parentChurchId: churchRelationships.parentChurchId,
+      childChurchId: churchRelationships.childChurchId,
+      relationshipType: churchRelationships.relationshipType,
+    })
+    .from(churchRelationships)
+    .where(eq(churchRelationships.status, "active"));
+
+  const existing: RelationshipLink[] = live
+    .filter((row) => isChurchRelationshipType(row.relationshipType))
+    .map((row) => ({
+      parentChurchId: row.parentChurchId,
+      childChurchId: row.childChurchId,
+      type: row.relationshipType as ChurchRelationshipType,
+    }));
+
+  const verdict = relationshipVerdict({
+    parentChurchId: input.parentChurchId,
+    childChurchId: input.childChurchId,
+    type: input.type,
+    existing,
+  });
+  if (!verdict.ok) return verdict;
+
+  const id = newId("rel");
+  await db.insert(churchRelationships).values({
+    id,
+    parentChurchId: input.parentChurchId,
+    childChurchId: input.childChurchId,
+    relationshipType: input.type,
+    notes: input.notes?.trim() || null,
+    createdBy: input.actor ?? null,
+    updatedAt: now(),
+  });
+  await writeAudit({
+    action: "create",
+    entity: "church_relationships",
+    entityId: id,
+    ...auditActor(input.actor),
+    summary: `Recorded ${relationshipTypeLabels[input.type]}.`,
+    after: {
+      parentChurchId: input.parentChurchId,
+      childChurchId: input.childChurchId,
+      type: input.type,
+    },
+  });
+  return { ok: true, id };
+}
+
+/**
+ * End a relationship. History stays; neither church is touched.
+ *
+ * A bond recorded by mistake is ended the same way, because "ended" and "never
+ * existed" must not be told apart by a later reader of the audit trail.
+ */
+export async function endChurchRelationship(input: {
+  id: string;
+  actor?: string;
+}): Promise<{ id: string; status: "ended" }> {
+  const db = await getDb();
+  const found = await db
+    .select()
+    .from(churchRelationships)
+    .where(eq(churchRelationships.id, input.id))
+    .limit(1);
+  const current = found[0];
+  if (!current) throw new Error("That relationship was not found.");
+  if (current.status === "ended") return { id: current.id, status: "ended" };
+
+  const stamp = now();
+  await db
+    .update(churchRelationships)
+    .set({ status: "ended", endedAt: stamp, updatedAt: stamp })
+    .where(eq(churchRelationships.id, input.id));
+
+  await writeAudit({
+    action: "update",
+    entity: "church_relationships",
+    entityId: current.id,
+    ...auditActor(input.actor),
+    summary: "Ended a church relationship.",
+    before: { status: current.status },
+    after: { status: "ended", endedAt: stamp },
+  });
+  return { id: current.id, status: "ended" };
+}
+
+export type OrganizationalSeatView = {
+  id: string;
+  staffId: string;
+  staffEmail: string;
+  level: OrgLevel;
+  regionId: string | null;
+  districtId: string | null;
+  churchId: string | null;
+  placeName: string | null;
+  title: string | null;
+  status: string;
+};
+
+/** Every seat that narrows a staff member's reach, with the place named. */
+export async function listOrganizationalSeats(): Promise<OrganizationalSeatView[]> {
+  const db = await getDb();
+  const [rows, staffRows, regionRows, districtRows, churchRows] = await Promise.all([
+    db.select().from(organizationalMemberships).orderBy(asc(organizationalMemberships.createdAt)),
+    db.select({ id: platformUsers.id, email: platformUsers.email }).from(platformUsers),
+    db.select({ id: regions.id, name: regions.name }).from(regions),
+    db.select({ id: districts.id, name: districts.name }).from(districts),
+    db.select({ id: churches.id, name: churches.name }).from(churches),
+  ]);
+  const staff = new Map(staffRows.map((row) => [row.id, row.email]));
+  const places = new Map<string, string>([
+    ...regionRows.map((row) => [row.id, row.name] as const),
+    ...districtRows.map((row) => [row.id, row.name] as const),
+    ...churchRows.map((row) => [row.id, row.name] as const),
+  ]);
+
+  return rows.map((row) => ({
+    id: row.id,
+    staffId: row.staffId,
+    staffEmail: staff.get(row.staffId) ?? "Removed staff member",
+    level: isOrgLevel(row.level) ? row.level : "platform",
+    regionId: row.regionId,
+    districtId: row.districtId,
+    churchId: row.churchId,
+    placeName:
+      places.get(row.regionId ?? "") ??
+      places.get(row.districtId ?? "") ??
+      places.get(row.churchId ?? "") ??
+      null,
+    title: row.title,
+    status: row.status,
+  }));
+}
+
+/**
+ * Grant one staff member's reach.
+ *
+ * A malformed seat — a region level naming a district — is refused before
+ * anything is written, because a seat pointing at the wrong rung would silently
+ * reach the wrong churches. Granting the same place twice returns the seat that
+ * already covers it instead of writing a duplicate row.
+ */
+export async function saveOrganizationalSeat(input: {
+  staffId: string;
+  level: string;
+  regionId?: string | null;
+  districtId?: string | null;
+  churchId?: string | null;
+  title?: string | null;
+  actor?: string;
+}): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
+  if (!isOrgLevel(input.level)) return { ok: false, reason: "Choose a level for this seat." };
+
+  const scope: OrgScope = {
+    level: input.level,
+    regionId: input.regionId?.trim() || null,
+    districtId: input.districtId?.trim() || null,
+    churchId: input.churchId?.trim() || null,
+  };
+  const verdict = orgScopeVerdict(scope);
+  if (!verdict.ok) return verdict;
+
+  const db = await getDb();
+  const staff = await db
+    .select({ id: platformUsers.id })
+    .from(platformUsers)
+    .where(eq(platformUsers.id, input.staffId))
+    .limit(1);
+  if (staff.length === 0) return { ok: false, reason: "That staff member was not found." };
+
+  if (scope.regionId) {
+    const place = await db
+      .select({ id: regions.id })
+      .from(regions)
+      .where(eq(regions.id, scope.regionId))
+      .limit(1);
+    if (place.length === 0) return { ok: false, reason: "That region was not found." };
+  }
+  if (scope.districtId) {
+    const place = await db
+      .select({ id: districts.id })
+      .from(districts)
+      .where(eq(districts.id, scope.districtId))
+      .limit(1);
+    if (place.length === 0) return { ok: false, reason: "That district was not found." };
+  }
+  if (scope.churchId) {
+    const place = await db
+      .select({ id: churches.id })
+      .from(churches)
+      .where(eq(churches.id, scope.churchId))
+      .limit(1);
+    if (place.length === 0) return { ok: false, reason: "That church was not found." };
+  }
+
+  const seats = await listOrganizationalSeats();
+  const already = seats.find(
+    (seat) =>
+      seat.staffId === input.staffId &&
+      seat.status === "active" &&
+      seat.level === scope.level &&
+      (seat.regionId ?? null) === scope.regionId &&
+      (seat.districtId ?? null) === scope.districtId &&
+      (seat.churchId ?? null) === scope.churchId,
+  );
+  if (already) return { ok: true, id: already.id };
+
+  const id = newId("orm");
+  await db.insert(organizationalMemberships).values({
+    id,
+    staffId: input.staffId,
+    level: scope.level,
+    regionId: scope.regionId,
+    districtId: scope.districtId,
+    churchId: scope.churchId,
+    title: input.title?.trim() || null,
+    updatedAt: now(),
+  });
+
+  await writeAudit({
+    action: "create",
+    entity: "organizational_memberships",
+    entityId: id,
+    ...auditActor(input.actor),
+    summary: `Set a ${scope.level} seat.`,
+    after: { ...scope, title: input.title ?? null },
+  });
+  return { ok: true, id };
+}
+
+/** Take a seat away. The staff member keeps their platform tier, not the place. */
+export async function revokeOrganizationalSeat(input: {
+  id: string;
+  actor?: string;
+}): Promise<{ id: string; status: "revoked" }> {
+  const db = await getDb();
+  const found = await db
+    .select()
+    .from(organizationalMemberships)
+    .where(eq(organizationalMemberships.id, input.id))
+    .limit(1);
+  const current = found[0];
+  if (!current) throw new Error("That seat was not found.");
+
+  await db
+    .update(organizationalMemberships)
+    .set({ status: "revoked", updatedAt: now() })
+    .where(eq(organizationalMemberships.id, input.id));
+
+  await writeAudit({
+    action: "update",
+    entity: "organizational_memberships",
+    entityId: current.id,
+    ...auditActor(input.actor),
+    summary: "Took an organizational seat away.",
+    before: { status: current.status },
+    after: { status: "revoked" },
+  });
+  return { id: current.id, status: "revoked" };
+}
+
+export type StaffReach = {
+  /** The seats as granted, so a screen can show exactly what was given. */
+  seats: OrgScope[];
+  /** Churches this staff member may see and administer in the console. */
+  visibleChurchIds: string[];
+};
+
+/**
+ * What one staff member can reach, resolved from their live seats.
+ *
+ * No seat at all keeps today's behaviour for the platform tier: an owner or admin
+ * with no narrowing seat is still global. A staff member who holds seats is
+ * limited to the union of them, so a region seat and a district seat reach both.
+ *
+ * This is reach over *places*, never over records: what may be read inside a
+ * church stays with that church's own permissions
+ * (`hierarchyRecordAccess` in the rules file).
+ */
+export async function staffReach(staffId: string): Promise<StaffReach> {
+  const db = await getDb();
+  const [rows, placements] = await Promise.all([
+    db
+      .select()
+      .from(organizationalMemberships)
+      .where(
+        and(
+          eq(organizationalMemberships.staffId, staffId),
+          eq(organizationalMemberships.status, "active"),
+        ),
+      ),
+    listChurchPlacements(),
+  ]);
+
+  const seats: OrgScope[] = rows.map((row) => ({
+    level: isOrgLevel(row.level) ? row.level : "platform",
+    regionId: row.regionId,
+    districtId: row.districtId,
+    churchId: row.churchId,
+  }));
+
+  if (seats.length === 0) {
+    return { seats: [], visibleChurchIds: placements.map((church) => church.churchId) };
+  }
+
+  const visible = placements.filter((church) =>
+    seats.some((seat) => canSeeChurch(seat, church)),
+  );
+  return { seats, visibleChurchIds: visible.map((church) => church.churchId) };
+}

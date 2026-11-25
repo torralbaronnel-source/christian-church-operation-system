@@ -21,8 +21,12 @@ import { platformApi } from "./platform.server";
 import { platformBrandingApi } from "./platform-branding.server";
 import { tenantApi } from "./tenant-lifecycle.server";
 import { platformRequestsApi, publicRequestsApi } from "./portal-requests.server";
+import { platformOrganizationApi } from "./organization.server";
 import { prayerApi, publicPrayerApi } from "./prayer.server";
 import { privacyApi } from "./privacy.server";
+import { platformHealthApi } from "./platform-health.server";
+import { docsApi } from "./docs.server";
+import { reportError } from "@/lib/monitoring.server";
 
 // The CCOS API: one modular Hono app that owns all REST endpoints.
 // It runs inside the app (TanStack Start routes hand requests here) and as the
@@ -77,6 +81,11 @@ apiApp.route("/platform/branding", platformBrandingApi);
 apiApp.route("/platform/tenants", tenantApi);
 // Registered before `/platform` so the review routes are matched first.
 apiApp.route("/platform/portal-requests", platformRequestsApi);
+// Region → District → Church and the relationships between churches.
+apiApp.route("/platform/organization", platformOrganizationApi);
+// Service health for the console. Mounted before `/platform` so it is matched first.
+apiApp.route("/platform/health", platformHealthApi);
+apiApp.route("/docs", docsApi);
 apiApp.route("/platform", platformApi);
 
 // GET /api/health â€” reports the API and database status.
@@ -109,6 +118,8 @@ apiApp.get("/turso-status", async (c) => {
 // so a failed call shows a readable message instead of a parse error.
 apiApp.onError((err, c) => {
   console.error("API error:", err);
+  // Fire and forget: a report must never delay or change the reply.
+  void reportError(err, { path: new URL(c.req.url).pathname, method: c.req.method });
   return c.json({ error: err instanceof Error ? err.message : "Internal server error." }, 500);
 });
 apiApp.notFound((c) => c.json({ error: "Endpoint not found." }, 404));
