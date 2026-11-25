@@ -18,7 +18,17 @@ import { CookiePreferences, CookiePreferencesLink, useCookiePreferencesDialog } 
  */
 function DemoLink({ label = "View live demo" }: { label?: string }) {
   return (
-    <Link to="/" onClick={() => enterDemoMode()}>
+    <Link
+      to="/"
+      onClick={() => {
+        enterDemoMode();
+        // This product page is itself the platform root, so a router visit to "/"
+        // from here is a visit to the page the visitor is already standing on:
+        // nothing remounts, the stored demo flag is never read, and the button
+        // looks dead. A full load is the one thing that makes the demo real.
+        window.location.assign("/");
+      }}
+    >
       {label}
     </Link>
   );
