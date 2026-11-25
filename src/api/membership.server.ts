@@ -84,18 +84,24 @@ async function redactCapabilities(churchId: string): Promise<RedactCapabilities>
   if (identity.developer) return { contacts: true, demographics: true, pastoral: true };
   const person = identity.session?.person;
   if (!person) return { contacts: false, demographics: false, pastoral: false };
-  const privileged = mayReadUnmaskedContacts(person.roleSlug);
-  const held = async (resource: string, action: "read" | "view-confidential") =>
-    (await effectivePersonAccess(churchId, person.id, resource, action)).allowed;
+  // A pastoral seat already holds all three tiers, so asking for the two
+  // permissions cannot change the answer — it only adds queries that can fail.
+  // A failed permission read used to take the whole member record down with it.
+  if (mayReadUnmaskedContacts(person.roleSlug))
+    return { contacts: true, demographics: true, pastoral: true };
+  const held = async (resource: string, action: "read" | "view-confidential") => {
+    try {
+      return (await effectivePersonAccess(churchId, person.id, resource, action)).allowed;
+    } catch {
+      // If the permission store cannot be read, send nothing raw: deny.
+      return false;
+    }
+  };
   const [demographics, pastoral] = await Promise.all([
     held("membership", "view-confidential"),
     held("membership.pastoral-notes", "read"),
   ]);
-  return {
-    contacts: privileged,
-    demographics: privileged || demographics,
-    pastoral: privileged || pastoral,
-  };
+  return { contacts: false, demographics, pastoral };
 }
 
 /**
