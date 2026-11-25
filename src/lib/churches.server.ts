@@ -1,6 +1,6 @@
-import { asc, and, eq } from "drizzle-orm";
+import { asc, and, eq, sql } from "drizzle-orm";
 import { getDb } from "./db.server";
-import { churchAdmins, churches, people } from "./schema";
+import { churchAdmins, churches, churchMembers, people } from "./schema";
 import {
   DEFAULT_ACCENT_COLOR,
   DEFAULT_PRIMARY_COLOR,
@@ -11,12 +11,21 @@ import {
   parseServiceTimes,
   slugVerdict,
   subdomainFor,
+  type AdminChange,
   type ChurchAdminRecord,
   type ChurchRecord,
   type ChurchStatus,
   type ServiceTime,
 } from "./church-directory";
-import { createWorkosOrganization, inviteAdmin } from "./workos.server";
+import {
+  createHeadlessWorkosUser,
+  createWorkosOrganization,
+  findWorkosStaff,
+  inviteAdmin,
+  updateHeadlessWorkosPassword,
+  updateWorkosUserProfile,
+} from "./workos.server";
+import { enrollAdminAsMember, findAdminMember, splitMemberName } from "./admin-enrollment.server";
 import { skippedStep, stepsWarning, type ProvisionStep } from "./provisioning-steps";
 import { seedTenantFinance, sendChurchWelcomeEmail } from "./tenant-provisioning.server";
 import { saveChurchDomain } from "./church-domains.server";
@@ -86,7 +95,38 @@ function toAdminRecord(row: AdminRow): ChurchAdminRecord {
     status: row.status,
     workosUserId: row.workosUserId ?? undefined,
     workosInvitationId: row.workosInvitationId ?? undefined,
+    phone: row.phone ?? undefined,
+    avatarUrl: row.avatarUrl ?? undefined,
   };
+}
+
+/**
+ * Attach each admin's permanent member number, matched case-insensitively.
+ *
+ * Read in one query for the whole church rather than one per admin, and by
+ * `lower(email)` so an identity reporting `Pastor@church.org` still finds the
+ * roll row stored as `pastor@church.org`. An admin with no roll row simply comes
+ * back without `memberNo`, which the console renders as a warning.
+ */
+async function withMemberLinks(
+  churchId: string,
+  admins: ChurchAdminRecord[],
+): Promise<ChurchAdminRecord[]> {
+  if (admins.length === 0) return admins;
+  const db = await getDb();
+  const rows = await db
+    .select({ email: churchMembers.email, memberNo: churchMembers.permanentMemberNo })
+    .from(churchMembers)
+    .where(eq(churchMembers.churchId, churchId));
+  const byEmail = new Map<string, string>();
+  for (const row of rows) {
+    const key = (row.email ?? "").trim().toLowerCase();
+    if (key) byEmail.set(key, row.memberNo);
+  }
+  return admins.map((admin) => {
+    const memberNo = byEmail.get(admin.email.trim().toLowerCase());
+    return memberNo ? { ...admin, memberNo } : admin;
+  });
 }
 
 function toRecord(row: ChurchRow, admins: ChurchAdminRecord[]): ChurchRecord {
@@ -146,10 +186,26 @@ export async function listChurches(): Promise<ChurchRecord[]> {
   const db = await getDb();
   const rows = await db.select().from(churches).orderBy(asc(churches.createdAt));
   const adminRows = await db.select().from(churchAdmins).orderBy(asc(churchAdmins.createdAt));
+  const memberRows = await db
+    .select({
+      churchId: churchMembers.churchId,
+      email: churchMembers.email,
+      memberNo: churchMembers.permanentMemberNo,
+    })
+    .from(churchMembers);
+  const memberByChurch = new Map<string, Map<string, string>>();
+  for (const row of memberRows) {
+    const key = (row.email ?? "").trim().toLowerCase();
+    if (!key) continue;
+    const perChurch = memberByChurch.get(row.churchId) ?? new Map<string, string>();
+    perChurch.set(key, row.memberNo);
+    memberByChurch.set(row.churchId, perChurch);
+  }
   const byChurch = new Map<string, ChurchAdminRecord[]>();
   for (const admin of adminRows.map(toAdminRecord)) {
+    const memberNo = memberByChurch.get(admin.churchId)?.get(admin.email.trim().toLowerCase());
     const list = byChurch.get(admin.churchId) ?? [];
-    list.push(admin);
+    list.push(memberNo ? { ...admin, memberNo } : admin);
     byChurch.set(admin.churchId, list);
   }
   return rows.map((row) => toRecord(row, byChurch.get(row.id) ?? []));
@@ -163,7 +219,7 @@ export async function listChurchAdmins(churchId: string): Promise<ChurchAdminRec
     .from(churchAdmins)
     .where(eq(churchAdmins.churchId, churchId))
     .orderBy(asc(churchAdmins.createdAt));
-  return rows.map(toAdminRecord);
+  return withMemberLinks(churchId, rows.map(toAdminRecord));
 }
 
 /**
@@ -266,6 +322,7 @@ export async function createChurch(input: NewChurchInput): Promise<ChurchResult>
         skippedStep("workos-invitation", "Admin invitation", "skipped — no first admin was given."),
         skippedStep("admin-record", "Admin record", "skipped — no first admin was given."),
         skippedStep("portal-access", "Portal access", "skipped — no first admin was given."),
+        skippedStep("admin-member", "Member roll", "skipped — no first admin was given."),
         skippedStep("welcome-email", "Welcome email", "skipped — there is no address to send it to."),
       );
     }
@@ -427,6 +484,42 @@ async function provisionFirstAdmin(
     });
   }
 
+  // "No admin without a member": the person who runs this church is also on its
+  // roll, with a permanent number, or the pastor is invisible in the Member
+  // Directory they are meant to administer.
+  try {
+    const enrolled = await enrollAdminAsMember({
+      churchId: church.id,
+      fullName: admin.fullName,
+      email,
+      title: admin.title,
+    });
+    steps.push(
+      enrolled.ok
+        ? {
+            id: "admin-member",
+            label: "Member roll",
+            status: "ok",
+            detail: enrolled.link.created
+              ? `enrolled as ${enrolled.link.memberNo}.`
+              : `already on the roll as ${enrolled.link.memberNo}.`,
+          }
+        : {
+            id: "admin-member",
+            label: "Member roll",
+            status: "warning",
+            detail: `not enrolled — ${enrolled.error}`,
+          },
+    );
+  } catch (error) {
+    steps.push({
+      id: "admin-member",
+      label: "Member roll",
+      status: "warning",
+      detail: `not enrolled — ${reasonOf(error)}`,
+    });
+  }
+
   // The welcome mail carries the portal address: a brand-new church has no other
   // way to learn it, since nobody can sign in to the console yet.
   const mail = await sendChurchWelcomeEmail({
@@ -577,4 +670,352 @@ function cleanDomain(value: string | null): string | null {
     .replace(/^https?:\/\//, "")
     .replace(/\/.*$/, "");
   return bare || null;
+}
+
+/* ------------------------------------------------------------ admin authority */
+
+/**
+ * The platform owner's register of reasons a change is refused. Each one is a
+ * sentence the console can show as-is.
+ */
+const ADMIN_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function adminRefusal(message: string): { ok: false; error: string } {
+  return { ok: false, error: message };
+}
+
+/**
+ * Change one admin's details across every table that holds them.
+ *
+ * Four places remember an admin: `church_admins` (the console's pointer),
+ * `people` (portal sign-in and RBAC), `church_members` (the Member Directory) and
+ * WorkOS (the identity). They are written in that order, and the roll row is
+ * created when missing — an admin edited here is never left off the roll.
+ *
+ * A refused identity update is reported as a warning beside a saved record, not
+ * as a failure: the church's own copy of the name is already correct, and telling
+ * the operator nothing was saved would be wrong.
+ */
+export async function updateTenantAdmin(
+  churchId: string,
+  adminId: string,
+  changes: AdminChange,
+): Promise<ChurchResult> {
+  const fullName = changes.fullName.trim();
+  const email = changes.email.trim().toLowerCase();
+  if (fullName.length < 2) return adminRefusal("Enter the admin's full name.");
+  if (!ADMIN_EMAIL_PATTERN.test(email)) return adminRefusal("That email address does not look right.");
+
+  try {
+    const db = await getDb();
+    const [church] = await db.select().from(churches).where(eq(churches.id, churchId)).limit(1);
+    if (!church) return adminRefusal("That church no longer exists.");
+
+    const [admin] = await db
+      .select()
+      .from(churchAdmins)
+      .where(and(eq(churchAdmins.id, adminId), eq(churchAdmins.churchId, churchId)))
+      .limit(1);
+    if (!admin) return adminRefusal("That admin no longer exists on this church.");
+
+    const oldEmail = admin.email.trim().toLowerCase();
+    const siblings = await db
+      .select({ id: churchAdmins.id, email: churchAdmins.email })
+      .from(churchAdmins)
+      .where(eq(churchAdmins.churchId, churchId));
+    if (siblings.some((row) => row.id !== adminId && row.email.trim().toLowerCase() === email)) {
+      return adminRefusal("Another admin of this church already uses that email.");
+    }
+
+    const title = changes.title.trim() || "Church Administrator";
+    const phone = changes.phone?.trim() || null;
+    // `undefined` means "leave the photo alone"; `null` means "remove it".
+    const avatarPatch =
+      changes.avatarUrl === undefined ? {} : { avatarUrl: changes.avatarUrl };
+    const status = changes.status;
+    const personStatus = status === "revoked" || status === "pending" ? "inactive" : "active";
+
+    await db
+      .update(churchAdmins)
+      .set({ fullName, email, title, phone, status, ...avatarPatch })
+      .where(eq(churchAdmins.id, adminId));
+
+    // The portal row is matched on the OLD address: that is the row this person
+    // signs in with today, and after this call it must answer to the new one.
+    if (oldEmail) {
+      const [person] = await db
+        .select({ id: people.id })
+        .from(people)
+        .where(
+          and(
+            eq(people.churchId, churchId),
+            sql`lower(trim(${people.email})) = ${oldEmail}`,
+          ),
+        )
+        .limit(1);
+      if (person) {
+        await db
+          .update(people)
+          .set({ fullName, email, phone, title, status: personStatus, ...avatarPatch })
+          .where(eq(people.id, person.id));
+      }
+    }
+
+    const steps: ProvisionStep[] = [
+      {
+        id: "admin-record",
+        label: "Admin record",
+        status: "ok",
+        detail: `${email} saved as ${title}.`,
+      },
+    ];
+
+    // The Member Directory row, updated in place or created if it never existed.
+    const member = oldEmail ? await findAdminMember(churchId, oldEmail) : null;
+    if (member) {
+      const { firstName, lastName } = splitMemberName(fullName);
+      await db
+        .update(churchMembers)
+        .set({
+          title,
+          firstName,
+          lastName,
+          email,
+          phone,
+          status: personStatus === "inactive" ? "inactive" : "active",
+          ...avatarPatch,
+        })
+        .where(eq(churchMembers.id, member.id));
+      steps.push({
+        id: "admin-member",
+        label: "Member roll",
+        status: "ok",
+        detail: `updated on the roll as ${member.memberNo}.`,
+      });
+    } else {
+      const enrolled = await enrollAdminAsMember({ churchId, fullName, email, title, phone });
+      steps.push(
+        enrolled.ok
+          ? {
+              id: "admin-member",
+              label: "Member roll",
+              status: "ok",
+              detail: enrolled.link.created
+                ? `enrolled as ${enrolled.link.memberNo}.`
+                : `already on the roll as ${enrolled.link.memberNo}.`,
+            }
+          : {
+              id: "admin-member",
+              label: "Member roll",
+              status: "warning",
+              detail: `not enrolled — ${enrolled.error}`,
+            },
+      );
+    }
+
+    if (admin.workosUserId) {
+      const { firstName, lastName } = splitMemberName(fullName);
+      const identity = await updateWorkosUserProfile(admin.workosUserId, {
+        email,
+        firstName,
+        lastName,
+      });
+      steps.push(
+        identity.ok
+          ? {
+              id: "workos-identity",
+              label: "Identity",
+              status: "ok",
+              detail: `WorkOS profile for ${email} updated.`,
+            }
+          : {
+              id: "workos-identity",
+              label: "Identity",
+              status: "warning",
+              detail: `saved here but WorkOS refused it — ${identity.error}`,
+            },
+      );
+    } else {
+      steps.push({
+        id: "workos-identity",
+        label: "Identity",
+        status: "skipped",
+        detail: "skipped — this admin has no WorkOS identity yet.",
+      });
+    }
+
+    const admins = await listChurchAdmins(churchId);
+    const warning = stepsWarning(steps);
+    return {
+      ok: true,
+      church: toRecord(church, admins),
+      steps,
+      ...(warning ? { warning } : {}),
+    };
+  } catch (error) {
+    return { ok: false, error: friendlyError(error) };
+  }
+}
+
+/**
+ * Set an admin's password directly, with no invitation email.
+ *
+ * Three cases, in order of certainty:
+ *  1. The admin already has a WorkOS identity — the password is replaced.
+ *  2. An identity exists for that address but was never linked — it is adopted,
+ *     never duplicated, so the person keeps one login.
+ *  3. No identity at all — one is created with the password already set, so the
+ *     pastor can sign in immediately instead of waiting on an invitation.
+ *
+ * The identity id is written back to both the admin row and the person row, so
+ * the next password change takes the short path.
+ */
+export async function setTenantAdminPassword(
+  churchId: string,
+  adminId: string,
+  password: string,
+): Promise<ChurchResult> {
+  if (password.trim().length < 8) {
+    return adminRefusal("Use at least 8 characters for the password.");
+  }
+
+  try {
+    const db = await getDb();
+    const [church] = await db.select().from(churches).where(eq(churches.id, churchId)).limit(1);
+    if (!church) return adminRefusal("That church no longer exists.");
+
+    const [admin] = await db
+      .select()
+      .from(churchAdmins)
+      .where(and(eq(churchAdmins.id, adminId), eq(churchAdmins.churchId, churchId)))
+      .limit(1);
+    if (!admin) return adminRefusal("That admin no longer exists on this church.");
+
+    const email = admin.email.trim().toLowerCase();
+    const fullName = admin.fullName?.trim() || email;
+    const { firstName, lastName } = splitMemberName(fullName);
+    const steps: ProvisionStep[] = [];
+
+    let workosUserId = admin.workosUserId;
+    let how = "";
+
+    if (workosUserId) {
+      const reset = await updateHeadlessWorkosPassword(workosUserId, password);
+      if (!reset.ok) return { ok: false, error: reset.error };
+      how = "password replaced on the linked identity";
+    } else {
+      const existing = await findWorkosStaff(email);
+      const found = existing.ok ? existing.data.data[0] : undefined;
+      if (found?.id) {
+        workosUserId = found.id;
+        const reset = await updateHeadlessWorkosPassword(found.id, password);
+        if (!reset.ok) return { ok: false, error: reset.error };
+        how = "existing identity adopted and its password replaced";
+      } else {
+        const created = await createHeadlessWorkosUser({ email, password, firstName, lastName });
+        if (!created.ok) return { ok: false, error: created.error };
+        workosUserId = created.data.id;
+        how = "identity created with this password";
+      }
+
+      await db
+        .update(churchAdmins)
+        .set({ workosUserId, status: "active" })
+        .where(eq(churchAdmins.id, adminId));
+      if (email) {
+        await db
+          .update(people)
+          .set({ workosUserId, status: "active" })
+          .where(
+            and(
+              eq(people.churchId, churchId),
+              sql`lower(trim(${people.email})) = ${email}`,
+            ),
+          );
+      }
+    }
+
+    steps.push({
+      id: "workos-password",
+      label: "Password",
+      status: "ok",
+      detail: `${how} for ${email}.`,
+    });
+
+    const admins = await listChurchAdmins(churchId);
+    return { ok: true, church: toRecord(church, admins), steps };
+  } catch (error) {
+    return { ok: false, error: friendlyError(error) };
+  }
+}
+
+/**
+ * Reconcile a church's admins onto its member roll.
+ *
+ * Used for churches provisioned before the rule existed, and as the "Enroll"
+ * action beside an admin flagged missing. Idempotent: running it twice changes
+ * nothing the second time.
+ */
+export async function syncAdminsIntoMemberRoll(churchId: string): Promise<ChurchResult> {
+  try {
+    const db = await getDb();
+    const [church] = await db.select().from(churches).where(eq(churches.id, churchId)).limit(1);
+    if (!church) return adminRefusal("That church no longer exists.");
+
+    const admins = await db.select().from(churchAdmins).where(eq(churchAdmins.churchId, churchId));
+    const steps: ProvisionStep[] = [];
+    let enrolled = 0;
+    let alreadyThere = 0;
+
+    for (const admin of admins) {
+      const result = await enrollAdminAsMember({
+        churchId,
+        fullName: admin.fullName?.trim() || admin.email,
+        email: admin.email,
+        title: admin.title?.trim() || "Church Administrator",
+        phone: admin.phone,
+      });
+      if (result.ok) {
+        if (result.link.created) {
+          enrolled += 1;
+          steps.push({
+            id: `admin-member-${admin.id}`,
+            label: admin.email,
+            status: "ok",
+            detail: `enrolled as ${result.link.memberNo}.`,
+          });
+        } else {
+          alreadyThere += 1;
+        }
+      } else {
+        steps.push({
+          id: `admin-member-${admin.id}`,
+          label: admin.email,
+          status: "warning",
+          detail: `not enrolled — ${result.error}`,
+        });
+      }
+    }
+
+    if (admins.length === 0) {
+      steps.push(skippedStep("admin-member", "Member roll", "skipped — this church has no admins."));
+    } else if (enrolled === 0 && alreadyThere === admins.length) {
+      steps.push({
+        id: "admin-member",
+        label: "Member roll",
+        status: "ok",
+        detail: `all ${admins.length} admins were already on the roll.`,
+      });
+    }
+
+    const warning = stepsWarning(steps);
+    return {
+      ok: true,
+      church: toRecord(church, await listChurchAdmins(churchId)),
+      steps,
+      ...(warning ? { warning } : {}),
+    };
+  } catch (error) {
+    return { ok: false, error: friendlyError(error) };
+  }
 }

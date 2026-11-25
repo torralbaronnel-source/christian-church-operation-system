@@ -51,6 +51,26 @@ export type ChurchAdminRecord = {
   status: string; // invited | pending | active | revoked
   workosUserId?: string | undefined;
   workosInvitationId?: string | undefined;
+  /** Contact number, editable from the platform console. */
+  phone?: string | undefined;
+  /** R2 profile photo URL, mirrored onto the person and member rows. */
+  avatarUrl?: string | undefined;
+  /**
+   * The permanent member number this admin holds on the church roll.
+   * Undefined means the admin is not on the roll yet — the console shows that as
+   * a missing-member warning, because "no admin without a member" is the rule.
+   */
+  memberNo?: string | undefined;
+};
+
+/** What the console may change about one admin, in one call. */
+export type AdminChange = {
+  fullName: string;
+  email: string;
+  phone?: string | null | undefined;
+  title: string;
+  status: ChurchAdminStatus;
+  avatarUrl?: string | null | undefined;
 };
 
 /** One public service time, e.g. { label: "Sunday Celebration", time: "10:00 AM" }. */

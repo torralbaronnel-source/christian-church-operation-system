@@ -59,6 +59,40 @@ export const inviteChurchAdminFn = (input: {
     body: input.data,
   });
 
+/** Edit one admin: name, email, number, seat, status and photo, in one call. */
+export const updateTenantAdminFn = (input: {
+  data: {
+    churchId: string;
+    adminId: string;
+    fullName: string;
+    email: string;
+    phone?: string | null | undefined;
+    title: string;
+    status: "invited" | "pending" | "active" | "revoked";
+    avatarUrl?: string | null | undefined;
+  };
+}) =>
+  apiRequest<ChurchResult>("/api/platform/churches/update-admin", {
+    method: "POST",
+    body: input.data,
+  });
+
+/** Set an admin's password directly through WorkOS — no invitation email. */
+export const setTenantAdminPasswordFn = (input: {
+  data: { churchId: string; adminId: string; password: string };
+}) =>
+  apiRequest<ChurchResult>("/api/platform/churches/set-admin-password", {
+    method: "POST",
+    body: input.data,
+  });
+
+/** Reconcile a church's admins onto its member roll. */
+export const syncAdminMembersFn = (input: { data: { churchId: string } }) =>
+  apiRequest<ChurchResult>("/api/platform/churches/sync-admin-members", {
+    method: "POST",
+    body: input.data,
+  });
+
 export const checkChurchDomainFn = (input: { data: { id: string } }) =>
   apiRequest<ChurchResult>("/api/platform/churches/check-domain", {
     method: "POST",

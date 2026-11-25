@@ -29,7 +29,8 @@ import type { ProvisionStep } from "@/lib/provisioning-steps";
 import { getDevAccess, type DevAccessState } from "@/lib/dev-portal.functions";
 import { useQueryClient } from "@tanstack/react-query";
 import { canPlatform } from "@/lib/platform-access";
-import { createChurchFn, inviteChurchAdminFn, listChurchesFn, updateChurchFn } from "@/lib/churches.functions";
+import { createChurchFn, inviteChurchAdminFn, listChurchesFn, setTenantAdminPasswordFn, syncAdminMembersFn, updateChurchFn, updateTenantAdminFn } from "@/lib/churches.functions";
+import type { AdminSaveInput } from "@/components/dev/AdminEditor";
 import { PeopleDesk } from "@/features/people/PeopleDesk";
 import { DevTicketsPanel } from "@/features/support/DevTicketsPanel";
 import { AuditLogSection } from "@/features/audit-log/AuditLogSection";
@@ -213,6 +214,54 @@ function DevConsole() {
     return result.ok ? { ok: true } : { ok: false, error: result.error };
   }
 
+  /**
+   * Edit one admin. The server writes the admin row, the portal row, the member
+   * roll and WorkOS in one call, and hands back the refreshed church so the pane
+   * shows the new name without a second round trip.
+   */
+  async function editAdmin(
+    churchId: string,
+    adminId: string,
+    input: AdminSaveInput,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const result = await updateTenantAdminFn({ data: { churchId, adminId, ...input } });
+    if (result.ok) {
+      setChurches((list) => (list ?? []).map((c) => (c.id === churchId ? result.church : c)));
+      setNotice(result.warning ?? null);
+    } else {
+      setNotice(result.error);
+    }
+    return result.ok ? { ok: true } : { ok: false, error: result.error };
+  }
+
+  /** Set an admin's password directly through WorkOS — no invitation email. */
+  async function setAdminPassword(
+    churchId: string,
+    adminId: string,
+    password: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const result = await setTenantAdminPasswordFn({ data: { churchId, adminId, password } });
+    if (result.ok) {
+      setChurches((list) => (list ?? []).map((c) => (c.id === churchId ? result.church : c)));
+      setNotice(result.warning ?? null);
+    } else {
+      setNotice(result.error);
+    }
+    return result.ok ? { ok: true } : { ok: false, error: result.error };
+  }
+
+  /** Reconcile a church's admins onto its member roll. */
+  async function syncAdmins(churchId: string): Promise<{ ok: boolean; error?: string }> {
+    const result = await syncAdminMembersFn({ data: { churchId } });
+    if (result.ok) {
+      setChurches((list) => (list ?? []).map((c) => (c.id === churchId ? result.church : c)));
+      setNotice(result.warning ?? null);
+    } else {
+      setNotice(result.error);
+    }
+    return result.ok ? { ok: true } : { ok: false, error: result.error };
+  }
+
   // Writes go to Turso first; the row on screen only changes once it is saved.
   // The person's own church is passed so a person from another tenant can never
   // be changed from this desk.
@@ -387,6 +436,9 @@ function DevConsole() {
         onClose={() => patchSearch({ church: "" })}
         onUpdate={updateChurch}
         onInvite={inviteAdmin}
+        onEditAdmin={editAdmin}
+        onSetAdminPassword={setAdminPassword}
+        onSyncAdmins={syncAdmins}
         onRefresh={reloadChurches}
       />
 

@@ -14,6 +14,13 @@ export type ProvisionStepId =
   | "workos-invitation"
   | "admin-record"
   | "portal-access"
+  // "No admin without a member": the roll row, reported separately from the
+  // portal row because they can fail independently.
+  | "admin-member"
+  | "workos-identity"
+  | "workos-password"
+  // One row per admin when a whole church is reconciled at once.
+  | `admin-member-${string}`
   | "welcome-email";
 
 export type ProvisionStepStatus = "ok" | "warning" | "failed" | "skipped";

@@ -281,6 +281,10 @@ export const churchAdmins = sqliteTable(
     email: text("email").notNull(),
     fullName: text("full_name"),
     title: text("title"),
+    // The platform console edits these too. They mirror people/church_members so
+    // the admin card is complete without a second lookup.
+    phone: text("phone"),
+    avatarUrl: text("avatar_url"),
     roleSlug: text("role_slug").notNull().default("church-admin"),
     status: text("status").notNull().default("invited"), // invited | active | revoked
     ...timestamps,

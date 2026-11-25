@@ -8,12 +8,15 @@ import {
   Clock,
   ExternalLink,
   Globe,
+  KeyRound,
   Mail,
+  Pencil,
   Plus,
   Search,
   ShieldCheck,
   Sparkles,
   Trash2,
+  UserCheck,
   Users,
   UsersRound,
 } from "lucide-react";
@@ -37,6 +40,11 @@ import {
 import { TenantLifecyclePanel } from "@/components/dev/TenantLifecyclePanel";
 import { ClearSearch, InviteAdminDialog, NoChurches } from "@/components/dev/ProvisionWizard";
 import {
+  AdminEditorDialog,
+  AdminPasswordDialog,
+  type AdminSaveInput,
+} from "@/components/dev/AdminEditor";
+import {
   DEFAULT_ACCENT_COLOR,
   DEFAULT_PRIMARY_COLOR,
   brandingFor,
@@ -45,6 +53,7 @@ import {
   domainsFor,
   statusTotals,
   subdomainFor,
+  type ChurchAdminRecord,
   type ChurchPatch,
   type ChurchRecord,
   type ServiceTime,
@@ -128,6 +137,17 @@ type InviteAdmin = (
   churchId: string,
   admin: { fullName: string; email: string; title: string },
 ) => Promise<{ ok: boolean; error?: string }>;
+type EditAdmin = (
+  churchId: string,
+  adminId: string,
+  input: AdminSaveInput,
+) => Promise<{ ok: boolean; error?: string }>;
+type SetAdminPassword = (
+  churchId: string,
+  adminId: string,
+  password: string,
+) => Promise<{ ok: boolean; error?: string }>;
+type SyncAdmins = (churchId: string) => Promise<{ ok: boolean; error?: string }>;
 
 const numberFormat = new Intl.NumberFormat("en-US");
 
@@ -491,6 +511,9 @@ export function ChurchDetail({
   onClose,
   onUpdate,
   onInvite,
+  onEditAdmin,
+  onSetAdminPassword,
+  onSyncAdmins,
   onRefresh,
   readOnly = false,
 }: {
@@ -498,10 +521,16 @@ export function ChurchDetail({
   onClose: () => void;
   onUpdate: UpdateChurch;
   onInvite: InviteAdmin;
+  onEditAdmin: EditAdmin;
+  onSetAdminPassword: SetAdminPassword;
+  onSyncAdmins: SyncAdmins;
   onRefresh?: (() => void) | undefined;
   readOnly?: boolean;
 }) {
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [editingAdmin, setEditingAdmin] = useState<ChurchAdminRecord | null>(null);
+  const [passwordAdmin, setPasswordAdmin] = useState<ChurchAdminRecord | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [name, setName] = useState(church?.name ?? "");
   const [domain, setDomain] = useState(church?.customDomain ?? "");
 
@@ -517,6 +546,13 @@ export function ChurchDetail({
     const result = await onInvite(churchId, admin);
     if (result.ok) setInviteOpen(false);
     return result;
+  }
+
+  async function syncAdmins() {
+    if (!church) return;
+    setSyncing(true);
+    await onSyncAdmins(church.id);
+    setSyncing(false);
   }
 
   return (
@@ -588,31 +624,61 @@ export function ChurchDetail({
             <section className="space-y-2 border-t border-border pt-4">
               <div className="flex items-center justify-between">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  Admins
+                  Admins &amp; tenant owners
                 </p>
-                <RowAction disabled={readOnly} onClick={() => setInviteOpen(true)}>
-                  <Plus className="mr-0.5 h-3 w-3" /> Invite
-                </RowAction>
+                <span className="flex items-center gap-1">
+                  <RowAction disabled={readOnly || syncing} onClick={() => void syncAdmins()}>
+                    <UserCheck className="mr-0.5 h-3 w-3" /> {syncing ? "Syncing…" : "Enroll"}
+                  </RowAction>
+                  <RowAction disabled={readOnly} onClick={() => setInviteOpen(true)}>
+                    <Plus className="mr-0.5 h-3 w-3" /> Invite
+                  </RowAction>
+                </span>
               </div>
               <ul className="space-y-1.5">
                 {(church.adminInvites ?? []).map((admin) => (
-                  <li
-                    key={admin.id}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5"
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-[11px] font-medium">
-                        {admin.fullName ?? admin.email}
+                  <li key={admin.id} className="rounded-md border border-border px-2.5 py-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="min-w-0">
+                        <span className="block truncate text-[11px] font-medium">
+                          {admin.fullName ?? admin.email}
+                        </span>
+                        <span className="block truncate text-[10px] text-muted-foreground">
+                          {admin.email}
+                          {admin.phone ? ` · ${admin.phone}` : ""}
+                        </span>
+                        <span className="block truncate text-[10px] text-muted-foreground">
+                          {admin.title ?? "Church Administrator"} ·{" "}
+                          {admin.workosUserId ? "identity linked" : "no identity yet"}
+                        </span>
                       </span>
-                      <span className="block truncate text-[10px] text-muted-foreground">
-                        {admin.email} · {admin.title}
+                      <span
+                        className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] capitalize ${adminStatusTone(admin.status)}`}
+                      >
+                        {admin.status}
                       </span>
-                    </span>
-                    <span
-                      className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] capitalize ${adminStatusTone(admin.status)}`}
-                    >
-                      {admin.status}
-                    </span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {admin.memberNo ? (
+                        <MetaPill>{admin.memberNo}</MetaPill>
+                      ) : (
+                        <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                          <AlertTriangle className="h-2.5 w-2.5" /> Not on the roll
+                        </span>
+                      )}
+                      <RowAction
+                        disabled={readOnly}
+                        onClick={() => setEditingAdmin(admin)}
+                      >
+                        <Pencil className="mr-0.5 h-3 w-3" /> Edit
+                      </RowAction>
+                      <RowAction
+                        disabled={readOnly}
+                        onClick={() => setPasswordAdmin(admin)}
+                      >
+                        <KeyRound className="mr-0.5 h-3 w-3" /> Password
+                      </RowAction>
+                    </div>
                   </li>
                 ))}
                 {(church.adminInvites ?? []).length === 0 && (
@@ -758,6 +824,28 @@ export function ChurchDetail({
       </div>
 
       <InviteAdminDialog church={inviteOpen ? church : null} onClose={() => setInviteOpen(false)} onInvite={invite} />
+
+      {/* One dialog at a time: the editor and the password override both act on
+          a single admin, and both refresh the pane when they succeed. */}
+      <AdminEditorDialog
+        church={church}
+        admin={editingAdmin}
+        onClose={() => {
+          setEditingAdmin(null);
+          onRefresh?.();
+        }}
+        onSave={(adminId, input) => onEditAdmin(church.id, adminId, input)}
+      />
+
+      <AdminPasswordDialog
+        church={church}
+        admin={passwordAdmin}
+        onClose={() => {
+          setPasswordAdmin(null);
+          onRefresh?.();
+        }}
+        onSet={(adminId, password) => onSetAdminPassword(church.id, adminId, password)}
+      />
     </>
   );
 }

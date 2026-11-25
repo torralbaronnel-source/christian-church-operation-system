@@ -174,6 +174,28 @@ export async function updateHeadlessWorkosPassword(
   }) as Promise<WorkosResult<{ id: string }>>;
 }
 
+/**
+ * Updates the profile fields of an existing identity.
+ *
+ * Only the keys given are sent, so a name correction never touches the
+ * password and a password reset never blanks the name. `email_verified: true`
+ * stops WorkOS mailing the new address a confirmation link the person never
+ * expects: platform staff have already verified who this is.
+ */
+export async function updateWorkosUserProfile(
+  workosUserId: string,
+  profile: { email?: string; firstName?: string; lastName?: string },
+): Promise<WorkosResult<{ id: string }>> {
+  const body: Record<string, unknown> = { email_verified: true };
+  if (profile.email !== undefined) body["email"] = profile.email.trim().toLowerCase();
+  if (profile.firstName !== undefined) body["first_name"] = profile.firstName.trim();
+  if (profile.lastName !== undefined) body["last_name"] = profile.lastName.trim();
+  return call<{ id: string }>(`/user_management/users/${encodeURIComponent(workosUserId)}`, {
+    method: "PUT",
+    body,
+  }) as Promise<WorkosResult<{ id: string }>>;
+}
+
 /** Locate an existing verified identity; never create a second WorkOS account. */
 export async function findWorkosStaff(email: string) {
   return call<{

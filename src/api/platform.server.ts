@@ -114,6 +114,78 @@ platformApi.post("/churches/invite-admin", async (c) => {
   );
 });
 
+const adminStatuses = ["invited", "pending", "active", "revoked"] as const;
+
+/** Edit one admin across the admin row, the portal row, the roll and WorkOS. */
+platformApi.post("/churches/update-admin", async (c) => {
+  const data = z
+    .object({
+      churchId: z.string().min(1, "Choose a church."),
+      adminId: z.string().min(1, "Choose an admin."),
+      fullName: z.string().trim().min(2, "Enter the admin's full name.").max(120),
+      email: z.string().trim().min(3, "Enter their email address.").max(200),
+      // null clears the number or the photo; leaving the key out keeps it.
+      phone: z.string().trim().max(40).nullish(),
+      title: z.string().trim().min(1, "Enter their seat or title.").max(80),
+      status: z.enum(adminStatuses),
+      avatarUrl: z.string().trim().max(400).nullish(),
+    })
+    .parse(await readBody(c));
+  await requireDevAccess();
+  const { updateTenantAdmin } = await import("@/lib/churches.server");
+  return c.json(
+    await auditChurch(
+      await updateTenantAdmin(data.churchId, data.adminId, {
+        fullName: data.fullName,
+        email: data.email,
+        phone: data.phone ?? null,
+        title: data.title,
+        status: data.status,
+        avatarUrl: data.avatarUrl === null ? null : (data.avatarUrl ?? undefined),
+      }),
+      "update",
+      "Updated church admin",
+    ),
+  );
+});
+
+/** Set an admin's password directly through WorkOS, with no invitation email. */
+platformApi.post("/churches/set-admin-password", async (c) => {
+  const data = z
+    .object({
+      churchId: z.string().min(1, "Choose a church."),
+      adminId: z.string().min(1, "Choose an admin."),
+      password: z.string().min(8, "Use at least 8 characters for the password.").max(200),
+    })
+    .parse(await readBody(c));
+  await requireDevAccess();
+  const { setTenantAdminPassword } = await import("@/lib/churches.server");
+  return c.json(
+    await auditChurch(
+      await setTenantAdminPassword(data.churchId, data.adminId, data.password),
+      "update",
+      // The password itself is never written to the audit trail.
+      "Set church admin password",
+    ),
+  );
+});
+
+/** Reconcile every admin of a church onto its member roll. */
+platformApi.post("/churches/sync-admin-members", async (c) => {
+  const data = z
+    .object({ churchId: z.string().min(1, "Choose a church.") })
+    .parse(await readBody(c));
+  await requireDevAccess();
+  const { syncAdminsIntoMemberRoll } = await import("@/lib/churches.server");
+  return c.json(
+    await auditChurch(
+      await syncAdminsIntoMemberRoll(data.churchId),
+      "update",
+      "Enrolled church admins on the member roll",
+    ),
+  );
+});
+
 platformApi.post("/churches/check-domain", async (c) => {
   const data = z.object({ id: z.string().min(1, "Choose a church.") }).parse(await readBody(c));
   await requireDevAccess();
