@@ -1,6 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Users, UserCheck, Church, CalendarDays, Activity } from "lucide-react";
 import { PageHeader } from "@/components/AppShell";
+import { useAuth } from "@/lib/auth-query";
+import { isDemoMode } from "@/lib/demo-church";
+import { demoDashboardStats } from "@/features/membership/demo-membership";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -24,27 +27,64 @@ const kpis = [
 ];
 
 function Dashboard() {
+  const auth = useAuth();
+  // The demo has no database behind it, so its numbers are counted from the
+  // sample roll on this device. Before this, the first screen of the tour showed
+  // four empty cards — the one thing a visitor reads as "the product is broken".
+  const stats = !auth.authenticated && isDemoMode() ? demoDashboardStats() : undefined;
   const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  const cards = stats
+    ? [
+        { label: "Members", value: stats.members, icon: Users },
+        { label: "Active members", value: stats.active, icon: UserCheck },
+        { label: "Checked in this week", value: stats.checkedInThisWeek, icon: CalendarDays },
+        { label: "Serving in a ministry", value: stats.serving, icon: Church },
+      ]
+    : kpis.map((kpi) => ({ ...kpi, value: 0 }));
   return (
     <>
       <PageHeader title="Dashboard" subtitle={today} />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {kpis.map(({ label, icon: Icon }) => (
+        {cards.map(({ label, value, icon: Icon }) => (
           <div key={label} className="rounded-lg border border-border bg-card p-5">
             <div className="flex items-center justify-between">
               <p className="text-xs font-medium text-muted-foreground">{label}</p>
               <Icon className="h-4 w-4 text-muted-foreground" />
             </div>
-            <p className="mt-2 text-2xl font-bold text-foreground">0</p>
+            <p className="mt-2 text-2xl font-bold text-foreground">{value}</p>
           </div>
         ))}
       </div>
       <section className="mt-6 rounded-lg border border-border bg-card">
-        <h2 className="border-b border-border px-5 py-3 text-[13px] font-semibold text-foreground">Recent activity</h2>
-        <div className="flex flex-col items-center px-5 py-14 text-center">
-          <Activity className="h-5 w-5 text-muted-foreground" />
-          <p className="mt-3 text-sm text-muted-foreground">No activity yet. New members, check-ins and schedules will show here.</p>
-        </div>
+        <h2 className="border-b border-border px-5 py-3 text-[13px] font-semibold text-foreground">
+          {stats ? "Newest on the sample roll" : "Recent activity"}
+        </h2>
+        {stats ? (
+          <>
+            <ul className="divide-y divide-border">
+              {stats.newest.map((member) => (
+                <li key={member.id} className="px-5 py-3">
+                  <p className="text-sm font-medium text-foreground">
+                    {member.title ? `${member.title} ` : ""}
+                    {member.firstName} {member.lastName}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {member.permanentMemberNo}
+                    {member.ministry ? ` · ${member.ministry}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
+              Sample data only — open Church Membership to add a member and watch this move.
+            </p>
+          </>
+        ) : (
+          <div className="flex flex-col items-center px-5 py-14 text-center">
+            <Activity className="h-5 w-5 text-muted-foreground" />
+            <p className="mt-3 text-sm text-muted-foreground">No activity yet. New members, check-ins and schedules will show here.</p>
+          </div>
+        )}
       </section>
     </>
   );

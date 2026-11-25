@@ -129,6 +129,7 @@ function RootComponent() {
   // Platform-level pages bring their own full-screen frame, not the church app shell.
   const isPlatformLevel =
     pathname === "/platform" ||
+    pathname === "/get-started" ||
     pathname === "/terms" ||
     pathname === "/privacy" ||
     pathname === "/login" ||

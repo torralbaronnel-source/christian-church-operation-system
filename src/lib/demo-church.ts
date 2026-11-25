@@ -39,6 +39,23 @@ export function isDemoChurch(id?: string | null): boolean {
   return Boolean(id) && id === demoChurchId;
 }
 
+/**
+ * The modules the demo can really run.
+ *
+ * Every one of these works from the sample roll on this device. The rest read
+ * the database, and a demo visitor has no account — so Finance, Events, User
+ * Management, Church Branding, Settings, Ministries and Pastoral Care each
+ * opened on "could not load" in the live demo. A tour of five rooms that open
+ * is better than twelve doors and seven that do not.
+ */
+export const demoEnabledModules: readonly string[] = [
+  "dashboard",
+  "membership",
+  "attendance",
+  "certificates",
+  "landing-page",
+];
+
 // Demo mode is a browser-only flag. It is what lets a visitor with no account
 // open the demo at all: without it the portal sends them to the sign-in page.
 // While it is on, the real churches are not offered, so a demo visitor can

@@ -197,6 +197,36 @@ export function demoLastCheckins(): Record<string, string> {
   return latest;
 }
 
+/**
+ * The numbers the demo dashboard shows.
+ *
+ * The demo has no database behind it, so the first screen of the tour read four
+ * empty cards — the one thing a visitor sees and concludes the product is
+ * broken. These are counted from the sample roll on this device instead.
+ */
+export function demoDashboardStats(): {
+  members: number;
+  active: number;
+  checkedInThisWeek: number;
+  serving: number;
+  newest: MemberRecord[];
+} {
+  const records = demoMemberRecords();
+  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const checkedInThisWeek = Object.values(demoLastCheckins()).filter((value) => {
+    const at = Date.parse(value);
+    return !Number.isNaN(at) && at >= weekAgo;
+  }).length;
+  return {
+    members: records.length,
+    active: records.filter((member) => member.status === "active").length,
+    checkedInThisWeek,
+    serving: records.filter((member) => Boolean(member.ministry)).length,
+    // New members are appended to the roll, so the end of it is the newest.
+    newest: records.slice(-3).reverse(),
+  };
+}
+
 /** Put the bundled starting roll back. */
 export function demoReset(): DemoMembershipResult<true> {
   resetDemoMembers();

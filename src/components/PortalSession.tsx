@@ -6,7 +6,7 @@ import { ChurchLanding } from "@/features/church-landing/ChurchLanding";
 import { ShieldCheck, PowerOff } from "lucide-react";
 import { applyChurchTheme } from "@/lib/church-theme";
 import { isModuleActive, PlatformSessionError } from "@/lib/auth-directory";
-import { isDemoMode } from "@/lib/demo-church";
+import { demoChurch, demoEnabledModules, isDemoMode } from "@/lib/demo-church";
 import { currentHostResolution, servesDeveloperConsole } from "@/lib/host-resolution";
 import { PlatformLanding } from "@/features/platform-landing/PlatformLanding";
 export function PortalSession({ children }: { children: ReactNode }) {
@@ -64,6 +64,9 @@ export function PortalSession({ children }: { children: ReactNode }) {
   const denied = data.authenticated && !user?.permissions?.[resource === "finance" ? `finance.${section}` : resource]?.["read"];
   // A module the developer console left off is closed to every role, the
   // Platform Owner included, even when the address is typed directly.
-  const moduleOff = data.authenticated && resource !== "dashboard" && !isModuleActive(user?.church, resource);
-  return <AuthContext.Provider value={data}>{moduleOff ? <div className="grid min-h-screen place-items-center bg-background p-6"><div className="max-w-sm text-center"><PowerOff className="mx-auto mb-3 h-6 w-6 text-muted-foreground" /><h1 className="text-lg font-semibold">Module not activated</h1><p className="mt-2 text-sm text-muted-foreground">This module is not enabled for {user?.church.name}. Contact your platform administrator to activate it.</p><a href="/" className="mt-4 block text-sm text-primary">Back to dashboard</a></div></div> : denied ? <div className="grid min-h-screen place-items-center bg-background p-6"><div className="text-center"><ShieldCheck className="mx-auto mb-3 h-6 w-6 text-muted-foreground" /><h1 className="text-lg font-semibold">Access restricted</h1><p className="mt-2 text-sm text-muted-foreground">Ask your church administrator for access to this page.</p><a href="/login" className="mt-4 block text-sm text-primary">Return to sign in</a></div></div> : children}</AuthContext.Provider>;
+  // The demo carries its own module list: a module it cannot fill would open on a
+  // "could not load" card, so a typed address is turned away here as well.
+  const demoModules = demo ? demoEnabledModules : undefined;
+  const moduleOff = resource !== "dashboard" && (data.authenticated ? !isModuleActive(user?.church, resource) : demoModules ? !demoModules.includes(resource) : false);
+  return <AuthContext.Provider value={data}>{moduleOff ? <div className="grid min-h-screen place-items-center bg-background p-6"><div className="max-w-sm text-center"><PowerOff className="mx-auto mb-3 h-6 w-6 text-muted-foreground" /><h1 className="text-lg font-semibold">Module not activated</h1><p className="mt-2 text-sm text-muted-foreground">This module is not enabled for {user?.church.name ?? demoChurch.name}. Contact your platform administrator to activate it.</p><a href="/" className="mt-4 block text-sm text-primary">Back to dashboard</a></div></div> : denied ? <div className="grid min-h-screen place-items-center bg-background p-6"><div className="text-center"><ShieldCheck className="mx-auto mb-3 h-6 w-6 text-muted-foreground" /><h1 className="text-lg font-semibold">Access restricted</h1><p className="mt-2 text-sm text-muted-foreground">Ask your church administrator for access to this page.</p><a href="/login" className="mt-4 block text-sm text-primary">Return to sign in</a></div></div> : children}</AuthContext.Provider>;
 }

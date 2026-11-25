@@ -30,6 +30,7 @@ import { visibleMemberViewLinks } from "@/features/membership/membership-directo
 import { profileInitials, themePrefersDark, type AccountProfile } from "@/features/account/account-directory";
 import { getAccountProfileFn } from "@/features/account/account.functions";
 import { useActiveChurch } from "@/lib/active-church";
+import { demoEnabledModules, isDemoMode } from "@/lib/demo-church";
 import { useChurchTerminology } from "@/lib/terminology";
 import { authRequest, clearSessionToken, useAuth } from "@/lib/auth-query";
 import { useQueryClient } from "@tanstack/react-query";
@@ -94,7 +95,10 @@ function Navigation({
   const auth = useAuth();
   // A link shows only when the church has the module switched on in the developer
   // console *and* this person holds read access. Either one missing hides it.
-  const activeModules = auth.authenticated ? auth.user.church.enabledModules ?? [] : undefined;
+  // The demo offers only the modules that run on this device: the rest would open
+  // on a "could not load" card, because a demo visitor has no account.
+  const demo = !auth.authenticated && isDemoMode();
+  const activeModules = auth.authenticated ? auth.user.church.enabledModules ?? [] : demo ? demoEnabledModules : undefined;
   const moduleOn = (moduleId: string) => activeModules === undefined || activeModules.includes(moduleId);
   const canSee = (moduleId: string, resource: string) =>
     moduleOn(moduleId) && (!auth.authenticated || Boolean(auth.user.permissions[resource]?.["read"]));

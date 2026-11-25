@@ -73,7 +73,9 @@ export function AccountCard({
 
   const card = profile
     ? accountCard(profile)
-    : { name: "Your account", title: "Signed in", initials: profileInitials({ fullName: "" }), avatarUrl: null };
+    // A demo visitor has no account, and the card used to claim "Signed in" for
+    // them — the demo says out loud that nothing here is theirs.
+    : { name: "Your account", title: "Not signed in", initials: profileInitials({ fullName: "" }), avatarUrl: null };
   const photo = photoFailed ? null : card.avatarUrl;
   const duty: DutyStatus = profile?.dutyStatus ?? "active";
   const dutyLabel = dutyStatusLabels[duty];

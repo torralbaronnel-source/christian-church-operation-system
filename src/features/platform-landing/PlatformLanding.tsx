@@ -52,7 +52,7 @@ export function PlatformLanding() {
           <div className="flex gap-2">
             {/* The sign-in screen, not the root: the root is this page. */}
             <Button asChild variant="ghost" size="sm"><Link to="/login" search={{}}>Sign in</Link></Button>
-            <Button asChild size="sm" className="bg-brand text-brand-foreground hover:bg-brand/90"><a href="#pricing">Get started</a></Button>
+            <Button asChild size="sm" className="bg-brand text-brand-foreground hover:bg-brand/90"><Link to="/get-started">Get started</Link></Button>
           </div>
         </div>
       </header>
@@ -62,7 +62,7 @@ export function PlatformLanding() {
         <h1 className="mx-auto max-w-3xl text-4xl font-bold tracking-tight sm:text-5xl">Christian Church Operation System</h1>
         <p className="mx-auto mt-5 max-w-2xl text-base text-muted-foreground">Replace scattered spreadsheets and group chats. Manage members, Sunday ministry lineups, QR attendance and finances in one fast, secure platform.</p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
-          <Button asChild size="lg" className="bg-brand text-brand-foreground hover:bg-brand/90"><a href="#pricing">Get started free <ArrowRight className="h-4 w-4" /></a></Button>
+          <Button asChild size="lg" className="bg-brand text-brand-foreground hover:bg-brand/90"><Link to="/get-started">Get started free <ArrowRight className="h-4 w-4" /></Link></Button>
           <Button asChild size="lg" variant="outline"><DemoLink /></Button>
         </div>
         <div className="mx-auto mt-14 max-w-4xl rounded-lg border border-border bg-card p-4 text-left shadow-sm">
