@@ -96,6 +96,14 @@ const colour = z
 
 /** The exact shape a save may carry. Anything else is refused. */
 export const brandingDraftSchema = z.object({
+  // The church's own display name is part of its brand. The slug is deliberately
+  // absent: it is the permanent identifier behind the church's address, its QR
+  // passes and its tenant isolation, so no branding save may change it.
+  name: z
+    .string()
+    .trim()
+    .min(2, "Church name must be at least 2 characters.")
+    .max(100, "Keep the church name under 100 characters."),
   tagline: z.string().trim().max(120).nullable().transform((value) => (value && value.length ? value : null)),
   logoUrl: urlOrNull,
   logoDarkUrl: urlOrNull,

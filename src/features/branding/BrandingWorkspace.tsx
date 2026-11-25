@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Check, Loader2, Upload } from "lucide-react";
+import { Check, Loader2, Lock, Upload } from "lucide-react";
 import { PageHeader } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth-query";
 import { contrastRatio, contrastVerdict, contrastingForeground } from "@/lib/color-contrast";
 import { sidebarPalette } from "@/lib/church-theme";
+import { DEFAULT_PLATFORM_DOMAIN } from "@/lib/platform-domain";
 import { defaultTerminology, terminologyFields } from "@/lib/terminology";
 import {
   brandPresets,
@@ -45,6 +46,13 @@ export function BrandingWorkspace() {
   const auth = useAuth();
   const queryClient = useQueryClient();
   const churchId = auth.authenticated ? auth.user.church.id : undefined;
+  // Appearance is its own grant, so a media team can be trusted with branding
+  // without full settings; `settings` stays as the fallback. A console sign-in
+  // carries no church permissions and is treated as allowed, exactly as the
+  // sidebar treats it.
+  const canEdit =
+    !auth.authenticated ||
+    Boolean(auth.user.permissions["branding"]?.["write"] || auth.user.permissions["settings"]?.["write"]);
   const [tab, setTab] = useState<Tab>("assets");
   const [draft, setDraft] = useState<BrandingDraft | undefined>(undefined);
   const [saved, setSaved] = useState<ChurchBranding | undefined>(undefined);
@@ -119,7 +127,7 @@ export function BrandingWorkspace() {
     );
   }
 
-  const previewName = saved.name;
+  const previewName = draft.name || saved.name;
   const primaryForeground = contrastingForeground(draft.primaryColor);
   const accentForeground = contrastingForeground(draft.accentColor);
   const sidebar = sidebarPalette(draft.sidebarStyle, draft.primaryColor, draft.accentColor);
@@ -127,6 +135,13 @@ export function BrandingWorkspace() {
   return (
     <div className="space-y-4">
       <PageHeader title="Church branding" subtitle="Configure your church's logo, colours and portal appearance." />
+
+      {!canEdit && (
+        <div className="rounded-md border border-border bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground">
+          Viewing in read-only mode. Changing your church's name, logos or appearance needs church branding or settings
+          edit permission.
+        </div>
+      )}
 
       {error && <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[11px] text-destructive">{error}</div>}
       {notice && (
@@ -152,9 +167,46 @@ export function BrandingWorkspace() {
             ))}
           </div>
 
-          <div className="space-y-3 px-4 py-3">
+          <fieldset disabled={!canEdit} className="m-0 min-w-0 space-y-3 border-0 px-4 py-3">
             {tab === "assets" && (
               <>
+                <div className="space-y-1">
+                  <Label htmlFor="brand-name" className="text-[10px] font-medium uppercase text-muted-foreground">
+                    Church name
+                  </Label>
+                  <Input
+                    id="brand-name"
+                    value={draft.name}
+                    onChange={(event) => patch({ name: event.target.value })}
+                    placeholder="Grace Community Church"
+                    maxLength={100}
+                    className={fieldClass}
+                  />
+                  <p className="text-[10px] text-muted-foreground">
+                    The official name on the top bar, the welcome page and certificates.
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="brand-slug" className="text-[10px] font-medium uppercase text-muted-foreground">
+                    Church address (permanent)
+                  </Label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Input
+                      id="brand-slug"
+                      value={saved.slug}
+                      readOnly
+                      disabled
+                      className={`${fieldClass} min-w-0 flex-1 font-mono`}
+                    />
+                    <span className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-muted px-2 text-[10px] font-medium text-muted-foreground">
+                      <Lock className="h-3 w-3" /> Locked
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">
+                    Used for {saved.slug}.{DEFAULT_PLATFORM_DOMAIN}, QR check-in passes and keeping churches apart. Ask
+                    platform support to change it.
+                  </p>
+                </div>
                 {logoSlotFields.map((field) => (
                   <div key={field.key} className="space-y-1">
                     <Label htmlFor={`brand-${field.key}`} className="text-[10px] font-medium uppercase text-muted-foreground">
@@ -324,17 +376,17 @@ export function BrandingWorkspace() {
                 ))}
               </>
             )}
-          </div>
+          </fieldset>
 
           <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2.5">
-            <Button size="sm" className="text-xs" disabled={status === "saving"} onClick={() => void save()}>
+            <Button size="sm" className="text-xs" disabled={status === "saving" || !canEdit} onClick={() => void save()}>
               {status === "saving" ? "Saving…" : "Save brand changes"}
             </Button>
             <Button
               size="sm"
               variant="outline"
               className="text-xs"
-              disabled={status === "saving"}
+              disabled={status === "saving" || !canEdit}
               onClick={() => {
                 const row = starterBranding({ id: saved.churchId, name: saved.name, slug: saved.slug });
                 patch({
@@ -450,6 +502,7 @@ function ColorField({ id, label, value, onChange }: { id: string; label: string;
 /** The saved row, back into the shape the form edits. */
 function toDraft(row: ChurchBranding): BrandingDraft {
   return {
+    name: row.name,
     tagline: row.tagline,
     logoUrl: row.logoUrl,
     logoDarkUrl: row.logoDarkUrl,

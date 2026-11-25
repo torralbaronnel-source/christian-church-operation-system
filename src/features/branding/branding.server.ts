@@ -14,9 +14,26 @@ import { toBranding, normalizeTerminology, type BrandingDraft, type ChurchBrandi
 
 export type BrandingResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
+/**
+ * Branding is its own grant, so a media or communications team can be trusted
+ * with the church's appearance without being handed full settings. A church
+ * that has only ever granted `settings` still works: that is the fallback.
+ *
+ * Only a missing grant falls back. A sign-in or cross-church refusal is thrown
+ * on unchanged, so a real refusal never turns into a second attempt.
+ */
+async function requireBrandingAccess(churchId: string | null | undefined, action: "read" | "write") {
+  try {
+    return await requirePortalAccess(churchId, "branding", action);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== "Permission denied.") throw error;
+    return await requirePortalAccess(churchId, "settings", action);
+  }
+}
+
 /** The church's saved brand, or its starter brand when nothing is saved yet. */
 export async function getBranding(churchId: string | null | undefined): Promise<ChurchBranding> {
-  const access = await requirePortalAccess(churchId, "settings", "read");
+  const access = await requireBrandingAccess(churchId, "read");
   const db = await getDb();
   const [row] = await db.select().from(churches).where(eq(churches.id, access.churchId));
   if (!row) throw new Error("That church no longer exists.");
@@ -25,7 +42,7 @@ export async function getBranding(churchId: string | null | undefined): Promise<
 
 /** Save the branding. Every field is validated before a single row is written. */
 export async function saveBranding(churchId: string | null | undefined, draft: BrandingDraft): Promise<BrandingResult<ChurchBranding>> {
-  const access = await requirePortalAccess(churchId, "settings", "write");
+  const access = await requireBrandingAccess(churchId, "write");
   const db = await getDb();
   const [before] = await db.select().from(churches).where(eq(churches.id, access.churchId));
   if (!before) return { ok: false, error: "That church no longer exists." };
@@ -43,6 +60,7 @@ export async function saveBranding(churchId: string | null | undefined, draft: B
     const [saved] = await db
       .update(churches)
       .set({
+        name: draft.name,
         tagline: draft.tagline,
         logoUrl: draft.logoUrl,
         logoDarkUrl: draft.logoDarkUrl,
@@ -65,8 +83,8 @@ export async function saveBranding(churchId: string | null | undefined, draft: B
       churchId: saved.id,
       actor: access.person?.id ?? "platform-admin",
       summary: `Updated the brand and appearance of ${saved.name}`,
-      before: { primaryColor: before.primaryColor, accentColor: before.accentColor, sidebarStyle: before.sidebarStyle },
-      after: { primaryColor: saved.primaryColor, accentColor: saved.accentColor, sidebarStyle: saved.sidebarStyle },
+      before: { name: before.name, primaryColor: before.primaryColor, accentColor: before.accentColor, sidebarStyle: before.sidebarStyle },
+      after: { name: saved.name, primaryColor: saved.primaryColor, accentColor: saved.accentColor, sidebarStyle: saved.sidebarStyle },
     }).catch(() => undefined);
     return { ok: true, data: toBranding(saved) };
   } catch (error) {
@@ -91,7 +109,7 @@ export async function uploadBrandImage(
   contentType: string,
   dataBase64: string,
 ): Promise<{ url: string; key: string }> {
-  const access = await requirePortalAccess(churchId, "settings", "write");
+  const access = await requireBrandingAccess(churchId, "write");
   const db = await getDb();
   const [row] = await db.select({ locked: churches.brandingLocked }).from(churches).where(eq(churches.id, access.churchId));
   // A locked brand cannot gain new files either: a fresh logo would repaint the

@@ -62,8 +62,9 @@ const administrationLinks: { to: FixedRoute; label: string; icon: LucideIcon }[]
 const linkModules: Partial<Record<FixedRoute, string>> = {
   "/members": "membership",
   "/support": "support",
-  // Branding is part of a church's settings, which is the permission the server
-  // guard checks, so the link must not look for a "branding" grant that no role holds.
+  // Branding is gated by the settings module, because that is what existing
+  // churches already have switched on; the read check below also accepts a
+  // "branding" grant, so a media lead can reach it without full settings.
   "/branding": "settings",
 };
 
@@ -140,6 +141,12 @@ function Navigation({
         <div className="space-y-0.5">
           {administrationLinks.filter(item => {
             const module = linkModules[item.to] ?? item.to.slice(1);
+            // A media lead holds the "branding" grant and not "settings", so the
+            // appearance link must accept either one; churches that only grant
+            // settings keep the link exactly as before.
+            if (item.to === "/branding") {
+              return moduleOn(module) && (!auth.authenticated || Boolean(auth.user.permissions["branding"]?.["read"] || auth.user.permissions["settings"]?.["read"]));
+            }
             return canSee(module, module);
           }).map(({ to, label, icon: Icon }) => (
             <Fragment key={to}>

@@ -19,6 +19,7 @@ const app = vi.hoisted(async () => {
 
 /** A complete, valid draft: the shape a real save carries. */
 const validDraft = {
+  name: "Grace Community Church",
   tagline: null,
   logoUrl: null,
   logoDarkUrl: null,

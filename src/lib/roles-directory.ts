@@ -15,6 +15,7 @@ export const moduleCatalog: ModuleDefinition[] = [
   { id: "attendance", name: "Attendance" },
   { id: "pastoral-care", name: "Pastoral Care" },
   { id: "users-roles", name: "User Management" },
+  { id: "branding", name: "Church Branding" },
   { id: "settings", name: "Settings" },
 ];
 
