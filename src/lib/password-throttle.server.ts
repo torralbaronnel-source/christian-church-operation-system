@@ -1,0 +1,63 @@
+// Rate limit for password changes: five wrong attempts per quarter hour.
+//
+// A password screen that guesses without a limit is an offline-speed attack
+// dressed up as a form: the current password is checked against WorkOS, and
+// WorkOS has no idea this session has already guessed forty times. The counter
+// lives in the same table the sign-in throttle uses, keyed by a digest so the
+// address never sits in the clear.
+
+import { eq, sql } from "drizzle-orm";
+import { getDb } from "./db.server";
+import { churchAuthThrottle } from "./schema";
+
+export const PASSWORD_ATTEMPT_WINDOW_SECONDS = 900;
+export const PASSWORD_ATTEMPT_LIMIT = 5;
+
+async function digest(value: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** One counter per person and one per address, so neither can be dodged alone. */
+export async function passwordAttemptKeys(personId: string, ip: string): Promise<string[]> {
+  return [await digest(`password|${personId}`), await digest(`password-ip|${ip || "local"}`)];
+}
+
+export async function passwordAttemptBlocked(keys: string[]): Promise<boolean> {
+  const db = await getDb();
+  const now = Math.floor(Date.now() / 1000);
+  for (const id of keys) {
+    const [row] = await db
+      .select({ attempts: churchAuthThrottle.attempts, expiresAt: churchAuthThrottle.expiresAt })
+      .from(churchAuthThrottle)
+      .where(eq(churchAuthThrottle.id, id));
+    if (row && row.attempts >= PASSWORD_ATTEMPT_LIMIT && row.expiresAt > now) return true;
+  }
+  return false;
+}
+
+export async function recordPasswordFailure(keys: string[]): Promise<void> {
+  const db = await getDb();
+  const now = Math.floor(Date.now() / 1000);
+  for (const id of keys) {
+    await db
+      .insert(churchAuthThrottle)
+      .values({ id, churchId: null, attempts: 1, expiresAt: now + PASSWORD_ATTEMPT_WINDOW_SECONDS })
+      .onConflictDoUpdate({
+        target: churchAuthThrottle.id,
+        set: {
+          // A fresh window starts once the old one has run out.
+          attempts: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.attempts} + 1 else 1 end`,
+          expiresAt: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.expiresAt} else ${now + PASSWORD_ATTEMPT_WINDOW_SECONDS} end`,
+        },
+      });
+  }
+}
+
+/** A correct password clears the slate, so a typo today is not held against anyone. */
+export async function clearPasswordFailures(keys: string[]): Promise<void> {
+  const db = await getDb();
+  for (const id of keys) await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, id));
+}

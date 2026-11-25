@@ -49,7 +49,10 @@ export function messageFor(error: unknown): string {
  *   - a bad field or value  â†’ 400
  *   - anything else         â†’ 500, still with the real message
  */
-export function refusalStatus(message: string): 400 | 401 | 403 | 500 {
+export function refusalStatus(message: string): 400 | 401 | 403 | 429 | 500 {
+  // The rate limiter has its own status, so a caller can tell "slow down" from
+  // "you typed the wrong thing".
+  if (/too many attempts/i.test(message)) return 429;
   // The console guard says "sign-in", a hyphenated spelling of the same refusal.
   if (/sign[\s-]?in/i.test(message)) return 401;
   if (
@@ -60,7 +63,7 @@ export function refusalStatus(message: string): 400 | 401 | 403 | 500 {
     return 403;
   }
   if (
-    /required|must|invalid|choose|pick|not found|enter|larger|unsupported|at least|too many|unknown|expected/i.test(
+    /required|must|invalid|choose|pick|not found|not right|incorrect|enter|larger|unsupported|at least|too many|unknown|expected/i.test(
       message,
     )
   ) {

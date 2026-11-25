@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { apiApp } from "@/api/app";
 import { runWithRequest } from "../../worker/runtime-shim";
+import { refusalStatus } from "@/api/route-helpers";
+import {
+  PASSWORD_ATTEMPT_LIMIT,
+  PASSWORD_ATTEMPT_WINDOW_SECONDS,
+} from "@/lib/password-throttle.server";
 import { passwordStrength, validatePassword } from "@/features/access-provisioning/credential-directory";
 import {
   buildPasswordChangedEmail,
@@ -129,7 +134,20 @@ describe("transactional email client", () => {
   });
 });
 
+describe("password attempt limit", () => {
+  it("allows five guesses in a quarter hour", () => {
+    expect(PASSWORD_ATTEMPT_LIMIT).toBe(5);
+    expect(PASSWORD_ATTEMPT_WINDOW_SECONDS).toBe(900);
+  });
+});
+
 describe("password change endpoint", () => {
+  it("answers a rate-limited caller with 429, not a plain refusal", () => {
+    // The screen can then say "slow down" instead of "wrong password".
+    expect(refusalStatus("Too many attempts. Try again in 15 minutes.")).toBe(429);
+    expect(refusalStatus("That current password is not right.")).toBe(400);
+  });
+
   it("refuses an anonymous caller", async () => {
     const response = await call("/api/account/change-password", {
       currentPassword: "Faith-8392-Praise!",

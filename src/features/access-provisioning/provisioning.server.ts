@@ -23,6 +23,12 @@ import { requestIdentity } from "@/lib/auth-session.server";
 import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { emailConfigured, sendTransactionalEmail } from "@/lib/email.server";
 import {
+  clearPasswordFailures,
+  passwordAttemptBlocked,
+  passwordAttemptKeys,
+  recordPasswordFailure,
+} from "@/lib/password-throttle.server";
+import {
   buildPasswordChangedEmail,
   passwordChangedSubject,
   passwordChangedText,
@@ -415,8 +421,20 @@ export async function changeOwnPassword(
     workosUserId = adopted;
   }
 
+  // Five wrong guesses per quarter hour. Without this the form is a free
+  // oracle: a session could try the current password until it landed.
+  const throttleKeys = await passwordAttemptKeys(changing.personId, input.ip ?? "");
+  if (await passwordAttemptBlocked(throttleKeys)) {
+    throw new Error("Too many attempts. Try again in 15 minutes.");
+  }
+
   const verified = await authenticatePassword(email, current);
-  if (!verified.ok) throw new Error("That current password is not right.");
+  if (!verified.ok) {
+    // Only a wrong password counts; a missing field is not a guess.
+    await recordPasswordFailure(throttleKeys).catch(() => undefined);
+    throw new Error("That current password is not right.");
+  }
+  await clearPasswordFailures(throttleKeys).catch(() => undefined);
 
   const updated = await updateHeadlessWorkosPassword(workosUserId, input.newPassword.trim());
   if (!updated.ok) throw new Error(updated.error);
