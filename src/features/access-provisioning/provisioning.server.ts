@@ -4,6 +4,7 @@ import { getDb } from "@/lib/db.server";
 import { DEFAULT_PLATFORM_DOMAIN } from "@/lib/platform-domain";
 import {
   auditLogs,
+  churchAdmins,
   churchAuthSessions,
   churchMembers,
   churches,
@@ -90,6 +91,13 @@ function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
 }
 
+/** Split a display name the way WorkOS stores it: first name, then the rest. */
+function splitFullName(fullName: string): { firstName: string; lastName: string } {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  const firstName = parts[0] ?? "";
+  return { firstName, lastName: parts.slice(1).join(" ") || firstName };
+}
+
 /** A plausible address, checked here so the dialog cannot save a typo as a login. */
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -148,18 +156,31 @@ async function nextPersonId(churchId: string, slug: string): Promise<string> {
 /**
  * Members of this church who have no portal account yet.
  *
- * The match is on email, because that is the login: a member whose email already
- * appears in `people` for this church already has access. A member with no email
- * on file still appears — the admin types one in the dialog, and it is saved back
- * to the CRM record.
+ * "Already has access" means a portal row that actually points at a sign-in
+ * account. A row left behind by an invitation that never finished has no
+ * identity, so the member is still offered here — and granting access adopts
+ * that row instead of creating a second one for the same person.
+ *
+ * A member with no email on file still appears: the admin types one in the
+ * dialog, and it is saved back to the CRM record.
  */
 export async function listUnlinkedMembers(churchId: string, query = ""): Promise<UnlinkedMember[]> {
   const db = await getDb();
   const [memberRows, personRows] = await Promise.all([
     db.select().from(churchMembers).where(eq(churchMembers.churchId, churchId)),
-    db.select({ email: people.email }).from(people).where(eq(people.churchId, churchId)),
+    db
+      .select({ email: people.email, workosUserId: people.workosUserId })
+      .from(people)
+      .where(eq(people.churchId, churchId)),
   ]);
-  const taken = new Set(personRows.map((row) => normalizeEmail(row.email)));
+  // Only a row that points at an identity counts as linked. Counting a bare
+  // email hid exactly the people who needed help: an invited row with no
+  // identity made the member invisible here and refused a password over there.
+  const taken = new Set(
+    personRows
+      .filter((row) => (row.workosUserId ?? "").trim().length > 0)
+      .map((row) => normalizeEmail(row.email)),
+  );
   const needle = query.trim().toLowerCase();
 
   return memberRows
@@ -223,13 +244,17 @@ export async function provisionMemberAccess(
   const password = typed || generateTempPassword();
 
   const roleSlug = (input.roleSlug ?? "").trim() || "member";
-  const existingEmployees = await db
-    .select({ id: people.id, email: people.email })
-    .from(people)
-    .where(eq(people.churchId, churchId));
-  if (existingEmployees.some((row) => normalizeEmail(row.email) === email)) {
-    throw new Error("Someone in this church already signs in with that email.");
+  const coworkers = await db.select().from(people).where(eq(people.churchId, churchId));
+  const sameEmail = coworkers.filter((row) => normalizeEmail(row.email) === email);
+  const alreadySignsIn = sameEmail.find((row) => (row.workosUserId ?? "").trim().length > 0);
+  if (alreadySignsIn) {
+    throw new Error(
+      `${alreadySignsIn.fullName} already signs in with that email. Set their password instead of granting access again.`,
+    );
   }
+  // A portal row with no identity is an invitation that never finished: it is
+  // finished here, so the person keeps one login and one row.
+  const unfinished = sameEmail[0] ?? null;
 
   const found = await findWorkosStaff(email);
   if (!found.ok) throw new Error(found.error);
@@ -251,7 +276,7 @@ export async function provisionMemberAccess(
     workosUserId = created.data.id;
   }
 
-  const personId = await nextPersonId(churchId, church.slug);
+  const personId = unfinished?.id ?? (await nextPersonId(churchId, church.slug));
   const title = (input.title ?? member.title ?? "").trim() || null;
   const fullName = `${member.firstName} ${member.lastName}`.trim();
   const roleRows = await db
@@ -262,17 +287,42 @@ export async function provisionMemberAccess(
   const roleId = roleRows[0]?.id;
 
   await db.transaction(async (tx) => {
-    await tx.insert(people).values({
-      id: personId,
-      churchId,
-      workosUserId,
-      fullName,
-      email,
-      title,
-      roleSlug,
-      status: "active",
-      phone: member.phone,
-    });
+    if (unfinished) {
+      await tx
+        .update(people)
+        .set({
+          workosUserId,
+          fullName,
+          email,
+          title,
+          roleSlug,
+          status: "active",
+          phone: member.phone ?? unfinished.phone,
+        })
+        .where(eq(people.id, unfinished.id));
+      // The seat the operator picked is the seat they get: a role left over
+      // from the unfinished invitation would hand them modules nobody chose.
+      await tx
+        .delete(personRoleAssignments)
+        .where(
+          and(
+            eq(personRoleAssignments.churchId, churchId),
+            eq(personRoleAssignments.personId, unfinished.id),
+          ),
+        );
+    } else {
+      await tx.insert(people).values({
+        id: personId,
+        churchId,
+        workosUserId,
+        fullName,
+        email,
+        title,
+        roleSlug,
+        status: "active",
+        phone: member.phone,
+      });
+    }
     // The base role is what grants module permissions; a church without that
     // role seeded yet leaves the person ungranted rather than failing here.
     if (roleId) {
@@ -313,9 +363,10 @@ export async function provisionMemberAccess(
 /**
  * Sets a new password for an existing portal person, from the admin side.
  *
- * An identity with no `workosUserId` predates the headless flow: its password
- * cannot be set because there is nothing to set it on, and it is sent to
- * provisioning instead of being silently "reset".
+ * A portal row with no `workosUserId` is an invitation that never finished, not
+ * a person who must be sent somewhere else first: the identity is created here
+ * with this password, or an existing identity for the same address is adopted,
+ * and the row is linked. Turso only ever stores the link, never the password.
  */
 export async function resetPersonPassword(
   churchId: string,
@@ -333,19 +384,55 @@ export async function resetPersonPassword(
     .from(people)
     .where(and(eq(people.id, personId), eq(people.churchId, churchId)));
   if (!person) throw new Error("That person belongs to another church.");
-  if (!person.workosUserId) {
-    throw new Error(
-      `${person.fullName} has no sign-in account yet. Give them portal access first.`,
-    );
-  }
 
   const typed = (customPassword ?? "").trim();
   const problem = typed ? validatePassword(typed) : null;
   if (problem) throw new Error(problem);
   const password = typed || generateTempPassword();
 
-  const updated = await updateHeadlessWorkosPassword(person.workosUserId, password);
-  if (!updated.ok) throw new Error(updated.error);
+  let workosUserId = (person.workosUserId ?? "").trim();
+  if (!workosUserId) {
+    const found = await findWorkosStaff(person.email);
+    const existing = found.ok ? found.data.data[0] : undefined;
+    if (existing?.id) {
+      const reset = await updateHeadlessWorkosPassword(existing.id, password);
+      if (!reset.ok) throw new Error(reset.error);
+      workosUserId = existing.id;
+    } else {
+      const { firstName, lastName } = splitFullName(person.fullName);
+      const created = await createHeadlessWorkosUser({
+        email: person.email,
+        password,
+        firstName,
+        lastName,
+      });
+      if (!created.ok) throw new Error(created.error);
+      workosUserId = created.data.id;
+    }
+
+    await db
+      .update(people)
+      .set({ workosUserId, status: "active" })
+      .where(eq(people.id, person.id));
+    // The same person may also hold the admin row; pointing it at this identity
+    // keeps the console and the portal agreeing on who is linked.
+    const adminRows = await db
+      .select()
+      .from(churchAdmins)
+      .where(eq(churchAdmins.churchId, churchId));
+    const adminMatch = adminRows.find(
+      (row) => normalizeEmail(row.email) === normalizeEmail(person.email),
+    );
+    if (adminMatch) {
+      await db
+        .update(churchAdmins)
+        .set({ workosUserId, status: "active" })
+        .where(eq(churchAdmins.id, adminMatch.id));
+    }
+  } else {
+    const updated = await updateHeadlessWorkosPassword(workosUserId, password);
+    if (!updated.ok) throw new Error(updated.error);
+  }
 
   await writeAudit({
     action: "update",
