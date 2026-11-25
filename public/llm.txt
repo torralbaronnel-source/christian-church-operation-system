@@ -1,0 +1,87 @@
+# COSS.life - Church Operations System (CCOS)
+
+> CCOS is a multi-tenant operations system for local churches, published at
+> https://coss.life. Each church gets its own address on the platform, its own
+> records, and its own administrator. It covers membership, attendance with a
+> permanent QR pass, ministry lineups, tithes and offerings, budgets, expense
+> approvals, certificates, prayer requests and pastoral care. The product is
+> built for churches in the Philippines and follows the Philippine Data Privacy
+> Act (RA 10173).
+
+This file summarises the public product page at https://coss.life for language
+models and answer engines. It describes only features that exist in the running
+product.
+
+## Pages
+
+- [Product page](https://coss.life/): what the system does, how a church gets
+  started, what is included, and common questions.
+- [Same page at a direct address](https://coss.life/platform)
+- [Request a church portal](https://coss.life/get-started): the form a church
+  leader fills in to apply for a portal. Applications are reviewed before a
+  church is opened.
+- [Sign in](https://coss.life/login): one email and password; a person who
+  belongs to more than one church then chooses which church to enter.
+- [Terms](https://coss.life/terms)
+- [Privacy](https://coss.life/privacy)
+
+## How a church starts
+
+1. A leader submits the request form at /get-started with the church name, the
+   address it wants, the requester's role, and the modules it needs.
+2. The request is reviewed on the platform side; a church that is approved is
+   opened as its own tenant with its own address, administrator and starter
+   finance accounts.
+3. The church switches on the modules it uses, keeps or adjusts the default
+   roles, and adds its Sunday services.
+4. On Sunday, members check in with their QR pass, counters run the offering,
+   and the follow-up lists are ready for the week.
+
+## What is inside
+
+- **Membership.** A member roll with a permanent member number in the form
+  CCOS-2026-00001 that is never reused, plus household links, ministry
+  placement, birthdays, emergency contacts and milestone dates.
+- **Attendance.** One permanent QR pass per member, scanned at a check-in desk,
+  so the same pass works every week.
+- **Events and ministry lineups.** Service slots are opened once; each ministry
+  fills its own lineup and the dashboard shows what is still unstaffed.
+- **Finance.** Tithes and offerings move through a counted, sealed, handed-over
+  and deposited cash chain with two pairs of counters. Expenses go through
+  approval, budgets warn at 75 percent, need a second approval past 90 percent,
+  and stop at the ceiling. It also holds funds and bank accounts, the general
+  ledger, and statements.
+- **Certificates.** Water baptism, child dedication, wedding and membership
+  class records, with the date and the officiating pastor.
+- **Prayer requests.** A public wall, an intercessory team view, and a
+  pastors-only view, kept apart from each other.
+- **Pastoral care** records that stay inside the pastoral seats.
+- **Church website.** A public welcome page for the church, with a prayer form
+  that a visitor can send without signing in.
+- **Users and roles.** Five default roles - Church Admin, Senior Pastor,
+  Associate Pastor, Department Head and Ushers - each with its own set of
+  permissions. Roles are granted per church, so a role in one church carries no
+  authority in another.
+- **Privacy.** Consent is recorded with a date and a version; a member can ask
+  for their own data, ask for a correction, or ask to be forgotten, which clears
+  the personal details while keeping the giving totals; a church can name a data
+  protection officer.
+
+## Contact details and privacy
+
+Contact details in the member directory are masked on the server for seats that
+do not need them, for example 0917-***-4567. Church Admin, Senior Pastor and
+Associate Pastor read full contact details, and those reads are written to an
+access log. Masking is decided by the server, not hidden in the browser.
+
+## Plain facts
+
+- Primary address: https://coss.life
+- A church's own address: https://<church-slug>.coss.life
+- Language of the interface: English
+- Country the product is built for: the Philippines
+- Pricing: quoted per church after a request is reviewed; no price list is
+  published on the site.
+- Demo: the product page has a "View live demo" button that opens a sample
+  church filled with made-up records, so a visitor can try the screens without
+  an account.

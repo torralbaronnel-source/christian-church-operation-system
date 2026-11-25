@@ -1,25 +1,31 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { PlatformLanding } from "@/features/platform-landing/PlatformLanding";
+import { pageDescription, pageTitle, siteUrl, socialImage, socialImageAlt } from "@/lib/seo";
 
-const title = "CCOS — Christian Church Operation System";
-const desc = "A shared, white-label system for church membership, ministry schedules, permanent QR attendance, and church operations.";
-
-/**
+/*
  * The product page at its own address, for a direct link.
  *
  * It is the same component the platform root shows a signed-out visitor, so the
- * marketing page has exactly one implementation and one place to edit.
+ * marketing page has exactly one implementation and one place to edit. Both
+ * addresses point their canonical at the root, because they are one page.
  */
 export const Route = createFileRoute("/platform")({
   head: () => ({
     meta: [
-      { title },
-      { name: "description", content: desc },
-      { property: "og:title", content: title },
-      { property: "og:description", content: desc },
+      { title: pageTitle },
+      { name: "description", content: pageDescription },
+      { property: "og:title", content: pageTitle },
+      { property: "og:description", content: pageDescription },
       { property: "og:type", content: "website" },
+      { property: "og:url", content: `${siteUrl}/` },
+      { property: "og:image", content: socialImage },
+      { property: "og:image:alt", content: socialImageAlt },
       { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: pageTitle },
+      { name: "twitter:description", content: pageDescription },
+      { name: "twitter:image", content: socialImage },
     ],
+    links: [{ rel: "canonical", href: `${siteUrl}/` }],
   }),
   component: PlatformLanding,
 });

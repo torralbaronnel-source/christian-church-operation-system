@@ -1,14 +1,38 @@
-User-agent: Googlebot
-Allow: /
-
-User-agent: Bingbot
-Allow: /
-
-User-agent: Twitterbot
-Allow: /
-
-User-agent: facebookexternalhit
-Allow: /
+# COSS.life - Church Operations System (CCOS)
+# The public product page lives at https://coss.life/ and https://coss.life/platform.
+#
+# The same file is served on every coss.life address, including each church's own
+# subdomain. The public pages below are meant to be indexed; the signed-in app and
+# the API are not, on any address.
 
 User-agent: *
 Allow: /
+Allow: /platform
+Allow: /get-started
+Allow: /login
+Allow: /terms
+Allow: /privacy
+Allow: /brand/
+Allow: /llm.txt
+
+# The church portal itself. Every page behind sign-in shows one church's member,
+# giving and pastoral records, so none of it belongs in a search index.
+Disallow: /members
+Disallow: /membership
+Disallow: /finance
+Disallow: /attendance
+Disallow: /events
+Disallow: /certificates
+Disallow: /ministries
+Disallow: /prayer
+Disallow: /pastoral-care
+Disallow: /discipleship
+Disallow: /users-roles
+Disallow: /access
+Disallow: /settings
+Disallow: /support
+Disallow: /landing-page
+Disallow: /branding
+Disallow: /dev
+Disallow: /api/
+Disallow: /*?section=

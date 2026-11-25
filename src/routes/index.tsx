@@ -3,18 +3,27 @@ import { Users, UserCheck, Church, CalendarDays, Activity } from "lucide-react";
 import { PageHeader } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth-query";
 import { isDemoMode } from "@/lib/demo-church";
+import { useEffect } from "react";
 import { demoDashboardStats } from "@/features/membership/demo-membership";
+import { pageDescription, pageTitle, siteUrl, socialImage, socialImageAlt } from "@/lib/seo";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Dashboard — Church OS" },
-      { name: "description", content: "Overview of members, attendance, ministries and events in your church." },
-      { property: "og:title", content: "Dashboard — Church OS" },
-      { property: "og:description", content: "Overview of members, attendance, ministries and events in your church." },
+      { title: pageTitle },
+      { name: "description", content: pageDescription },
+      { property: "og:title", content: pageTitle },
+      { property: "og:description", content: pageDescription },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
+      { property: "og:url", content: `${siteUrl}/` },
+      { property: "og:image", content: socialImage },
+      { property: "og:image:alt", content: socialImageAlt },
+      { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: pageTitle },
+      { name: "twitter:description", content: pageDescription },
+      { name: "twitter:image", content: socialImage },
     ],
+    links: [{ rel: "canonical", href: `${siteUrl}/` }],
   }),
   component: Dashboard,
 });
@@ -27,6 +36,11 @@ const kpis = [
 ];
 
 function Dashboard() {
+  // The route head describes the product page, because that is what this address
+  // shows a visitor. Once the dashboard is really on screen, the tab should say so.
+  useEffect(() => {
+    document.title = "Dashboard - COSS.life";
+  }, []);
   const auth = useAuth();
   // The demo has no database behind it, so its numbers are counted from the
   // sample roll on this device. Before this, the first screen of the tour showed
