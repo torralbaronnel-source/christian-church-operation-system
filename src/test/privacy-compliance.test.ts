@@ -262,36 +262,40 @@ describe("every privacy endpoint turns a stranger away", () => {
 });
 
 // A platform session carries a platform tier slug rather than a church seat, so it
-// used to fall through to church permissions and the owner saw masked numbers in
-// the churches they own. These lock the answer to the tier itself.
+// used to fall through to church permissions and the operator saw masked numbers in
+// the churches they run. These lock the answer to the tier itself: staff are never
+// masked, and a missing tier is never a promotion.
 describe("what a platform session may see", () => {
   const full: RedactCapabilities = { contacts: true, demographics: true, pastoral: true };
   const nothing: RedactCapabilities = { contacts: false, demographics: false, pastoral: false };
 
-  it("gives the platform owner every tier", () => {
-    expect(platformCapabilities("owner")).toEqual(full);
-  });
+  it.each(["owner", "admin", "moderator"]) (
+    "never masks platform staff (%s)",
+    (tier) => {
+      expect(platformCapabilities(tier)).toEqual(full);
+    },
+  );
 
-  it("accepts the owner however it is written", () => {
+  it("accepts a tier however it is written", () => {
     expect(platformCapabilities(" OWNER ")).toEqual(full);
-  });
-
-  it("keeps platform staff masked: the roll is not theirs to read", () => {
-    expect(platformCapabilities("admin")).toEqual(nothing);
-    expect(platformCapabilities("moderator")).toEqual(nothing);
+    expect(platformCapabilities("Admin")).toEqual(full);
   });
 
   it("sends nothing raw when no tier is given", () => {
     expect(platformCapabilities(null)).toEqual(nothing);
     expect(platformCapabilities("")).toEqual(nothing);
+    expect(platformCapabilities("intern")).toEqual(nothing);
   });
 
-  it("hands the owner a real record, not a masked one", () => {
-    const seen = redactMemberForViewer(
-      { phone: "09751530359", email: "papillajoyful@gmail.com" },
-      platformCapabilities("owner"),
-    );
-    expect(seen.phone).toBe("09751530359");
-    expect(seen.email).toBe("papillajoyful@gmail.com");
-  });
+  it.each(["owner", "admin", "moderator"]) (
+    "hands platform staff (%s) a real record, not a masked one",
+    (tier) => {
+      const seen = redactMemberForViewer(
+        { phone: "09751530359", email: "papillajoyful@gmail.com" },
+        platformCapabilities(tier),
+      );
+      expect(seen.phone).toBe("09751530359");
+      expect(seen.email).toBe("papillajoyful@gmail.com");
+    },
+  );
 });

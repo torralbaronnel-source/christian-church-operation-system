@@ -121,19 +121,23 @@ export function mayReadUnmaskedContacts(roleSlug: string | null | undefined): bo
 }
 
 /**
- * What a platform operator may see in a church's member directory.
+ * What platform staff may see in a church's member directory.
  *
  * A platform session carries a platform role slug (`platform-owner`), which is not
- * one of the church seats above — so an owner who signed in through the console
+ * one of the church seats above — so an operator who signed in through the console
  * and then opened a church portal was shown masked numbers on their own platform.
- * The owner outranks every tenant and holds all three tiers; a platform admin or
- * moderator holds none of them, because they are platform staff rather than that
- * church's pastor, and the roll is not theirs to read.
+ * Platform staff already hold read access to every tenant's records through the
+ * console, so masking them protects nobody and only costs them the one thing they
+ * need: the real number to ring about a broken church. Every tier is unmasked here;
+ * the sharp boundary stays where it belongs, between church seats.
  */
+const unmaskedPlatformRoles = new Set(["owner", "admin", "moderator"]);
+
 export function platformCapabilities(platformRole: string | null | undefined): RedactCapabilities {
-  if ((platformRole ?? "").trim().toLowerCase() === "owner") {
+  if (unmaskedPlatformRoles.has((platformRole ?? "").trim().toLowerCase())) {
     return { contacts: true, demographics: true, pastoral: true };
   }
+  // An unrecognised tier reads nothing raw: a missing field is not a promotion.
   return { contacts: false, demographics: false, pastoral: false };
 }
 
