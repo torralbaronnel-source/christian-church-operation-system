@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { accountProfiles, churchMembers, churches, people } from "@/lib/schema";
 import { requestIdentity } from "@/lib/auth-session.server";
@@ -328,9 +328,12 @@ export async function setDutyStatus(status: string): Promise<AccountResult<Accou
  */
 export async function getAccountPass(): Promise<AccountPass | null> {
   const identity = await requestIdentity();
-  if (!identity.session) throw new Error("Sign in required.");
+  // No church session is not an error worth a red box in the dialog: a platform
+  // operator, or a session still being handed over, simply has no pass to show.
+  if (!identity.session) return null;
   const person = identity.session.person;
-  if (!person.email) return null;
+  const email = person.email?.trim().toLowerCase();
+  if (!email) return null;
   const db = await getDb();
   const rows = await db
     .select({
@@ -341,7 +344,15 @@ export async function getAccountPass(): Promise<AccountPass | null> {
       ministry: churchMembers.ministry,
     })
     .from(churchMembers)
-    .where(and(eq(churchMembers.churchId, person.churchId), eq(churchMembers.email, person.email)))
+    .where(
+      and(
+        eq(churchMembers.churchId, person.churchId),
+        // People type their email with whatever casing they like, and the CRM
+        // record is typed by someone else. Match on the trimmed, lowercased
+        // value so "Pastor@Church.org" still finds "pastor@church.org".
+        sql`lower(trim(${churchMembers.email})) = ${email}`,
+      ),
+    )
     .limit(1);
   const row = rows[0];
   if (!row) return null;
