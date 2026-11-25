@@ -68,9 +68,19 @@ export const permissionMatrixHelp =
 
 /** Prefix that marks a granular permission an administrator created themselves. */
 export const customResourcePrefix = "custom.";
-
 export function isCustomResource(id: string) {
   return id.startsWith(customResourcePrefix) && id.length > customResourcePrefix.length;
+}
+
+/**
+ * True when the permission catalogue still knows this resource.
+ *
+ * A church's stored grants are read back through this: a resource that has since
+ * been retired (the finance team tab, for one) must be skipped, never treated as a
+ * failure, or one dead name would deny a member every other permission they hold.
+ */
+export function isKnownResource(id: string) {
+  return permissionResources.some(r => r.id === id) || isCustomResource(id);
 }
 
 /** Turn a plain-language name into a stored custom resource id, e.g. `custom.weekly-offering-slip`. */

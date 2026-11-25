@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { auditLogs, churches, customPermissions, moduleHeads, people, personRoleAssignments, rolePermissions, roles, userPermissionOverrides } from "@/lib/schema";
-import { grantSchema, overrideSchema, resolveAccess, permissionResources, permissionActions, customResourceId, createResourceSchema, isCustomResource, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
+import { grantSchema, overrideSchema, resolveAccess, permissionResources, permissionActions, customResourceId, createResourceSchema, isCustomResource, isKnownResource, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
 import type { z } from "zod";
 import { churchAllowsAction, type ChurchStatus } from "@/lib/church-directory";
 
@@ -18,7 +18,11 @@ export async function accessWorkspace(churchId: string): Promise<AccessWorkspace
     db.select().from(moduleHeads).where(eq(moduleHeads.churchId, churchId)),
     db.select().from(customPermissions).where(eq(customPermissions.churchId, churchId)),
   ]);
-  return { churchId, roles: roleRows.map(r => ({ id: r.id, slug: r.slug, name: r.name, description: r.description ?? "", grants: grants.filter(g => g.roleId === r.id).map(g => grantSchema.parse(g)) })), resources: customRows.map(r => ({ id: r.id, name: r.name })), people: personRows.map(p => ({ id: p.id, fullName: p.fullName, status: p.status, roleSlug: p.roleSlug, roleId: assignments.find(a => a.personId === p.id)?.roleId ?? null, overrides: overrides.filter(o => o.personId === p.id).map(o => overrideSchema.parse(o)), heads: heads.filter(h => h.personId === p.id).map(h => ({ resource: h.resource, title: h.customTitle, canDelegate: h.canDelegate })) })) };
+  // A stored grant can name a resource that has since been retired from the
+  // catalogue, e.g. the finance team tab that moved into User Management. Such a
+  // grant is dead weight, not a reason to fail: it is dropped here so one retired
+  // name can never deny a member every other permission they still hold.
+  return { churchId, roles: roleRows.map(r => ({ id: r.id, slug: r.slug, name: r.name, description: r.description ?? "", grants: grants.filter(g => g.roleId === r.id && isKnownResource(g.resource)).map(g => grantSchema.parse(g)) })), resources: customRows.map(r => ({ id: r.id, name: r.name })), people: personRows.map(p => ({ id: p.id, fullName: p.fullName, status: p.status, roleSlug: p.roleSlug, roleId: assignments.find(a => a.personId === p.id)?.roleId ?? null, overrides: overrides.filter(o => o.personId === p.id && isKnownResource(o.resource)).map(o => overrideSchema.parse(o)), heads: heads.filter(h => h.personId === p.id).map(h => ({ resource: h.resource, title: h.customTitle, canDelegate: h.canDelegate })) })) };
 }
 function audit(actor: string, churchId: string, entityId: string, summary: string, before: unknown, after: unknown) {
   return { id: crypto.randomUUID(), actor, action: "update", entity: "permissions", entityId, churchId, summary, beforeJson: JSON.stringify(before), afterJson: JSON.stringify(after) };
