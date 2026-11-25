@@ -20,6 +20,10 @@ function Login() {
   const { church: slug } = Route.useSearch(); const navigate = useNavigate(); const cache = useQueryClient();
   const [churchInput, setChurchInput] = useState(""); const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [visible, setVisible] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
   const { data: church, isPending, error: brandError } = useQuery({ ...churchBrandQuery(slug ?? ""), enabled: Boolean(slug) });
+  // The lookup fails for two very different reasons, and pointing someone at
+  // their church address while the network is down sends them hunting for a
+  // problem they do not have. Only a real "no such church" says so.
+  const lookupProblem = brandError ? churchLookupProblem(brandError) : "";
   const { data: domainChurch } = useQuery({ queryKey: ["domain-church"], queryFn: () => authRequest<ChurchBrand | null>("domain"), enabled: !slug, retry: false });
   // A church resolved from the visitor's own domain stays locked to it: the URL
   // is not rewritten with the slug and there is no way to switch church.
@@ -42,7 +46,7 @@ function Login() {
       <form onSubmit={submit} className="mt-8 space-y-5">
         {!activeChurch && <div><label htmlFor="church-slug" className="text-xs font-medium">Church address</label><Input id="church-slug" value={churchInput} onChange={e => setChurchInput(e.target.value)} placeholder="your-church" autoComplete="organization" required className="mt-2 h-11" /></div>}
         {slug && isPending && <p className="text-xs text-muted-foreground">Finding your church…</p>}
-        {brandError && <p role="alert" className="text-xs text-destructive">Church not found. Check your church address.</p>}
+        {lookupProblem && <p role="alert" className="text-xs text-destructive">{lookupProblem}</p>}
         {activeChurch && <><div><label htmlFor="login-email" className="text-xs font-medium">Email address</label><Input id="login-email" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" required className="mt-2 h-11" /></div><div><label htmlFor="login-password" className="text-xs font-medium">Password</label><div className="relative mt-2"><Input id="login-password" type={visible ? "text" : "password"} value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required className="h-11 pr-11" /><Button type="button" variant="ghost" size="icon" onClick={() => setVisible(v => !v)} aria-label={visible ? "Hide password" : "Show password"} title={visible ? "Hide password" : "Show password"} className="absolute right-1 top-1 h-9 w-9">{visible ? <EyeOff /> : <Eye />}</Button></div></div></>}
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
         <Button type="submit" disabled={busy || Boolean(slug && isPending)} className="h-11 w-full">{busy ? <LoaderCircle className="animate-spin" /> : null}{activeChurch ? "Sign in" : "Continue"}<ArrowRight className="ml-auto h-4 w-4" /></Button>
@@ -59,4 +63,11 @@ function Login() {
     </footer>
     <CookiePreferences {...cookies.props} />
   </main>;
+}
+
+/** The sentence to show when a church's details cannot be loaded. */
+function churchLookupProblem(error: Error): string {
+  return /church not found/i.test(error.message)
+    ? "Church not found. Check your church address."
+    : error.message;
 }
