@@ -23,6 +23,21 @@ platformIdentitiesApi.post("/list", async (c) => {
   return c.json(await listIdentities(input));
 });
 
+/** The Global Registry: every person, every church holding them, and their card. */
+platformIdentitiesApi.post("/people", async (c) => {
+  await requireDevAccess();
+  const input = ((await readBody(c)) ?? {}) as { query?: string; filter?: string };
+  const { readGlobalRegistry } = await import("@/features/membership/global-registry.server");
+  return c.json(await readGlobalRegistry(input));
+});
+
+/** The numbers more than one person holds, so the office can look at them. */
+platformIdentitiesApi.post("/numbers", async (c) => {
+  await requireDevAccess();
+  const { reportSharedNumbers } = await import("@/features/membership/global-registry.server");
+  return c.json(await reportSharedNumbers());
+});
+
 platformIdentitiesApi.post("/detail", async (c) => {
   await requireDevAccess();
   const { identityId } = ((await readBody(c)) ?? {}) as { identityId?: string };
@@ -31,6 +46,30 @@ platformIdentitiesApi.post("/detail", async (c) => {
   const detail = await identityDetail(identityId.trim());
   if (!detail) return c.json({ error: "That identity is not on file." }, 404);
   return c.json(detail);
+});
+
+/** Create a card for a person from the registry, so the office need not hunt. */
+platformIdentitiesApi.post("/pass/issue", async (c) => {
+  const body = ((await readBody(c)) ?? {}) as { memberId?: string };
+  if (!body.memberId?.trim()) return c.json({ error: "Choose the person." }, 400);
+  await requireDevAccess("write");
+  const { issueMemberQr } = await import("@/features/membership/member-identity.server");
+  const issued = await issueMemberQr(body.memberId.trim());
+  if (!issued) return c.json({ ok: false, error: "That member is not on file." }, 404);
+  return c.json({ ok: true, ...issued });
+});
+
+/** Void a card from the registry, so a lost pass need not wait for the church. */
+platformIdentitiesApi.post("/pass/revoke", async (c) => {
+  await requireDevAccess("write");
+  const body = ((await readBody(c)) ?? {}) as { tokenId?: string; reason?: string };
+  if (!body.tokenId?.trim()) return c.json({ error: "Choose the card to void." }, 400);
+  const { revokeMemberQr } = await import("@/features/membership/member-identity.server");
+  const result = await revokeMemberQr(
+    body.tokenId.trim(),
+    (body.reason ?? "Voided from the global registry.").trim(),
+  );
+  return c.json(result, result.ok ? 200 : 409);
 });
 
 // Joining two identities that are one person, and undoing it. A write, so it

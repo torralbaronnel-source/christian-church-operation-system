@@ -468,7 +468,9 @@ describe("the scan trail", () => {
   it("records an invented code as unknown, naming no credential", async () => {
     const invented = qrPayloadFor("z".repeat(32));
     const scan = await resolveMemberScan(invented, CHURCHES[0]!.id);
-    expect(scan.kind).toBe("revoked");
+    // The code nobody ever issued is unknown, not revoked: the test's own title
+    // said so while it asserted the old, wrong answer.
+    expect(scan.kind).toBe("unknown");
 
     const row = await client.execute({
       sql: `SELECT credential_id, reason_code FROM qr_scan_logs ORDER BY scanned_at DESC LIMIT 1`,
@@ -496,6 +498,30 @@ describe("the four answers", () => {
       scanOutcome({ tokenUsable: true, identityFound: true, membershipFound: true, churchName: "Hope" })
         .kind,
     ).toBe("matched");
+  });
+
+  // A code this registry never issued is not a withdrawn one. Reporting it as
+  // revoked sent the usher to the office for a card that never existed, and the
+  // live scan log recorded "unknown_token" under the outcome "revoked".
+  it("calls a code nobody issued unknown, and keeps revoked for a withdrawn pass", () => {
+    expect(
+      scanOutcome({
+        tokenUsable: false,
+        credentialKnown: false,
+        identityFound: false,
+        membershipFound: false,
+        churchName: "Hope",
+      }).kind,
+    ).toBe("unknown");
+    expect(
+      scanOutcome({
+        tokenUsable: false,
+        credentialKnown: true,
+        identityFound: false,
+        membershipFound: false,
+        churchName: "Hope",
+      }).kind,
+    ).toBe("revoked");
   });
 });
 

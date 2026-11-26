@@ -94,12 +94,24 @@ export function notAMemberMessage(churchName: string): string {
  * the four outcomes are provable without a database.
  */
 export function scanOutcome(input: {
+  /** The credential exists and its status allows it to be used. */
   tokenUsable: boolean;
+  /**
+   * Did this registry ever hold this code? A pass that was stored and then
+   * withdrawn is revoked; a code nobody ever issued was never ours, and calling
+   * it "revoked" sends the usher to the office for a card that never existed.
+   * Omitted means counted as known, which keeps older callers honest.
+   */
+  credentialKnown?: boolean;
   identityFound: boolean;
   membershipFound: boolean;
   churchName: string;
 }): ScanOutcome {
-  if (!input.tokenUsable) return { kind: "revoked", message: revokedScanMessage };
+  if (!input.tokenUsable) {
+    return input.credentialKnown === false
+      ? { kind: "unknown", message: unknownScanMessage }
+      : { kind: "revoked", message: revokedScanMessage };
+  }
   if (!input.identityFound) return { kind: "unknown", message: unknownScanMessage };
   if (!input.membershipFound) {
     return { kind: "not_a_member", message: notAMemberMessage(input.churchName) };

@@ -268,8 +268,19 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
               `${result.data.memberName} is present — ${attendanceMethodLabels[result.data.method]} at ${formatCheckinTime(result.data.checkedInAt)}.`,
           }
         : { ok: false, error: result.error };
-    } catch {
-      landing = { ok: false, error: "Could not record the check-in. Check the connection and try again." };
+    } catch (thrown) {
+      // The call's own sentence, not a guess. `apiRequest` already says exactly
+      // what went wrong - "Sign in required.", "Permission denied.", "That
+      // endpoint no longer exists on the API.", the API being down - and the
+      // old `catch {}` threw all of it away, so every failure read "Check the
+      // connection" whether or not the connection was ever the problem.
+      landing = {
+        ok: false,
+        error:
+          thrown instanceof Error && thrown.message.trim()
+            ? thrown.message
+            : "Could not record the check-in. Check the connection and try again.",
+      };
     } finally {
       // The popup must never stay stuck on "Marking…": the busy flag is always
       // released, whether the call succeeded, was refused, or threw.
@@ -391,8 +402,15 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
         return;
       }
       openPending(ref ?? memberNo, "qr-scan");
-    } catch {
-      setError("Could not look that member up. Check the connection and scan again.");
+    } catch (thrown) {
+      // Same rule as the check-in: the lookup's own sentence travels through.
+      // "Sign in required." is a real answer an usher can act on; "check the
+      // connection" is not.
+      setError(
+        thrown instanceof Error && thrown.message.trim()
+          ? thrown.message
+          : "Could not look that member up. Check the connection and scan again.",
+      );
     } finally {
       setResolving(false);
     }

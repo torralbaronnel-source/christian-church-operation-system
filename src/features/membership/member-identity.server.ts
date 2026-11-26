@@ -276,6 +276,7 @@ export async function resolveMemberScan(
     });
     return scanOutcome({
       tokenUsable: false,
+      credentialKnown: Boolean(credential),
       identityFound: false,
       membershipFound: false,
       churchName,

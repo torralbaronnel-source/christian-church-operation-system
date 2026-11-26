@@ -13,7 +13,6 @@ export const devSections = [
   "churches",
   "organization",
   "registry",
-  "identities",
   "admins",
   "people",
   "tickets",
@@ -56,8 +55,7 @@ export const sectionTitles: Record<DevSection, string> = {
   requests: "Portal Requests",
   churches: "Churches",
   organization: "Organization",
-  registry: "Central Membership Registry",
-  identities: "Identity Registry",
+  registry: "Global Registry",
   admins: "Admins",
   people: "People Desk",
   tickets: "Support tickets",
@@ -76,9 +74,7 @@ export const sectionBlurbs: Record<DevSection, string> = {
   organization:
     "Group churches into districts and regions, record mother and daughter churches, and narrow a staff member's reach to one place — grouping only, never a church's records.",
   registry:
-    "One person, one record — the central membership registry shows every church a person belongs to without copying them.",
-  identities:
-    "Every person the platform has registered, and whether the card in their hand still works — the list no single church may see, because one person can belong to several.",
+    "One person, one row — every church that holds them, whether the card in their hand still works, and the numbers two churches happen to share. Cards are created and voided here, so the office never hunts through a member record.",
   admins: "Who was provisioned for each church. Credentials live in WorkOS, never in Turso.",
   people: "Admins, pastors, staff and volunteers across every church — roles and status only.",
   tickets: "Every ticket raised by a church, with public replies and internal staff notes.",
