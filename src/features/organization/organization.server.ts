@@ -7,8 +7,10 @@ import {
   churches,
   districts,
   organizationalMemberships,
+  organizationalPolicies,
   organizations,
   platformUsers,
+  policyVersions,
   regions,
 } from "@/lib/schema";
 import { writeAudit } from "@/features/audit-log/audit.server";
@@ -24,6 +26,14 @@ import {
   normalizeOrgSlug,
   orgScopeVerdict,
   orgSlugVerdict,
+  isPolicyKey,
+  isPolicyState,
+  policyEditable,
+  policyKeyDescriptions,
+  policyKeyLabels,
+  policyKeys,
+  policyStateLabels,
+  resolvePolicy,
   relationshipTypeLabels,
   relationshipVerdict,
   type ChurchPlacement,
@@ -1230,4 +1240,263 @@ export async function grantDelegatedSeat(input: {
   });
   if (!saved.ok) return saved;
   return { ok: true, id: saved.id, placeName: coverage.placeName };
+}
+
+// ---------------------------------------------------------------------------
+// Policies: the rules an organization sets for its units (phase 6).
+// ---------------------------------------------------------------------------
+
+/** One policy as it binds a unit right now. */
+export type ResolvedPolicy = {
+  key: string;
+  label: string;
+  description: string;
+  /** What the organization itself declared, or null when it declared nothing. */
+  parentState: string | null;
+  /** The unit's own choice, or null when the unit declared nothing. */
+  localState: string | null;
+  effective: string;
+  effectiveLabel: string;
+  decidedBy: string;
+  overruled: boolean;
+  note: string;
+};
+
+export type PolicyHistoryEntry = {
+  id: string;
+  policyKey: string;
+  policyLabel: string;
+  fromState: string | null;
+  toState: string;
+  actor: string | null;
+  at: string;
+};
+
+/**
+ * The rules binding one unit, plus what the organization has declared.
+ *
+ * The organization's own row and the unit's row are read in one query and
+ * combined by `resolvePolicy`; nothing is written by reading. `churchId` null
+ * asks for the organization's own rules only.
+ */
+export async function listPolicies(input: {
+  organizationId: string;
+  churchId?: string | null;
+}): Promise<{
+  governance: string;
+  editable: boolean;
+  editableReason: string | null;
+  policies: ResolvedPolicy[];
+}> {
+  const db = await getDb();
+
+  const orgRow = await db
+    .select({ governance: organizations.governance })
+    .from(organizations)
+    .where(eq(organizations.id, input.organizationId))
+    .limit(1);
+  const governance = orgRow[0]?.governance ?? "centralized";
+
+  const churchId = input.churchId ?? null;
+  const rows = await db
+    .select({
+      policyKey: organizationalPolicies.policyKey,
+      state: organizationalPolicies.state,
+      churchId: organizationalPolicies.churchId,
+    })
+    .from(organizationalPolicies)
+    .where(
+      and(
+        eq(organizationalPolicies.organizationId, input.organizationId),
+        // The organization's own rule has no church, so it is always brought
+        // back; the unit's own row only when one was asked for.
+        churchId
+          ? or(
+              sql`${organizationalPolicies.churchId} is null`,
+              eq(organizationalPolicies.churchId, churchId),
+            )
+          : undefined,
+      ),
+    );
+
+  const parentByKey = new Map<string, string>();
+  const localByKey = new Map<string, string>();
+  for (const row of rows) {
+    if (row.churchId === null) parentByKey.set(row.policyKey, row.state);
+    else if (churchId && row.churchId === churchId) localByKey.set(row.policyKey, row.state);
+  }
+
+  const editable = policyEditable(governance);
+  const policies: ResolvedPolicy[] = policyKeys.map((key) => {
+    const resolution = resolvePolicy({
+      governance,
+      parent: parentByKey.get(key) ?? null,
+      local: localByKey.get(key) ?? null,
+    });
+    return {
+      key,
+      label: policyKeyLabels[key],
+      description: policyKeyDescriptions[key],
+      parentState: parentByKey.get(key) ?? null,
+      localState: localByKey.get(key) ?? null,
+      effective: resolution.effective,
+      effectiveLabel: policyStateLabels[resolution.effective],
+      decidedBy: resolution.decidedBy,
+      overruled: resolution.overruled,
+      note: resolution.note,
+    };
+  });
+
+  return {
+    governance,
+    editable: editable.ok,
+    editableReason: editable.ok ? null : editable.reason,
+    policies,
+  };
+}
+
+/**
+ * Set one rule, for the organization or for a unit, and record the change.
+ *
+ * Two things are refused, both before anything is written: a state the engine
+ * does not recognise, and a unit trying to set its own rule under a governance
+ * model that makes units inherit. A change is never silent: the row is upserted
+ * and `policy_versions` gets the before and after in the same call.
+ */
+export async function savePolicy(input: {
+  organizationId: string;
+  churchId?: string | null;
+  policyKey: string;
+  state: string;
+  note?: string | null;
+  actor?: string;
+}): Promise<
+  { ok: true; key: string; fromState: string | null; toState: string } | { ok: false; reason: string }
+> {
+  if (!isPolicyKey(input.policyKey)) return { ok: false, reason: "That is not a policy this platform keeps." };
+  if (!isPolicyState(input.state)) {
+    return { ok: false, reason: "Choose inherited, customized or restricted." };
+  }
+
+  const db = await getDb();
+  const churchId = input.churchId ?? null;
+
+  const orgRow = await db
+    .select({ governance: organizations.governance })
+    .from(organizations)
+    .where(eq(organizations.id, input.organizationId))
+    .limit(1);
+  if (!orgRow[0]) return { ok: false, reason: "That organization was not found." };
+
+  if (churchId) {
+    // A unit may only be given a rule while it actually belongs to this
+    // organization; otherwise the row would bind a church that is elsewhere.
+    const member = await db
+      .select({ id: churches.id })
+      .from(churches)
+      .where(and(eq(churches.id, churchId), eq(churches.organizationId, input.organizationId)))
+      .limit(1);
+    if (!member[0]) {
+      return { ok: false, reason: "That church does not belong to this organization." };
+    }
+    const editable = policyEditable(orgRow[0].governance);
+    if (!editable.ok) return editable;
+  }
+
+  const existing = await db
+    .select({ id: organizationalPolicies.id, state: organizationalPolicies.state })
+    .from(organizationalPolicies)
+    .where(
+      and(
+        eq(organizationalPolicies.organizationId, input.organizationId),
+        eq(organizationalPolicies.policyKey, input.policyKey),
+        churchId
+          ? eq(organizationalPolicies.churchId, churchId)
+          : sql`${organizationalPolicies.churchId} is null`,
+      ),
+    )
+    .limit(1);
+
+  const before = existing[0] ?? null;
+  if (before && before.state === input.state) {
+    // Nothing to write; saying so is better than pretending a change happened.
+    return { ok: false, reason: "That rule is already set to this." };
+  }
+
+  const stamp = new Date().toISOString();
+  if (before) {
+    await db
+      .update(organizationalPolicies)
+      .set({ state: input.state, decidedBy: input.actor ?? null, updatedAt: stamp })
+      .where(eq(organizationalPolicies.id, before.id));
+  } else {
+    await db.insert(organizationalPolicies).values({
+      id: `pol_${crypto.randomUUID()}`,
+      organizationId: input.organizationId,
+      churchId,
+      policyKey: input.policyKey,
+      state: input.state,
+      decidedBy: input.actor ?? null,
+      createdAt: stamp,
+      updatedAt: stamp,
+    });
+  }
+
+  await db.insert(policyVersions).values({
+    id: `pvr_${crypto.randomUUID()}`,
+    organizationId: input.organizationId,
+    churchId,
+    policyKey: input.policyKey,
+    fromState: before?.state ?? null,
+    toState: input.state,
+    actor: input.actor ?? null,
+    note: input.note ?? null,
+    createdAt: stamp,
+  });
+
+  await writeAudit({
+    action: before ? "update" : "create",
+    entity: "organizational_policies",
+    entityId: input.organizationId,
+    summary: `Policy ${policyKeyLabels[input.policyKey]} set to ${input.state} for ${
+      churchId ? "a unit" : "the organization"
+    }.`,
+    before: before ? { state: before.state } : undefined,
+    after: { state: input.state, churchId: churchId ?? "" },
+    ...(input.actor ? { actor: input.actor } : {}),
+  });
+
+  return { ok: true, key: input.policyKey, fromState: before?.state ?? null, toState: input.state };
+}
+
+/** Every recorded change to one organization's policies, newest first. */
+export async function listPolicyHistory(input: {
+  organizationId: string;
+  churchId?: string | null;
+}): Promise<PolicyHistoryEntry[]> {
+  const db = await getDb();
+  const churchId = input.churchId ?? null;
+  const rows = await db
+    .select()
+    .from(policyVersions)
+    .where(
+      churchId
+        ? and(
+            eq(policyVersions.organizationId, input.organizationId),
+            eq(policyVersions.churchId, churchId),
+          )
+        : eq(policyVersions.organizationId, input.organizationId),
+    )
+    .orderBy(desc(policyVersions.createdAt))
+    .limit(50);
+
+  return rows.map((row) => ({
+    id: row.id,
+    policyKey: row.policyKey,
+    policyLabel: isPolicyKey(row.policyKey) ? policyKeyLabels[row.policyKey] : row.policyKey,
+    fromState: row.fromState,
+    toState: row.toState,
+    actor: row.actor,
+    at: row.createdAt,
+  }));
 }

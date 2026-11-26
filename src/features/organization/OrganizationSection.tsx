@@ -49,6 +49,11 @@ import {
   orgSlugVerdict,
   parseChurchImport,
   placeStatusLabels,
+  policyKeyLabels,
+  policyKeyDescriptions,
+  policyKeys,
+  policyStateLabels,
+  policyStates,
   relationshipTypeLabels,
   seatPlaceLabel,
   type ChurchRelationshipType,
@@ -57,6 +62,7 @@ import {
   type ImportRow,
   type OrgLevel,
   type PlaceStatus,
+  type PolicyState,
 } from "./organization-directory";
 import type {
   ChurchRelationshipView,
@@ -79,6 +85,7 @@ import {
   importChurchesFn,
   loadHierarchyFn,
   loadOrganizationsFn,
+  loadPoliciesFn,
   loadPlaceHistoryFn,
   loadReachFn,
   loadRelationshipsFn,
@@ -87,11 +94,13 @@ import {
   placeChurchFn,
   registerChurchInDistrictFn,
   revokeSeatFn,
+  savePolicyFn,
   saveSeatFn,
   setHeadquartersFn,
   setPlaceStatusFn,
   type HierarchyPayload,
   type OrganizationView,
+  type PoliciesPayload,
 } from "./organization.functions";
 
 // Console → Organization, drawn as a directory rather than a set of forms.
@@ -664,6 +673,12 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
         }
         onSetHeadquarters={(input) =>
           run(() => setHeadquartersFn(input), "Mother church recorded.")
+        }
+        onSavePolicy={(input) =>
+          run(
+            () => savePolicyFn(input),
+            `${policyKeyLabels[input.policyKey as keyof typeof policyKeyLabels] ?? input.policyKey} set to ${policyStateLabels[input.state].toLowerCase()}.`,
+          )
         }
       />
 
@@ -2368,6 +2383,7 @@ function OrganizationsPanel({
   onCreate,
   onLinkChurch,
   onSetHeadquarters,
+  onSavePolicy,
 }: {
   organizations: OrganizationView[];
   churches: HierarchyPayload["churches"];
@@ -2378,6 +2394,12 @@ function OrganizationsPanel({
   onCreate: (input: { name: string; slug: string; governance: GovernanceModel }) => Promise<void>;
   onLinkChurch: (input: { churchId: string; organizationId: string | null }) => Promise<void>;
   onSetHeadquarters: (input: { organizationId: string; churchId: string | null }) => Promise<void>;
+  onSavePolicy: (input: {
+    organizationId: string;
+    churchId: string | null;
+    policyKey: string;
+    state: PolicyState;
+  }) => Promise<void>;
 }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -2513,6 +2535,15 @@ function OrganizationsPanel({
               </p>
             </div>
           )}
+
+          <PolicyPanel
+            organizationId={open.id}
+            governance={open.governance}
+            churches={churches}
+            canWrite={canWrite}
+            busy={busy}
+            onSave={(input) => onSavePolicy(input)}
+          />
         </div>
       </section>
     );
@@ -2645,5 +2676,164 @@ function OrganizationsPanel({
         )}
       </div>
     </section>
+  );
+}
+
+/**
+ * The policy engine.
+ *
+ * Seven rules, each with three possible states, and the answer for a unit is
+ * *resolved* rather than stored: the organization's own choice and the unit's
+ * choice are read together, and `resolvePolicy` says which one actually binds.
+ * That is why this panel shows both columns -- a leader needs to see that their
+ * unit inherits a rule, not just what the rule says.
+ *
+ * Nothing here changes what a church can do today. The tables start empty, and
+ * an unset rule reads as "neither side has set a rule for this".
+ */
+function PolicyPanel({
+  organizationId,
+  governance,
+  churches,
+  canWrite,
+  busy,
+  onSave,
+}: {
+  organizationId: string;
+  governance: string;
+  churches: HierarchyPayload["churches"];
+  canWrite: boolean;
+  busy: boolean;
+  onSave: (input: {
+    organizationId: string;
+    churchId: string | null;
+    policyKey: string;
+    state: PolicyState;
+  }) => Promise<void>;
+}) {
+  const [unitId, setUnitId] = useState<string | null>(null);
+  const [payload, setPayload] = useState<PoliciesPayload | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setError("");
+    loadPoliciesFn({ organizationId, churchId: unitId })
+      .then((next) => {
+        if (live) setPayload(next);
+      })
+      .catch((failure: unknown) => {
+        if (live) setError(failure instanceof Error ? failure.message : "Could not read the rules.");
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [organizationId, unitId]);
+
+  /** Re-read after a write without rebuilding the whole page. */
+  async function save(policyKey: string, state: PolicyState) {
+    await onSave({ organizationId, churchId: unitId, policyKey, state });
+    try {
+      setPayload(await loadPoliciesFn({ organizationId, churchId: unitId }));
+    } catch {
+      /* the reload above already reports a real failure */
+    }
+  }
+
+  const owned = churches.filter((church) => church.organizationId === organizationId);
+  const unit = unitId ? owned.find((church) => church.churchId === unitId) ?? null : null;
+
+  return (
+    <div className="rounded-md border border-border p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] font-medium">Policy</p>
+        <select
+          aria-label="Policy applies to"
+          className="h-7 rounded border border-border bg-background px-2 text-[11px]"
+          value={unitId ?? ""}
+          onChange={(event) => setUnitId(event.target.value || null)}
+        >
+          <option value="">The whole organization</option>
+          {owned.map((church) => (
+            <option key={church.churchId} value={church.churchId}>
+              {church.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {error !== "" && <p className="mb-2 text-[10px] text-rose-600">{error}</p>}
+      {loading && payload === null && (
+        <p className="text-[11px] text-muted-foreground">Reading the rules…</p>
+      )}
+
+      {payload && payload.editable === false && unitId && (
+        <p className="mb-2 rounded border border-border bg-muted/40 px-2 py-1.5 text-[10px] text-muted-foreground">
+          {payload.editableReason}
+        </p>
+      )}
+
+      {payload && (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] border-collapse text-[11px]">
+            <thead>
+              <tr className="border-b border-border text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+                <th className="py-1.5 pr-2 font-medium">Rule</th>
+                <th className="py-1.5 pr-2 font-medium">Organization</th>
+                <th className="py-1.5 pr-2 font-medium">{unit ? unit.name : "In force now"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payload.policies.map((policy) => {
+                const state = policy.localState ?? policy.parentState;
+                const canEditHere = canWrite && (unitId === null || payload.editable);
+                return (
+                  <tr key={policy.key} className="border-b border-border/60 align-top">
+                    <td className="py-1.5 pr-2">
+                      <p className="font-medium">{policy.label}</p>
+                      <p className="text-[10px] text-muted-foreground">{policy.description}</p>
+                    </td>
+                    <td className="py-1.5 pr-2 text-muted-foreground">
+                      {policy.parentState
+                        ? policy.parentState.charAt(0).toUpperCase() + policy.parentState.slice(1)
+                        : "Not set"}
+                    </td>
+                    <td className="py-1.5 pr-2">
+                      {canEditHere ? (
+                        <select
+                          aria-label={`Rule for ${policy.label}`}
+                          className="h-7 rounded border border-border bg-background px-2 text-[11px]"
+                          value={state ?? "inherited"}
+                          disabled={busy}
+                          onChange={(event) => void save(policy.key, event.target.value as PolicyState)}
+                        >
+                          {policyStates.map((value) => (
+                            <option key={value} value={value}>
+                              {policyStateLabels[value]}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="font-medium">{policy.effectiveLabel}</span>
+                      )}
+                      <p
+                        className={policy.overruled ? "text-[10px] text-rose-600" : "text-[10px] text-muted-foreground"}
+                      >
+                        {policy.note}
+                      </p>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }

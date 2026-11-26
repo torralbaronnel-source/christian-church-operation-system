@@ -1777,6 +1777,59 @@ export const memberAffiliations = sqliteTable(
 );
 
 export type MemberAffiliationRow = typeof memberAffiliations.$inferSelect;
+
+// Governance policies (governance architecture, phase 6).
+//
+// `churchId` empty means the row is the organization's own rule for every unit
+// beneath it; a row with `churchId` set is that unit's own choice. The answer a
+// unit actually lives under is resolved at read time by `resolvePolicy`, never
+// stored, so a change to the governance model cannot leave a stale answer.
+export const organizationalPolicies = sqliteTable(
+  "organizational_policies",
+  {
+    id: text("id").primaryKey(), // pol_<uuid>
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    churchId: text("church_id").references(() => churches.id, { onDelete: "cascade" }),
+    policyKey: text("policy_key").notNull(),
+    state: text("state").notNull().default("inherited"), // inherited | customized | restricted
+    decidedBy: text("decided_by"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("organizational_policies_org_idx").on(table.organizationId, table.policyKey),
+    uniqueIndex("organizational_policies_church_idx").on(table.churchId, table.policyKey),
+    index("organizational_policies_key_idx").on(table.organizationId, table.policyKey, table.state),
+  ],
+);
+
+/** Every change to a policy, so none of them is silent. */
+export const policyVersions = sqliteTable(
+  "policy_versions",
+  {
+    id: text("id").primaryKey(), // pvr_<uuid>
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    churchId: text("church_id").references(() => churches.id, { onDelete: "cascade" }),
+    policyKey: text("policy_key").notNull(),
+    fromState: text("from_state"), // null = there was no rule before this
+    toState: text("to_state").notNull(),
+    actor: text("actor"),
+    note: text("note"),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (table) => [
+    index("policy_versions_org_idx").on(table.organizationId, table.createdAt),
+    index("policy_versions_church_idx").on(table.churchId, table.createdAt),
+  ],
+);
+
+export type OrganizationalPolicyRow = typeof organizationalPolicies.$inferSelect;
+export type PolicyVersionRow = typeof policyVersions.$inferSelect;
 export type NotificationJobRow = typeof notificationJobs.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;
 export type JobRunRow = typeof jobRuns.$inferSelect;

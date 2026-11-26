@@ -1,13 +1,14 @@
 import { apiRequest } from "@/lib/api-client";
 import { createChurchFn } from "@/lib/churches.functions";
 import { normalizeSlug } from "@/lib/church-directory";
-import type { ChurchRelationshipType, OrgLevel, PlaceStatus } from "./organization-directory";
+import type { ChurchRelationshipType, GovernanceModel, OrgLevel, PlaceStatus } from "./organization-directory";
 import type {
   ChurchPlacementRow,
   ChurchRelationshipView,
   OrganizationalSeatView,
   PlaceHistoryEntry,
   PlaceStatusResult,
+  PolicyHistoryEntry,
   RegionWithDistricts,
   StaffReach,
 } from "./organization.server";
@@ -279,3 +280,59 @@ export const delegateSeatFn = (input: {
     "/api/platform/organization/delegation",
     { method: "POST", body: input },
   );
+
+// ---------------------------------------------------------------------------
+// Policies: the rules an organization sets for the units beneath it.
+// ---------------------------------------------------------------------------
+
+export type ResolvedPolicyView = {
+  key: string;
+  label: string;
+  description: string;
+  parentState: string | null;
+  localState: string | null;
+  effective: string;
+  effectiveLabel: string;
+  decidedBy: string;
+  overruled: boolean;
+  note: string;
+};
+
+export type PoliciesPayload = {
+  governance: string;
+  editable: boolean;
+  editableReason: string | null;
+  policies: ResolvedPolicyView[];
+};
+
+/** How each rule binds one unit right now, resolved by the server. */
+export const loadPoliciesFn = (input: {
+  organizationId: string;
+  churchId?: string | null;
+}) =>
+  apiRequest<PoliciesPayload>("/api/platform/organization/policies", {
+    method: "POST",
+    body: input,
+  });
+
+/** Set one rule. The change is versioned and audited by the server. */
+export const savePolicyFn = (input: {
+  organizationId: string;
+  churchId?: string | null;
+  policyKey: string;
+  state: string;
+  note?: string | null;
+}) =>
+  apiRequest<{ ok: true; key: string; fromState: string | null; toState: string }>(
+    "/api/platform/organization/policy/save",
+    { method: "POST", body: input },
+  );
+
+export const loadPolicyHistoryFn = (input: {
+  organizationId: string;
+  churchId?: string | null;
+}) =>
+  apiRequest<PolicyHistoryEntry[]>("/api/platform/organization/policy/history", {
+    method: "POST",
+    body: input,
+  });

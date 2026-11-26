@@ -359,6 +359,71 @@ platformOrganizationApi.post("/reach", async (c) => {
   return c.json(await staffReach(staff.id));
 });
 
+/** POST /api/platform/organization/policies — how the rules bind one unit right now. */
+platformOrganizationApi.post("/policies", async (c) => {
+  await requireDevAccess("read");
+  const data = z
+    .object({
+      organizationId: z.string().trim().min(1, "Choose the organization."),
+      churchId: z.string().trim().min(1).nullable().optional(),
+    })
+    .parse(await readBody(c));
+  const { listPolicies } = await import("@/features/organization/organization.server");
+  return c.json(
+    await listPolicies({
+      organizationId: data.organizationId,
+      churchId: data.churchId ?? null,
+    }),
+  );
+});
+
+/**
+ * POST /api/platform/organization/policy/save — set one rule and record it.
+ *
+ * `write` access, because this decides what a whole network of churches may do.
+ */
+platformOrganizationApi.post("/policy/save", async (c) => {
+  const staff = await requireDevAccess("write");
+  const data = z
+    .object({
+      organizationId: z.string().trim().min(1, "Choose the organization."),
+      churchId: z.string().trim().min(1).nullable().optional(),
+      policyKey: z.string().trim().min(1, "Choose the policy."),
+      state: z.string().trim().min(1, "Choose inherited, customized or restricted."),
+      note: z.string().trim().max(500).nullable().optional(),
+    })
+    .parse(await readBody(c));
+  const { savePolicy } = await import("@/features/organization/organization.server");
+  const result = await savePolicy({
+    organizationId: data.organizationId,
+    churchId: data.churchId ?? null,
+    policyKey: data.policyKey,
+    state: data.state,
+    note: data.note ?? null,
+    actor: staff.email,
+  });
+  if (!result.ok) return c.json({ error: result.reason }, 409);
+  return c.json(result);
+});
+
+/** POST /api/platform/organization/policy/history — every recorded change. */
+platformOrganizationApi.post("/policy/history", async (c) => {
+  await requireDevAccess("read");
+  const data = z
+    .object({
+      organizationId: z.string().trim().min(1, "Choose the organization."),
+      churchId: z.string().trim().min(1).nullable().optional(),
+    })
+    .parse(await readBody(c));
+  const { listPolicyHistory } = await import("@/features/organization/organization.server");
+  return c.json(
+    await listPolicyHistory({
+      organizationId: data.organizationId,
+      churchId: data.churchId ?? null,
+    }),
+  );
+});
+
 platformOrganizationApi.onError((err, c) => {
   const message = messageFor(err);
   return c.json({ error: message }, refusalStatus(message));

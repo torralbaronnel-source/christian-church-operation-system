@@ -650,3 +650,184 @@ export function orgSlugVerdict(value: string): RuleVerdict {
   }
   return { ok: true };
 }
+
+// ---------------------------------------------------------------------------
+// Policy engine: which rules bind a unit, and who decided them.
+// ---------------------------------------------------------------------------
+
+/**
+ * The policies an organization can set for the units beneath it.
+ *
+ * These are the rows of the governance document's policy inheritance table, in
+ * the order a person would read them, and each one is a real capability of this
+ * application rather than a placeholder.
+ */
+export const policyKeys = [
+  "member_registry",
+  "member_registration",
+  "member_transfers",
+  "attendance",
+  "events",
+  "finance",
+  "leadership",
+] as const;
+export type PolicyKey = (typeof policyKeys)[number];
+
+export const policyKeyLabels: Record<PolicyKey, string> = {
+  member_registry: "Membership registry",
+  member_registration: "Registering members",
+  member_transfers: "Transferring members",
+  attendance: "Attendance",
+  events: "Events",
+  finance: "Finance",
+  leadership: "Leadership assignment",
+};
+
+/** One line per policy, in the words a church administrator would use. */
+export const policyKeyDescriptions: Record<PolicyKey, string> = {
+  member_registry: "Who keeps the member register: the parent for the whole network, or each unit its own.",
+  member_registration: "Whether a unit may register new people itself, or must ask the parent.",
+  member_transfers: "Whether a unit may move a person to another church, or only ask for the move.",
+  attendance: "Whether the parent sees every unit's attendance, or each unit keeps its own.",
+  events: "Whether events are network-wide or each unit's own.",
+  finance: "Whether giving is centrally overseen or each unit keeps its own books.",
+  leadership: "Whether the parent appoints a unit's leaders, or the unit appoints its own.",
+};
+
+export function isPolicyKey(value: string): value is PolicyKey {
+  return (policyKeys as readonly string[]).includes(value);
+}
+
+/**
+ * The three states the document asks for.
+ *
+ * `inherited` follows the parent, `customized` is an approved local exception,
+ * and `restricted` is a prohibition nobody below may lift.
+ */
+export const policyStates = ["inherited", "customized", "restricted"] as const;
+export type PolicyState = (typeof policyStates)[number];
+
+export const policyStateLabels: Record<PolicyState, string> = {
+  inherited: "Inherited",
+  customized: "Customized",
+  restricted: "Restricted",
+};
+
+export function isPolicyState(value: string): value is PolicyState {
+  return (policyStates as readonly string[]).includes(value);
+}
+
+/** Who actually decided the rule a unit is living under right now. */
+export type PolicyDecider = "parent" | "unit" | "nobody";
+
+export type PolicyResolution = {
+  effective: PolicyState;
+  decidedBy: PolicyDecider;
+  /** True when the unit tried to differ and the governance model forbids it. */
+  overruled: boolean;
+  note: string;
+};
+
+function readState(value: PolicyState | string | null | undefined): PolicyState | null {
+  return value && isPolicyState(value) ? value : null;
+}
+
+/**
+ * What a unit is actually governed by, given the model and both sides' choices.
+ *
+ * The one distinction people get wrong is the order of precedence. A stronger
+ * restriction never loses: if the parent prohibits something, a centralized or
+ * federated unit cannot switch it on, whatever it has set for itself. Only an
+ * `independent` organization stands apart from its parent entirely, which is why
+ * that case is answered first and separately.
+ */
+export function resolvePolicy(input: {
+  governance: GovernanceModel | string;
+  parent?: PolicyState | string | null;
+  local?: PolicyState | string | null;
+}): PolicyResolution {
+  const parent = readState(input.parent);
+  const local = readState(input.local);
+  const model: GovernanceModel = isGovernanceModel(input.governance) ? input.governance : "centralized";
+
+  if (model === "independent") {
+    if (local && local !== "inherited") {
+      return {
+        effective: local,
+        decidedBy: "unit",
+        overruled: false,
+        note:
+          local === "restricted"
+            ? "This church runs on its own, and has closed this to itself."
+            : "This church runs on its own, so its own choice stands.",
+      };
+    }
+    return {
+      effective: "inherited",
+      decidedBy: "nobody",
+      overruled: false,
+      note: "This church runs on its own, so nobody above it sets this.",
+    };
+  }
+
+  const parentRestricts = parent === "restricted";
+  const localRestricts = local === "restricted";
+  if (parentRestricts || localRestricts) {
+    return {
+      effective: "restricted",
+      decidedBy: parentRestricts ? "parent" : "unit",
+      overruled: false,
+      note: parentRestricts
+        ? "The organization prohibits this, and no unit below may lift it."
+        : "This unit has closed this to itself.",
+    };
+  }
+
+  if (parentMayOverride(model) && local === "customized") {
+    return {
+      effective: "customized",
+      decidedBy: "unit",
+      overruled: false,
+      note: "This unit has an approved exception to the organization's rule.",
+    };
+  }
+
+  // Setting a local exception is not a silent no-op: say it was overruled, so the
+  // screen can explain why the choice did not take effect.
+  const overruled = !parentMayOverride(model) && local === "customized";
+  if (parent && parent !== "inherited") {
+    return {
+      effective: parent,
+      decidedBy: "parent",
+      overruled,
+      note: overruled
+        ? `This organization is ${model}, so units follow its policy and cannot set their own.`
+        : "This unit follows the organization's policy.",
+    };
+  }
+
+  return {
+    effective: "inherited",
+    decidedBy: "nobody",
+    overruled,
+    note: overruled
+      ? `This organization is ${model}, so units follow its policy and cannot set their own.`
+      : "Neither the organization nor this unit has set a rule for this.",
+  };
+}
+
+/**
+ * Whether this unit is allowed to set its own state for a policy at all.
+ *
+ * Kept apart from `resolvePolicy` because a form needs to know this *before*
+ * anybody chooses: a centralized organization should not offer a customize
+ * control that the server will silently discard.
+ */
+export function policyEditable(governance: GovernanceModel | string): RuleVerdict {
+  if (parentMayOverride(governance)) return { ok: true };
+  const model: GovernanceModel = isGovernanceModel(governance) ? governance : "centralized";
+  return {
+    ok: false,
+    reason: `This organization is ${governanceLabels[model].toLowerCase()}, so units inherit its policy and cannot set their own.`,
+  };
+}
