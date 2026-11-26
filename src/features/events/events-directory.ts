@@ -322,3 +322,43 @@ export function archivedAfter(
 /** The sentence the calendar shows about retired events. */
 export const archiveNotice =
   "Events older than 30 days leave the schedule. Their attendance stays on record.";
+
+/* ── Card poster pieces ──────────────────────────────────────────────────── */
+
+export type DateChip = { month: string; day: string; weekday: string };
+
+/**
+ * The few letters a card prints over its photo: `NOV`, `29`, `SUN`.
+ *
+ * Three separate values rather than one formatted sentence, so the chip can
+ * be laid out as a calendar tab — month above, day large beneath — without the
+ * card having to slice a locale string apart.
+ */
+export function dateChip(iso: string): DateChip {
+  const date = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return { month: "", day: "", weekday: "" };
+  return {
+    month: date.toLocaleDateString("en-PH", { month: "short" }).toUpperCase(),
+    day: String(date.getDate()),
+    weekday: date.toLocaleDateString("en-PH", { weekday: "short" }).toUpperCase(),
+  };
+}
+
+export type CapacityFill = { percent: number; full: boolean; label: string };
+
+/**
+ * How full an event is, as a percentage for the thin meter on the card.
+ *
+ * Undefined when the event has no target capacity: a bar with no ceiling would
+ * claim more than the church actually promised. Over-filling is clamped to 100
+ * so a busy event never draws past its own track.
+ */
+export function capacityFill(checkinCount: number, capacity?: number | undefined): CapacityFill | undefined {
+  if (!capacity || capacity <= 0) return undefined;
+  const percent = Math.min(100, Math.round((checkinCount / capacity) * 100));
+  return {
+    percent,
+    full: checkinCount >= capacity,
+    label: `${checkinCount} of ${capacity}`,
+  };
+}

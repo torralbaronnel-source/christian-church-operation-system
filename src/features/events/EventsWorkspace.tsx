@@ -16,11 +16,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { archiveNotice, actingRoles, canCreateEvent, eventCounts, eventFilterLabels, eventFilters, eventStatusOf, filterEvents, formatEventDate, formatTimeRange, localDateIso, roleLabel, scheduleDeniedMessage, type EventFilter, type EventRecord } from "./events-directory";
+import { archiveNotice, actingRoles, canCreateEvent, capacityFill, dateChip, eventCounts, eventFilterLabels, eventFilters, eventStatusOf, filterEvents, formatEventDate, formatTimeRange, localDateIso, roleLabel, scheduleDeniedMessage, type EventFilter, type EventRecord } from "./events-directory";
 import { completeEventFn, createEventFn, loadEventsFn, updateEventFn, uploadEventCoverFn } from "./events.functions";
 import { useActiveChurch } from "@/lib/active-church";
 import { useAuth } from "@/lib/auth-query";
-import { Empty, Field, Notice, Panel, Pill, SubmitButton, Modal } from "./events-ui";
+import { Empty, Field, FormSection, Notice, Panel, Pill, SubmitButton, Modal } from "./events-ui";
 type Dialog =
   | { kind: "none" }
   | { kind: "create" }
@@ -28,6 +28,166 @@ type Dialog =
 
 const statusTone = { today: "green", upcoming: "blue", completed: "gray" } as const;
 const statusLabel = { today: "Live today", upcoming: "Upcoming", completed: "Completed" } as const;
+
+/**
+ * One event as a poster: a wide photo with the date tab and status on it, the
+ * title beneath, a thin fill meter when the church set a target, and one clear
+ * primary action. Cards arrive with a short stagger so a board of them settles
+ * in order rather than all at once.
+ */
+function EventCard({
+  event,
+  status,
+  fill,
+  index,
+  canSchedule,
+  busy,
+  onEdit,
+  onComplete,
+}: {
+  event: EventRecord;
+  status: keyof typeof statusLabel;
+  fill: ReturnType<typeof capacityFill>;
+  index: number;
+  canSchedule: boolean;
+  busy: boolean;
+  onEdit: () => void;
+  onComplete: () => void;
+}) {
+  const chip = dateChip(event.eventDate);
+  const [loaded, setLoaded] = useState(false);
+
+  return (
+    <article
+      className="evt-card group flex flex-col overflow-hidden rounded-xl border border-border bg-card"
+      style={{ animationDelay: `${Math.min(index, 8) * 60}ms` }}
+    >
+      <div className="evt-cover relative aspect-[16/9] w-full overflow-hidden">
+        {event.coverImageUrl ? (
+          <img
+            src={event.coverImageUrl}
+            alt=""
+            loading="lazy"
+            onLoad={() => setLoaded(true)}
+            className={`h-full w-full object-cover transition-opacity duration-300 ${loaded ? "opacity-100" : "opacity-0"}`}
+          />
+        ) : (
+          <div className="grid h-full w-full place-items-center bg-gradient-to-br from-primary/12 via-muted to-muted/40">
+            <CalendarDays className="h-8 w-8 text-primary/35" aria-hidden />
+          </div>
+        )}
+        {/* A soft fade under the chrome, so the tab and pill stay readable on
+         * whatever picture the church uploaded. */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/55 to-transparent" />
+        <div className="absolute left-3 top-3 flex flex-col items-center rounded-lg bg-white/95 px-2 py-1.5 text-primary shadow-sm backdrop-blur">
+          <span className="text-[9px] font-semibold leading-none tracking-[0.08em]">{chip.month}</span>
+          <span className="text-lg font-bold leading-tight tabular-nums">{chip.day}</span>
+          <span className="text-[9px] leading-none tracking-[0.06em] text-muted-foreground">{chip.weekday}</span>
+        </div>
+        <span className="absolute right-3 top-3">
+          <Pill tone={statusTone[status]}>{statusLabel[status]}</Pill>
+        </span>
+      </div>
+
+      <div className="flex flex-1 flex-col gap-2 px-3.5 pb-3.5 pt-3">
+        <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{event.title}</h3>
+        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
+          <CalendarClock className="h-3 w-3 shrink-0" aria-hidden />
+          <span>{formatEventDate(event.eventDate)}</span>
+          <span className="opacity-50">·</span>
+          <span>{formatTimeRange(event.startsAt, event.endsAt)}</span>
+        </p>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <MapPin className="h-3 w-3 shrink-0" aria-hidden />
+            <span className="truncate">{event.location}</span>
+          </span>
+          {event.ministry && (
+            <span className="rounded-full border border-border bg-muted/50 px-1.5 py-0.5 text-[10px]">
+              {event.ministry}
+            </span>
+          )}
+        </div>
+
+        {event.description && (
+          <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{event.description}</p>
+        )}
+        {!event.description && event.body && (
+          <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{event.body}</p>
+        )}
+
+        <div className="mt-auto space-y-1.5 pt-1">
+          <p className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="flex items-center gap-1.5 font-medium">
+              <Users className="h-3 w-3 text-muted-foreground" aria-hidden />
+              <span className="tabular-nums">{event.checkinCount}</span>
+              <span className="font-normal text-muted-foreground">
+                {event.capacity ? `of ${event.capacity}` : "attended"}
+              </span>
+            </span>
+            {fill && (
+              <span className="text-[10px] font-medium tabular-nums text-muted-foreground">
+                {fill.percent}%
+              </span>
+            )}
+          </p>
+          {/* The meter appears only when the church set a target: a bar with
+           * no ceiling would claim more than was promised. */}
+          {fill && (
+            <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className={`h-full rounded-full transition-[width] duration-300 ease-out ${fill.full ? "bg-amber-500" : "bg-emerald-500"}`}
+                style={{ width: `${fill.percent}%` }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1 border-t border-border px-2.5 py-2">
+        <Button
+          asChild
+          size="sm"
+          className="evt-press h-8 flex-1 justify-center text-[11px]"
+        >
+          <Link to="/attendance" search={{ eventId: event.id }}>
+            <ScanLine className="mr-1 h-3.5 w-3.5" /> Scan attendance
+          </Link>
+        </Button>
+        {canSchedule && (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="evt-press h-8 w-8 px-0 text-[11px]"
+              aria-label={`Edit ${event.title}`}
+              title="Edit"
+              onClick={onEdit}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
+            {status !== "completed" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="evt-press h-8 w-8 px-0 text-[11px]"
+                aria-label={`Close ${event.title}`}
+                title="Close check-in"
+                disabled={busy}
+                onClick={onComplete}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </article>
+  );
+}
 
 export function EventsWorkspace({ role }: { role: string }) {
   const auth = useAuth();
@@ -154,82 +314,21 @@ export function EventsWorkspace({ role }: { role: string }) {
         </Panel>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {visible.map((event) => {
+          {visible.map((event, index) => {
             const status = eventStatusOf(event, today);
+            const fill = capacityFill(event.checkinCount, event.capacity);
             return (
-              <article key={event.id} className="flex flex-col overflow-hidden rounded-lg border border-border bg-card">
-                {event.coverImageUrl && (
-                  <img
-                    src={event.coverImageUrl}
-                    alt=""
-                    className="aspect-[16/9] w-full object-cover"
-                  />
-                )}
-                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border px-3 py-2.5">
-                  <div className="min-w-0">
-                    <h3 className="truncate text-xs font-semibold">{event.title}</h3>
-                    <p className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
-                      <CalendarClock className="h-3 w-3 shrink-0" />
-                      {formatEventDate(event.eventDate)} • {formatTimeRange(event.startsAt, event.endsAt)}
-                    </p>
-                  </div>
-                  <Pill tone={statusTone[status]}>{statusLabel[status]}</Pill>
-                </div>
-                <div className="flex-1 space-y-2 px-3 py-2.5">
-                  <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
-                    <MapPin className="mt-0.5 h-3 w-3 shrink-0" />
-                    <span className="min-w-0">{event.location}</span>
-                  </p>
-                  {event.description && <p className="line-clamp-2 text-[11px] text-muted-foreground">{event.description}</p>}
-                  {event.body && <p className="line-clamp-3 text-[11px] text-muted-foreground">{event.body}</p>}
-                  {event.ministry && <p className="text-[10px] text-muted-foreground">{event.ministry}</p>}
-                  <p className="flex items-center gap-1.5 text-[11px] font-medium">
-                    <Users className="h-3 w-3 text-muted-foreground" />
-                    <span className="tabular-nums">{event.checkinCount}</span>
-                    <span className="font-normal text-muted-foreground">attended</span>
-                    {event.capacity ? (
-                      <span className="font-normal text-muted-foreground">of {event.capacity}</span>
-                    ) : null}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-border px-3 py-2">
-                  <Button asChild size="sm" variant="outline" className="h-7 text-[11px]">
-                    <Link to="/attendance" search={{ eventId: event.id }}>
-                      <ScanLine className="mr-1 h-3 w-3" /> Scan attendance
-                    </Link>
-                  </Button>
-                  <Button asChild size="sm" variant="ghost" className="h-7 text-[11px]">
-                    <Link to="/attendance" search={{ eventId: event.id }}>
-                      View attendees
-                    </Link>
-                  </Button>
-                  {canSchedule && (
-                    <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 text-[11px]"
-                        onClick={() => setDialog({ kind: "edit", event })}
-                      >
-                        <Pencil className="mr-1 h-3 w-3" /> Edit
-                      </Button>
-                      {status !== "completed" && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 text-[11px]"
-                          disabled={busy}
-                          onClick={() => void complete(event)}
-                        >
-                          <CheckCircle2 className="mr-1 h-3 w-3" /> Close
-                        </Button>
-                      )}
-                    </>
-                  )}
-                </div>
-              </article>
+              <EventCard
+                key={event.id}
+                event={event}
+                status={status}
+                fill={fill}
+                index={index}
+                canSchedule={canSchedule}
+                busy={busy}
+                onEdit={() => setDialog({ kind: "edit", event })}
+                onComplete={() => void complete(event)}
+              />
             );
           })}
         </div>
@@ -392,7 +491,7 @@ function EventDialog({
       {error && <Notice>{error}</Notice>}
       <form
         id={formId}
-        className="space-y-3"
+        className="space-y-5"
         onSubmit={(submitEvent) => {
           submitEvent.preventDefault();
           void save(onClose);
@@ -404,10 +503,12 @@ function EventDialog({
             value={title}
             onChange={(change) => setTitle(change.target.value)}
             placeholder="Sunday Worship Celebration — 1st Service"
-            className="h-8 text-xs"
+            className="evt-input"
             required
           />
         </Field>
+
+        <FormSection>When and where</FormSection>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Event date" id="event-date">
             <Input
@@ -415,7 +516,7 @@ function EventDialog({
               type="date"
               value={eventDate}
               onChange={(change) => setEventDate(change.target.value)}
-              className="h-8 text-xs"
+              className="evt-input"
               required
             />
           </Field>
@@ -425,7 +526,7 @@ function EventDialog({
               value={location}
               onChange={(change) => setLocation(change.target.value)}
               placeholder="Main Sanctuary"
-              className="h-8 text-xs"
+              className="evt-input"
               required
             />
           </Field>
@@ -435,7 +536,7 @@ function EventDialog({
               type="time"
               value={startsAt}
               onChange={(change) => setStartsAt(change.target.value)}
-              className="h-8 text-xs"
+              className="evt-input"
             />
           </Field>
           <Field label="End time" id="event-end">
@@ -444,50 +545,65 @@ function EventDialog({
               type="time"
               value={endsAt}
               onChange={(change) => setEndsAt(change.target.value)}
-              className="h-8 text-xs"
+              className="evt-input"
             />
           </Field>
-          <Field label="Ministry / department (optional)" id="event-ministry">
+        </div>
+
+        <FormSection>Details</FormSection>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Ministry / department" id="event-ministry" optional>
             <Input
               id="event-ministry"
               value={ministry}
               onChange={(change) => setMinistry(change.target.value)}
               placeholder="Worship Team"
-              className="h-8 text-xs"
+              className="evt-input"
             />
           </Field>
-          <Field label="Target capacity (optional)" id="event-capacity" hint="Leave blank for no limit.">
+          <Field
+            label="Target capacity"
+            id="event-capacity"
+            optional
+            hint="Leave blank for no limit."
+          >
             <Input
               id="event-capacity"
               type="number"
               min={0}
               value={capacity}
               onChange={(change) => setCapacity(change.target.value)}
-              className="h-8 text-xs"
+              placeholder="e.g. 120"
+              className="evt-input"
             />
           </Field>
         </div>
-        <Field label="Cover photo (optional)" id="event-cover">
+
+        <FormSection>Cover photo</FormSection>
+        <Field label="Photo" id="event-cover" optional hint="PNG, JPEG or WebP, up to 2 MB. A wide landscape shot fills the card best.">
           <div className="space-y-2">
             {coverImageUrl ? (
-              <div className="relative overflow-hidden rounded-lg border border-border">
-                <img
-                  src={coverImageUrl}
-                  alt="Event cover"
-                  className="aspect-[16/9] w-full object-cover"
-                />
+              <div className="group relative overflow-hidden rounded-xl border border-border">
+                <img src={coverImageUrl} alt="Event cover" className="aspect-[16/9] w-full object-cover" />
+                <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/0 opacity-0 transition-all duration-150 group-hover:bg-black/35 group-hover:opacity-100">
+                  <span className="text-[11px] font-medium text-white">
+                    {uploading ? "Uploading…" : "Use Replace or Remove below"}
+                  </span>
+                </div>
               </div>
             ) : (
               <label
-                htmlFor="event-cover"
-                className="flex aspect-[16/9] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-muted/30 text-center transition-colors hover:border-primary/40 hover:bg-muted/50"
+                htmlFor="event-cover-file"
+                className="evt-press flex aspect-[16/9] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-muted/20 text-center hover:border-primary/40 hover:bg-muted/40"
               >
-                <ImagePlus className="h-5 w-5 text-muted-foreground" aria-hidden />
-                <span className="text-xs font-medium">
+                <span className="grid h-9 w-9 place-items-center rounded-full border border-border bg-background text-muted-foreground">
+                  <ImagePlus className="h-4 w-4" aria-hidden />
+                </span>
+                <span className="text-xs font-semibold">
                   {uploading ? "Uploading…" : "Choose a photo"}
                 </span>
-                <span className="text-[10px] text-muted-foreground">
-                  PNG, JPEG or WebP, up to 2 MB. A wide landscape shot fills the card best.
+                <span className="max-w-[16rem] text-[10px] leading-relaxed text-muted-foreground">
+                  A wide shot makes the best poster. You can replace it any time.
                 </span>
               </label>
             )}
@@ -496,11 +612,11 @@ function EventDialog({
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-7 text-[11px]"
+                className="evt-press h-8 text-[11px]"
                 disabled={uploading}
                 onClick={() => document.getElementById("event-cover-file")?.click()}
               >
-                <ImagePlus className="mr-1 h-3 w-3" />
+                <ImagePlus className="mr-1 h-3.5 w-3.5" />
                 {coverImageUrl ? "Replace photo" : "Upload photo"}
               </Button>
               {coverImageUrl && (
@@ -508,10 +624,10 @@ function EventDialog({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-7 text-[11px]"
+                  className="evt-press h-8 text-[11px]"
                   onClick={() => setCoverImageUrl("")}
                 >
-                  <Trash2 className="mr-1 h-3 w-3" /> Remove
+                  <Trash2 className="mr-1 h-3.5 w-3.5" /> Remove
                 </Button>
               )}
             </div>
@@ -527,28 +643,32 @@ function EventDialog({
             />
           </div>
         </Field>
-        <Field label="Description (optional)" id="event-description">
+
+        <FormSection>What people will read</FormSection>
+        <Field label="Short line" id="event-description" optional hint="One sentence on the card. Keep it under about 90 characters.">
           <Textarea
             id="event-description"
             value={description}
             onChange={(change) => setDescription(change.target.value)}
             rows={2}
-            className="text-xs"
-            placeholder="The one line that shows on the card."
+            maxLength={160}
+            className="evt-textarea"
+            placeholder="An evening of worship, testimonies and prayer for the whole family."
           />
         </Field>
         <Field
-          label="Story (optional)"
+          label="Story"
           id="event-body"
+          optional
           hint="The longer write-up for the landing page. Blank lines start a new paragraph."
         >
           <Textarea
             id="event-body"
             value={body}
             onChange={(change) => setBody(change.target.value)}
-            rows={6}
+            rows={8}
             maxLength={4000}
-            className="text-xs"
+            className="evt-textarea"
             placeholder="Tell people what to expect: the theme, the speaker, who it is for, what to bring."
           />
         </Field>
