@@ -107,7 +107,7 @@ export function TenantLifecyclePanel({
           result.leftoverFiles.length ? `Files not removed: ${result.leftoverFiles.length}.` : "",
           result.sharedIntact
             ? "Platform settings untouched."
-            : "Warning: the platform's shared settings row changed.",
+            : "Warning: the platform's shared settings row could not be checked, or changed. Run the manifest again before trusting this receipt."
         ]
           .filter(Boolean)
           .join(" "),

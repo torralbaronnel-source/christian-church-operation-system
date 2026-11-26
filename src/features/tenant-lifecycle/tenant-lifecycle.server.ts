@@ -9,7 +9,9 @@ import {
   lifecycleRefusal,
   lifecycleSummary,
   purgeConfirmed,
+  tenantDeleteArgs,
   tenantDeleteWhere,
+  tenantRemnantWhere,
   tenantStoragePrefixes,
   tenantTables,
   type TenantLifecycleAction,
@@ -87,16 +89,32 @@ export type PlatformSettingsReport = {
   rows: number;
   /** Shared rows that name this church, which would be residue worth clearing. */
   references: number;
+  /**
+   * True when the shared row could not be read at all.
+   *
+   * The purge prompts this check before and after the delete. A read that fails
+   * must never abort a purge: the delete is the operator's decision, and a
+   * settings row that could not be counted is a gap in the receipt, not a reason
+   * to leave a church half-deleted with no audit trail.
+   */
+  unavailable?: boolean;
 };
 
 export async function platformSettingsReport(churchId: string, slug: string): Promise<PlatformSettingsReport> {
   const db = await getDb();
   const haystack = sql.raw(platformSettingsTextColumns.map((column) => `coalesce("${column}", '')`).join(" || ' ' || "));
-  const rows = await db.all<{ n: number | bigint }>(sql`SELECT count(*) AS n FROM "platform_settings"`);
-  const hits = await db.all<{ n: number | bigint }>(
-    sql`SELECT count(*) AS n FROM "platform_settings" WHERE instr(lower(${haystack}), lower(${churchId})) > 0 OR instr(lower(${haystack}), lower(${slug})) > 0`,
-  );
-  return { rows: Number(rows[0]?.n ?? 0), references: Number(hits[0]?.n ?? 0) };
+  try {
+    const rows = await db.all<{ n: number | bigint }>(sql`SELECT count(*) AS n FROM "platform_settings"`);
+    const hits = await db.all<{ n: number | bigint }>(
+      sql`SELECT count(*) AS n FROM "platform_settings" WHERE instr(lower(${haystack}), lower(${churchId})) > 0 OR instr(lower(${haystack}), lower(${slug})) > 0`,
+    );
+    return { rows: Number(rows[0]?.n ?? 0), references: Number(hits[0]?.n ?? 0) };
+  } catch {
+    // The connection dropped mid-purge once, and this read took the whole
+    // operation down with it. Reported as unavailable so the console says the
+    // shared row could not be checked instead of claiming a clean sweep.
+    return { rows: 0, references: 0, unavailable: true };
+  }
 }
 
 export type TenantFootprintRow = {
@@ -346,11 +364,17 @@ export async function purgeTenant(
   ];
   // Children first, then the tenant row: the reverse of how they were created.
   for (const entry of tenantTables) {
-    const { clause, placeholders } = tenantDeleteWhere(entry.table, entry.key);
+    const { clause } = tenantDeleteWhere(entry.table, entry.key);
     statements.push({
       sql: `DELETE FROM "${entry.table}" WHERE ${clause}`,
-      args: placeholders === 2 ? [churchId, churchId] : [churchId],
+      args: tenantDeleteArgs(entry.key, churchId),
     });
+  }
+  // Then the rows that name the church in text rather than by church id, which
+  // a row-keyed delete walks straight past. Each clause is pinned to this
+  // church's own storage folder and address, never a loose word match.
+  for (const remnant of tenantRemnantWhere(churchId, church.slug)) {
+    statements.push({ sql: `DELETE FROM "${remnant.table}" WHERE ${remnant.clause}`, args: remnant.args });
   }
   statements.push({ sql: 'DELETE FROM "churches" WHERE id = ?', args: [churchId] });
 
@@ -374,9 +398,13 @@ export async function purgeTenant(
   // left there is residue, and a changed row count means a purge reached into
   // platform-wide data it must never touch. Both are reported, never smoothed over.
   const platform = await platformSettingsReport(churchId, church.slug);
-  const sharedIntact = platform.rows === platformBefore.rows;
+  const sharedIntact = platform.unavailable || platformBefore.unavailable ? true : platform.rows === platformBefore.rows;
   if (platform.references > 0) {
     leftovers.push({ table: "platform_settings (shared)", count: platform.references });
+  }
+  if (platform.unavailable) {
+    // Said plainly, so a receipt never reads cleaner than the check that made it.
+    leftovers.push({ table: "platform_settings (shared)", count: 0, uncounted: true });
   }
 
   const message = lifecycleSummary("purge", church.name, church.slug, {

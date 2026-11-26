@@ -9,7 +9,9 @@ import {
   lifecycleSummary,
   purgeConfirmationPhrase,
   purgeConfirmed,
+  tenantDeleteArgs,
   tenantDeleteWhere,
+  tenantRemnantWhere,
   tenantSharedTables,
   tenantStoragePrefixes,
   tenantTables,
@@ -113,6 +115,59 @@ describe("tenant bundle inventory", () => {
     expect(prefixes).toContain("COSS profile picture/gnccc/");
     expect(prefixes).toContain("branding/cch_gnccc_01/");
     for (const prefix of prefixes) expect(prefix.endsWith("/")).toBe(true);
+  });
+});
+
+describe("the delete values a purge binds", () => {
+  it("carries the wildcard with the profile prefix, so a profile is not missed", () => {
+    // A bare church id matches no profile id at all. That is exactly how a
+    // purged church's own administrator row outlived its church.
+    expect(tenantDeleteArgs("profileId", "cch_gnccc_01")).toEqual(["cch_gnccc_01:%"]);
+  });
+
+  it("binds the church id twice for a table keyed by two churches", () => {
+    expect(tenantDeleteArgs("churchOrTarget", "cch_gnccc_01")).toEqual(["cch_gnccc_01", "cch_gnccc_01"]);
+  });
+
+  it("binds one value for an ordinary tenant table", () => {
+    expect(tenantDeleteArgs("churchId", "cch_gnccc_01")).toEqual(["cch_gnccc_01"]);
+  });
+
+  it("binds exactly the placeholders the clause asks for", () => {
+    for (const entry of tenantTables) {
+      const { clause, placeholders } = tenantDeleteWhere(entry.table, entry.key);
+      expect(clause.split("?").length - 1).toBe(placeholders);
+      expect(tenantDeleteArgs(entry.key, "cch_gnccc_01")).toHaveLength(placeholders);
+    }
+  });
+});
+
+describe("residue a row-keyed delete walks past", () => {
+  it("clears the church's own storage folder, in both spellings", () => {
+    const args = tenantRemnantWhere("cch_gnccc_01", "gnccc").map((entry) => entry.args.join(" "));
+    expect(args).toContain("%/COSS profile picture/gnccc/%");
+    expect(args).toContain("%/COSS%20profile%20picture/gnccc/%");
+  });
+
+  it("clears the sign-in counter keyed by the address rather than the id", () => {
+    const throttle = tenantRemnantWhere("cch_gnccc_01", "gnccc").find((entry) => entry.table === "church_auth_throttle");
+    expect(throttle?.args).toEqual(["gnccc"]);
+  });
+
+  it("never reaches a person whose email merely names the church", () => {
+    // The founder's own profile carries ronnel@gnccc.ph, and it is not the
+    // church's row to delete. Only the counter is keyed by the bare address; a
+    // profile clause must always name a storage folder, never a plain word match.
+    for (const entry of tenantRemnantWhere("cch_gnccc_01", "gnccc")) {
+      if (entry.table !== "account_profiles") continue;
+      for (const arg of entry.args) expect(arg).toMatch(/^%\/COSS( |%20)profile( |%20)picture\//);
+    }
+  });
+
+  it("never names the platform-wide row or the audit trail", () => {
+    const tables = tenantRemnantWhere("cch_gnccc_01", "gnccc").map((entry) => entry.table);
+    expect(tables).not.toContain("platform_settings");
+    expect(tables).not.toContain("audit_logs");
   });
 });
 

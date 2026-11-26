@@ -134,6 +134,62 @@ export function tenantDeleteWhere(table: string, key: TenantTableKey): { clause:
   return { clause: `"${table}".church_id = ?`, placeholders: 1 };
 }
 
+/**
+ * The values a purge binds for one table's WHERE clause.
+ *
+ * The profile key is a prefix followed by `:personId`, so the wildcard has to
+ * travel with the bound value. It is built here, in one place, because a bare
+ * church id matches no profile at all: that is how a purged church's own
+ * administrator profile once survived its own purge, leaving an avatar pointing
+ * into a bucket folder that no longer existed.
+ */
+export function tenantDeleteArgs(key: TenantTableKey, churchId: string): string[] {
+  if (key === "profileId") return [`${churchId}:%`];
+  if (key === "churchOrTarget") return [churchId, churchId];
+  return [churchId];
+}
+
+/**
+ * Rows that name a church in text instead of naming it by church id.
+ *
+ * These sit outside the purge list on purpose. `audit_logs` is the platform's
+ * record of what happened and must outlive the church it describes, and
+ * `platform_settings` is one row every church shares, so neither may be deleted.
+ * What is left is genuine residue a row-keyed delete walks straight past: an
+ * avatar filed under the church's own folder whose profile id does not start
+ * with the church id, and a sign-in lockout counter keyed by the church's
+ * address rather than by its id.
+ *
+ * Every clause is pinned to the church being purged. A loose word match would
+ * reach the founder's own account profile, whose email names the church, so the
+ * patterns are the slug's storage folder and the slug keyed counter only.
+ */
+export function tenantRemnantWhere(
+  churchId: string,
+  slug: string,
+): { table: string; clause: string; args: string[] }[] {
+  void churchId;
+  return [
+    {
+      table: "account_profiles",
+      clause: `"account_profiles".avatar_url LIKE ?`,
+      args: [`%/COSS profile picture/${slug}/%`],
+    },
+    {
+      // The bucket writes the folder name with its space encoded, so both
+      // spellings are matched rather than guessing which one was stored.
+      table: "account_profiles",
+      clause: `"account_profiles".avatar_url LIKE ?`,
+      args: [`%/COSS%20profile%20picture/${slug}/%`],
+    },
+    {
+      table: "church_auth_throttle",
+      clause: `"church_auth_throttle".church_id = ?`,
+      args: [slug],
+    },
+  ];
+}
+
 /** The folders a tenant's files live in. Empty folders simply return nothing. */
 export function tenantStoragePrefixes(churchId: string, slug: string): string[] {
   return [
