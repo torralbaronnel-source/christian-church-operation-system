@@ -83,6 +83,47 @@ function clockTime(value: string | undefined): string {
   return `${shown}:${minute} ${suffix}`;
 }
 
+export type SocialLink = {
+  /** Short label shown beside the icon. */
+  label: string;
+  href: string;
+};
+
+/**
+ * The youth group's own accounts, shown as a bar at the very top of the page.
+ *
+ * Only the three the ministry gave us are listed. A link is kept only when it is
+ * an https address on the platform it names, so a typo cannot turn a button into
+ * a dead end or into a link to somewhere else entirely.
+ */
+export function yesTeamSocials(): SocialLink[] {
+  const candidates: SocialLink[] = [
+    { label: "Facebook", href: "https://www.facebook.com/JCFBCYesTeam" },
+    { label: "Instagram", href: "https://www.instagram.com/jcfbc.yesteam" },
+    { label: "TikTok", href: "https://www.tiktok.com/@jcfbc.yesteam" },
+  ];
+  return candidates.filter((link) => isSocialAddress(link));
+}
+
+/** Is this link an https address on the site its label names? */
+export function isSocialAddress(link: SocialLink): boolean {
+  const hosts: Record<string, string> = {
+    Facebook: "facebook.com",
+    Instagram: "instagram.com",
+    TikTok: "tiktok.com",
+  };
+  const host = hosts[link.label];
+  if (!host) return false;
+  try {
+    const url = new URL(link.href);
+    if (url.protocol !== "https:") return false;
+    const name = url.hostname.toLowerCase();
+    return name === host || name.endsWith(`.${host}`);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The address the portal's own events page lives at, for the "See all events"
  * button. It points at the church's own address, never at the platform's.

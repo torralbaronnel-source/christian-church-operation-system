@@ -3,9 +3,11 @@ import {
   dateBadge,
   eventDetail,
   eventsPortalUrl,
+  isSocialAddress,
   isUpcoming,
   splitEvents,
   todayIso,
+  yesTeamSocials,
 } from "@/features/yesteam/yesteam-directory";
 
 // What the YES TEAM page promises about its calendar.
@@ -82,6 +84,35 @@ describe("where 'See all events' goes", () => {
 
   it("falls back to this page when no address is known", () => {
     expect(eventsPortalUrl("")).toBe("/events");
+  });
+});
+
+describe("the group's own accounts at the top of the page", () => {
+  it("lists the three accounts the ministry gave us", () => {
+    const links = yesTeamSocials();
+    expect(links.map((link) => link.label)).toEqual(["Facebook", "Instagram", "TikTok"]);
+    expect(links.map((link) => link.href)).toEqual([
+      "https://www.facebook.com/JCFBCYesTeam",
+      "https://www.instagram.com/jcfbc.yesteam",
+      "https://www.tiktok.com/@jcfbc.yesteam",
+    ]);
+  });
+
+  it("keeps only an https address on the site its label names", () => {
+    expect(isSocialAddress({ label: "Facebook", href: "https://facebook.com/x" })).toBe(true);
+    expect(isSocialAddress({ label: "Facebook", href: "https://www.facebook.com/x" })).toBe(true);
+    expect(isSocialAddress({ label: "TikTok", href: "https://www.tiktok.com/@x" })).toBe(true);
+  });
+
+  it("drops a plain-http link, a mistyped site, and a lookalike host", () => {
+    expect(isSocialAddress({ label: "Instagram", href: "http://instagram.com/x" })).toBe(false);
+    expect(isSocialAddress({ label: "Facebook", href: "https://facebuk.com/x" })).toBe(false);
+    expect(isSocialAddress({ label: "Facebook", href: "https://facebook.com.evil.test/x" })).toBe(false);
+    expect(isSocialAddress({ label: "Facebook", href: "not a link" })).toBe(false);
+  });
+
+  it("drops a site nobody asked about", () => {
+    expect(isSocialAddress({ label: "YouTube", href: "https://youtube.com/x" })).toBe(false);
   });
 });
 

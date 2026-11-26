@@ -60,7 +60,7 @@ export function PortalSession({ children }: { children: ReactNode }) {
     // welcome page: the youth group has its own brand and its own photographs.
     // Everything behind it — the calendar, the events page — is still the church's.
     if (hostChurch.slug === YOUTH_MINISTRY_SLUG) {
-      return <YesTeamLanding slug={hostChurch.slug} churchName={hostChurch.name} />;
+      return <YesTeamLanding slug={hostChurch.slug} />;
     }
     return <ChurchLanding provided={hostChurch} />;
   }

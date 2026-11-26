@@ -1,17 +1,21 @@
 import { useEffect, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   ArrowRight,
   CalendarHeart,
   ChartNoAxesColumn,
+  Facebook,
+  Instagram,
   MapPin,
-  Sparkles,
+  Music2,
 } from "lucide-react";
 import { apiBase } from "@/lib/api-base";
-import { PLATFORM_SUPPORT_EMAIL } from "@/lib/support-contact";
+import { CookiePreferences, CookiePreferencesLink, useCookiePreferencesDialog } from "@/components/legal/CookiePreferences";
 import {
   dateBadge,
   eventDetail,
   eventsPortalUrl,
+  yesTeamSocials,
 } from "./yesteam-directory";
 import "@/styles/yesteam.css";
 
@@ -42,12 +46,15 @@ const PHOTOS = [
   "group-12.jpg",
 ] as const;
 
-/** The photo the hero leads with — a group shot in front of the stage. */
-const HERO_PHOTO = "group-02.jpg";
+/** The photo the hero leads with — the whole group together in front of the stage. */
+const HERO_PHOTO = "hero.jpg";
 const LOGO = "/brand/yesteam/logo.jpg";
 
 /** Where the youth group meets. */
 const ADDRESS = "Lote, Tikiw, San Antonio, Nueva Ecija";
+
+/** The church this youth ministry belongs to, as the group itself states it. */
+const AFFILIATION = "A ministry of Jesus Christ Forever Blessed Church";
 
 /**
  * What we show when no event has been scheduled yet.
@@ -77,7 +84,7 @@ type CalendarState =
   | { status: "ready"; upcoming: PublicEvent[]; past: PublicEvent[] }
   | { status: "failed" };
 
-export function YesTeamLanding({ slug, churchName }: { slug: string; churchName: string }) {
+export function YesTeamLanding({ slug }: { slug: string }) {
   const [calendar, setCalendar] = useState<CalendarState>({ status: "loading" });
   const portalEvents = eventsPortalUrl(slug);
 
@@ -129,12 +136,14 @@ export function YesTeamLanding({ slug, churchName }: { slug: string; churchName:
 
   return (
     <div className="yt-root">
+      <SocialBar />
       <Hero portalEvents={portalEvents} />
       <TaglineBlock />
       <MissionVision />
       <UpcomingEvents state={calendar} portalEvents={portalEvents} />
       <PastEvents />
-      <Footer churchName={churchName} />
+      <MinistryBlock />
+      <CossFooter />
     </div>
   );
 }
@@ -158,9 +167,9 @@ function Hero({ portalEvents }: { portalEvents: string }) {
           <div className="yt-hero-photo">
             <img
               src={`/brand/yesteam/${HERO_PHOTO}`}
-              alt="The YES TEAM youth group standing together in front of the church stage"
-              width={1600}
-              height={1200}
+              alt="YES TEAM youth group gathered together in front of the church stage"
+              width={1440}
+              height={810}
               fetchPriority="high"
             />
           </div>
@@ -180,11 +189,50 @@ function Hero({ portalEvents }: { portalEvents: string }) {
                 See events
               </a>
             </div>
-            <Sparkles className="yt-doodle" size={22} strokeWidth={2} aria-hidden />
           </div>
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * The three accounts the group actually runs, at the very top of the page.
+ *
+ * A bar of its own, above the hero, because a young visitor arriving from a
+ * shared post looks for the group's page first. The icons come from the
+ * project's own Lucide set, and TikTok is drawn as a note mark: Lucide has no
+ * TikTok glyph, and a made-up one would be worse than a near one.
+ */
+function SocialBar() {
+  const links = yesTeamSocials();
+  const icons = { Facebook, Instagram, TikTok: Music2 } as const;
+  if (!links.length) return null;
+  return (
+    <nav className="yt-social" aria-label="YES TEAM on social media">
+      <div className="yt-shell yt-social-row">
+        <p className="yt-social-lede">Follow Yes Team</p>
+        <ul className="yt-social-list">
+          {links.map((link) => {
+            const Icon = icons[link.label as keyof typeof icons];
+            return (
+              <li key={link.label}>
+                <a
+                  className="yt-social-link"
+                  href={link.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`YES TEAM on ${link.label}`}
+                >
+                  {Icon ? <Icon size={18} strokeWidth={1.9} aria-hidden /> : null}
+                  <span>{link.label}</span>
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </nav>
   );
 }
 
@@ -342,21 +390,60 @@ function PastEvents() {
   );
 }
 
-function Footer({ churchName }: { churchName: string }) {
+/**
+ * Who the group is and where it meets, set in the page body rather than a
+ * footer block of its own: on this address the body ends with the ministry.
+ */
+function MinistryBlock() {
   return (
-    <footer className="yt-footer">
+    <section className="yt-section yt-ministry" data-reveal>
       <div className="yt-shell">
-        <p className="yt-footer-brand">Yes Team</p>
-        <p className="yt-footer-address">
-          <MapPin size={14} strokeWidth={2} aria-hidden />
-          {ADDRESS}
-        </p>
-        <p className="yt-footer-affil">A ministry of {churchName}</p>
-        <p className="yt-footer-mail">
-          <a href={`mailto:${PLATFORM_SUPPORT_EMAIL}`}>{PLATFORM_SUPPORT_EMAIL}</a>
-        </p>
-        <p className="yt-footer-copy">© 2026 YES TEAM. All rights reserved.</p>
+        <div className="yt-ministry-card">
+          <p className="yt-footer-brand">Yes Team</p>
+          <p className="yt-footer-address">
+            <MapPin size={14} strokeWidth={2} aria-hidden />
+            {ADDRESS}
+          </p>
+          <p className="yt-footer-affil">{AFFILIATION}</p>
+        </div>
       </div>
-    </footer>
+    </section>
+  );
+}
+
+/**
+ * The real footer: COSS.life's own, with the legal pages it already publishes.
+ *
+ * YES TEAM's church affiliation lives above it in the page body, so the two
+ * voices never mix, and the platform's terms, privacy notice and cookie choices
+ * stay one click away — which a page collecting a birthday or a prayer request
+ * needs anyway.
+ */
+function CossFooter() {
+  const cookies = useCookiePreferencesDialog();
+  return (
+    <>
+      <footer className="landing-footer yt-coss-footer">
+        <div className="landing-shell landing-footer-inner">
+          <div className="landing-footer-brand">
+            <span className="landing-logo-word yt-footer-word">
+              COSS<span className="landing-logo-dot">.</span>
+              <span className="landing-logo-lite">life</span>
+            </span>
+            <p className="landing-footer-note">Church Operations System</p>
+          </div>
+          <nav className="landing-footer-links" aria-label="COSS.life footer">
+            <Link to="/terms">Terms</Link>
+            <Link to="/privacy">Privacy</Link>
+            <Link to="/support">Support</Link>
+            <CookiePreferencesLink onOpen={cookies.openDialog} />
+          </nav>
+        </div>
+        <div className="landing-shell landing-footer-legal">
+          <span>&copy; 2026 COSS.life &middot; Church Operations System</span>
+        </div>
+      </footer>
+      <CookiePreferences {...cookies.props} />
+    </>
   );
 }

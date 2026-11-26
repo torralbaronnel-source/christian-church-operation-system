@@ -156,11 +156,13 @@
   border: 3px solid #ffffff;
 }
 
+/* The hero photo is the one the ministry chose: the whole group together, so
+   its own wide shape is kept rather than cropped to a box. */
 .yt-hero-photo img {
   display: block;
   width: 100%;
   height: auto;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 16 / 9;
   object-fit: cover;
 }
 
@@ -230,6 +232,112 @@
 @media (max-width: 639px) {
   .yt-doodle {
     display: none;
+  }
+}
+
+/* ── Social bar ──────────────────────────────────────────────────────── */
+
+/* The accounts sit above the hero, on their own strip, so a young visitor
+   arriving from a shared post finds the group's page before the words. */
+.yt-social {
+  background: var(--yt-cream);
+  border-bottom: 1px solid rgba(43, 45, 66, 0.08);
+}
+
+.yt-social-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding-top: 0.85rem;
+  padding-bottom: 0.85rem;
+}
+
+.yt-social-lede {
+  font-family: "Baloo 2", "Fredoka", "Nunito", sans-serif;
+  font-weight: 700;
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--yt-blue);
+}
+
+.yt-social-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.yt-social-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  /* A pill tall enough to be a comfortable tap target on a phone. */
+  min-height: 38px;
+  padding: 0.35rem 0.9rem;
+  border-radius: var(--yt-pill);
+  background: var(--yt-card);
+  border: 2px solid rgba(69, 123, 157, 0.25);
+  color: var(--yt-ink);
+  font-family: "Nunito", sans-serif;
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+.yt-social-link svg {
+  color: var(--yt-red);
+}
+
+.yt-social-link:hover,
+.yt-social-link:focus-visible {
+  transform: translateY(-2px);
+  border-color: rgba(230, 57, 70, 0.4);
+  box-shadow: 0 6px 16px rgba(43, 45, 66, 0.1);
+}
+
+.yt-social-link:focus-visible {
+  outline: 2px solid var(--yt-red);
+  outline-offset: 2px;
+}
+
+@media (max-width: 639px) {
+  .yt-social-row {
+    justify-content: center;
+  }
+
+  .yt-social-lede {
+    width: 100%;
+    text-align: center;
+  }
+
+  /* Three pills fill a phone's width once the label is on its own line. */
+  .yt-social-list {
+    justify-content: center;
+    gap: 0.375rem;
+    /* Tightened so all three accounts stay on one row at 375px instead of
+       breaking TikTok onto its own line. */
+  }
+
+  .yt-social-link {
+    padding: 0.35rem 0.6rem;
+    font-size: 0.85rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yt-social-link {
+    transition: none;
+  }
+
+  .yt-social-link:hover,
+  .yt-social-link:focus-visible {
+    transform: none;
   }
 }
 
@@ -478,6 +586,77 @@
 
 .yt-shot:hover img {
   transform: scale(1.05);
+}
+
+/* ── The ministry block ───────────────────────────────────────────────── 
+   Who the group is and where it meets. It sits in the page body, so it
+   carries the YES TEAM voice rather than the platform's. */
+
+.yt-ministry {
+  padding-bottom: 2rem;
+}
+
+.yt-ministry-card {
+  border: 2px solid rgba(168, 218, 220, 0.8);
+  border-radius: var(--yt-radius);
+  background: var(--yt-card);
+  padding: 2rem 1.5rem;
+  text-align: center;
+  box-shadow: var(--yt-shadow);
+}
+
+.yt-ministry-card .yt-footer-brand {
+  color: var(--yt-ink);
+}
+
+.yt-ministry-card .yt-footer-address {
+  color: var(--yt-muted);
+}
+
+.yt-ministry-card .yt-footer-affil {
+  margin-bottom: 0;
+  color: var(--yt-blue);
+}
+
+/* COSS.life's own footer closes the page. The platform styles are shared with the
+   product page, so only the wordmark's size is set here. */
+.yt-coss-footer {
+  margin: 0;
+  border-radius: 0;
+  background: var(--yt-cream);
+  border-top: 1px solid rgba(43, 45, 66, 0.12);
+}
+
+/* The platform footer colours come from the app shell's own variables, which a
+   standalone church page does not set — so they are given the page's ink here,
+   otherwise the links and the copyright read as faint grey on cream. */
+.yt-coss-footer .landing-footer-note,
+.yt-coss-footer .landing-footer-links a,
+.yt-coss-footer .landing-footer-links button,
+.yt-coss-footer .landing-footer-legal {
+  color: var(--yt-muted);
+}
+
+.yt-coss-footer .landing-footer-word,
+.yt-coss-footer .landing-logo-dot,
+.yt-coss-footer .landing-logo-lite {
+  color: var(--yt-ink);
+}
+
+.yt-coss-footer .landing-footer-legal {
+  border-top-color: rgba(43, 45, 66, 0.12);
+}
+
+.yt-coss-footer .landing-footer-links a:hover,
+.yt-coss-footer .landing-footer-links button:hover {
+  color: var(--yt-red);
+}
+
+.yt-footer-word {
+  font-family: "Baloo 2", sans-serif;
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
 }
 
 /* ── Footer ───────────────────────────────────────────────────────────── */
