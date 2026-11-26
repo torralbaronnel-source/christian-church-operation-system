@@ -1,0 +1,99 @@
+import { useEffect, useState } from "react";
+import { Link2, Loader2, MailPlus } from "lucide-react";
+import { checkLoginFn } from "@/features/access-provisioning/login-identity.functions";
+
+/**
+ * What will happen to the address typed in an admin field.
+ *
+ * The guardrail the console was missing: before an address is submitted, the
+ * platform is asked whether it already signs in somewhere. An address that does
+ * is linked to the new church — no second invitation, no second account. The
+ * sentence is shown while typing, so nobody has to discover it from a report
+ * afterwards.
+ *
+ * The check is debounced and its result is discarded when the address changes, so
+ * a slow answer never labels the wrong address. A failure says so in plain words
+ * instead of silently guessing.
+ */
+export function LoginEmailHint({ email }: { email: string }) {
+  const [state, setState] = useState<
+    | { kind: "idle" }
+    | { kind: "checking" }
+    | { kind: "linked"; churches: string[] }
+    | { kind: "new" }
+    | { kind: "error"; message: string }
+  >({ kind: "idle" });
+
+  const trimmed = email.trim();
+  const valid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmed);
+
+  useEffect(() => {
+    if (!valid) {
+      setState({ kind: "idle" });
+      return;
+    }
+    let cancelled = false;
+    setState({ kind: "checking" });
+    const timer = setTimeout(() => {
+      checkLoginFn({ data: { email: trimmed } })
+        .then((answer) => {
+          if (cancelled) return;
+          if (answer.verdict === "link") {
+            setState({ kind: "linked", churches: answer.churches });
+          } else {
+            setState({ kind: "new" });
+          }
+        })
+        .catch((failure: unknown) => {
+          if (cancelled) return;
+          setState({
+            kind: "error",
+            message: failure instanceof Error ? failure.message : "The check did not answer.",
+          });
+        });
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [trimmed, valid]);
+
+  if (state.kind === "idle") return null;
+
+  if (state.kind === "checking") {
+    return (
+      <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+        <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+        Checking this address…
+      </p>
+    );
+  }
+
+  if (state.kind === "error") {
+    return (
+      <p className="mt-1 text-[11px] text-destructive">
+        Could not check this address: {state.message}
+      </p>
+    );
+  }
+
+  if (state.kind === "linked") {
+    const where = state.churches.length > 0 ? ` It already opens ${state.churches.join(" and ")}.` : "";
+    return (
+      <p className="mt-1 flex items-start gap-1 text-[11px] text-emerald-700">
+        <Link2 className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+        <span>
+          This address already has a login.{where} It will be linked to this church, not invited again.
+        </span>
+      </p>
+    );
+  }
+
+  return (
+    <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+      <MailPlus className="h-3 w-3" aria-hidden />
+      New address — one invitation will be sent.
+    </p>
+  );
+}

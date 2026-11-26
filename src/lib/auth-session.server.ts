@@ -7,6 +7,8 @@ import { SESSION_SECONDS, SELECTION_TICKET_SECONDS, SWITCH_HANDOFF_SECONDS, sess
 import { platformDomain } from "./platform-domain";
 import { devCookieName, getDevStaff } from "./dev-access.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
+import { organizationAccessMessage } from "@/features/permissions/organization-access-directory";
+import { organizationReach, siblingChurchIds } from "@/features/permissions/organization-access.server";
 import { demoChurchId as DEMO_CHURCH_ID } from "./demo-church";
 import type { PermissionAction } from "@/features/permissions/permissions-directory";
 export const sessionCookieName = "ccos_session";
@@ -259,7 +261,32 @@ export async function requirePortalAccess(churchId: string | null | undefined, r
   if (!identity.session && !identity.developer) throw new Error("Sign in required.");
   if (action !== "read" && action !== "export" && !sameOrigin(getRequest())) throw new Error("Same-origin request required.");
   if (identity.session) {
-    if (!tenantMatches(identity.session.claims.churchId, churchId)) throw new Error("Cross-church access denied.");
+    if (!tenantMatches(identity.session.claims.churchId, churchId)) {
+      // A church is one tenant, but two churches of a centralized organization
+      // are one house with two wings. Rather than refusing outright here — which
+      // is what kept the two churches strangers — ask the organization whether
+      // this person reaches that church, then check the role they hold there.
+      const target = churchId?.trim();
+      const home = identity.session.claims.churchId;
+      if (!target) throw new Error("Cross-church access denied.");
+      const reach = await organizationReach({ fromChurchId: home, toChurchId: target, resource });
+      if (!reach.allowed) throw new Error(organizationAccessMessage(reach));
+      if (identity.session.isPlatform) {
+        const person = identity.session.person;
+        if (person.platformRole !== "owner") throw new Error("Permission denied.");
+        return { churchId: target, person, developer: false };
+      }
+      const staff = (await siblingChurchIds({ fromChurchId: home, workosUserId: identity.session.claims.sub })).find(
+        (row) => row.churchId === target,
+      );
+      if (!staff) throw new Error("That church has no staff record for you yet.");
+      if (await isPlatformOwner(identity.session.person.email)) {
+        return { churchId: target, person: identity.session.person, developer: false };
+      }
+      const decision = await effectivePersonAccess(target, staff.personId, resource, action);
+      if (!decision.allowed) throw new Error("Permission denied.");
+      return { churchId: target, person: identity.session.person, developer: false };
+    }
     if (identity.session.isPlatform) {
       const person = identity.session.person;
       if (person.platformRole !== "owner") throw new Error("Permission denied.");

@@ -12,10 +12,10 @@ import {
 } from "@/features/membership/member-identity-directory";
 import {
   ensureMemberIdentity,
-  issueMemberQr,
+  ensurePermanentPass,
+  passTokenFor,
   resolveMemberScan,
   resolvePublicPass,
-  revokeMemberQr,
 } from "@/features/membership/member-identity.server";
 import {
   linkIdentities,
@@ -175,7 +175,7 @@ describe("a card holder who belongs to two churches", () => {
     // Archiving removes the roll row and retires the number. The human being is
     // not deleted with it: the identity, and every pass ever issued to it, stays
     // on file, which is what lets an old card still be traced.
-    const issued = await issueMemberQr("mem_grace_001");
+    const issued = await ensurePermanentPass("mem_grace_001");
     await client.execute(`DELETE FROM church_members WHERE id = 'mem_grace_001'`);
 
     const identity = await client.execute(
@@ -251,7 +251,7 @@ describe("the two numbers never collide", () => {
 
 describe("a permanent pass resolves inside the scanning church", () => {
   it("matches Juan in Grace and shows Grace's own number", async () => {
-    const issued = await issueMemberQr("mem_grace_001");
+    const issued = await ensurePermanentPass("mem_grace_001");
     expect(issued?.payload.startsWith("https://coss.life/q/")).toBe(true);
 
     const scan = await resolveMemberScan(issued!.payload, CHURCHES[0]!.id);
@@ -262,7 +262,7 @@ describe("a permanent pass resolves inside the scanning church", () => {
   });
 
   it("refuses the very same pass in Hope, whose roll holds Pedro", async () => {
-    const issued = await issueMemberQr("mem_grace_001");
+    const issued = await ensurePermanentPass("mem_grace_001");
     const scan = await resolveMemberScan(issued!.payload, CHURCHES[1]!.id);
 
     expect(scan.kind).toBe("not_a_member");
@@ -273,7 +273,7 @@ describe("a permanent pass resolves inside the scanning church", () => {
   });
 
   it("never creates a membership on the strength of a scan", async () => {
-    const issued = await issueMemberQr("mem_grace_001");
+    const issued = await ensurePermanentPass("mem_grace_001");
     await resolveMemberScan(issued!.payload, CHURCHES[1]!.id);
 
     const result = await client.execute({
@@ -294,7 +294,7 @@ describe("what the card holder sees", () => {
   // The page a phone opens shows a name and the printed number. Not a phone
   // number, not an address, and never the list of churches the person belongs to.
   it("shows the name and the number, and nothing else", async () => {
-    const issued = await issueMemberQr("mem_grace_001");
+    const issued = await ensurePermanentPass("mem_grace_001");
     const pass = await resolvePublicPass(issued!.payload);
 
     expect(pass).toEqual({
@@ -306,14 +306,9 @@ describe("what the card holder sees", () => {
     expect(Object.keys(pass).sort()).toEqual(["displayName", "memberNo", "status"]);
   });
 
-  it("answers a withdrawn card and an invented one the same way", async () => {
-    const issued = await issueMemberQr("mem_grace_001");
-    await revokeMemberQr(issued!.tokenId, "Lost.");
-
-    const withdrawn = await resolvePublicPass(issued!.payload);
+  it("answers an invented card without revealing anyone", async () => {
     const invented = await resolvePublicPass(qrPayloadFor("y".repeat(32)));
-    expect(withdrawn.status).not.toBe("valid");
-    expect(invented.status).not.toBe("valid");
+    expect(invented.status).toBe("unknown");
   });
 
   it("refuses a member number, which is not a credential", async () => {
@@ -322,71 +317,65 @@ describe("what the card holder sees", () => {
   });
 });
 
-describe("a revoked pass stops working", () => {
-  it("refuses after it is withdrawn, and says why", async () => {
-    const issued = await issueMemberQr("mem_hope_001");
-    const before = await resolveMemberScan(issued!.payload, CHURCHES[1]!.id);
-    expect(before.kind).toBe("matched");
+describe("the pass is permanent, not revocable", () => {
+  // Permanent is the whole promise: the code is derived from the person's
+  // global identity, so printing the card again prints the same card. Nothing
+  // is retired, so the pass in somebody's pocket never stops working.
+  it("hands back the same token every time it is asked for", async () => {
+    const first = await ensurePermanentPass("mem_hope_001");
+    const second = await ensurePermanentPass("mem_hope_001");
 
-    const revoked = await revokeMemberQr(issued!.tokenId, "Card reported lost.");
-    expect(revoked.ok).toBe(true);
+    expect(second!.payload).toBe(first!.payload);
+    expect(second!.tokenId).toBe(first!.tokenId);
 
-    const after = await resolveMemberScan(issued!.payload, CHURCHES[1]!.id);
-    expect(after.kind).toBe("revoked");
-    expect(after.match).toBeUndefined();
-  });
-
-  it("keeps the withdrawn credential on file with its reason", async () => {
-    const issued = await issueMemberQr("mem_hope_001");
-    await revokeMemberQr(issued!.tokenId, "Card reported lost.");
-
-    const result = await client.execute({
-      sql: `SELECT status, revoked_reason FROM member_qr_tokens WHERE id = ?`,
-      args: [issued!.tokenId],
-    });
-    expect(result.rows[0]?.["status"]).toBe("revoked");
-    expect(result.rows[0]?.["revoked_reason"]).toBe("Card reported lost.");
-  });
-
-  it("issues a working new pass without changing the person's identity", async () => {
-    const first = await issueMemberQr("mem_hope_001");
-    const second = await issueMemberQr("mem_hope_001");
-
-    expect(second!.token).not.toBe(first!.token);
     const scan = await resolveMemberScan(second!.payload, CHURCHES[1]!.id);
     expect(scan.kind).toBe("matched");
     expect(scan.match?.memberId).toBe("mem_hope_001");
   });
 
-  // Reissuing voids the card it replaces. A pass reported lost must not keep
-  // working just because the member asked for a new one.
-  it("retires the pass it replaces, so the old card stops working", async () => {
-    const first = await issueMemberQr("mem_hope_001");
+  it("keeps the older card working after the pass is opened again", async () => {
+    const first = await ensurePermanentPass("mem_hope_001");
     expect((await resolveMemberScan(first!.payload, CHURCHES[1]!.id)).kind).toBe("matched");
 
-    await issueMemberQr("mem_hope_001");
+    await ensurePermanentPass("mem_hope_001");
 
     const after = await resolveMemberScan(first!.payload, CHURCHES[1]!.id);
-    expect(after.kind).toBe("revoked");
-    expect(after.match).toBeUndefined();
+    expect(after.kind).toBe("matched");
+    expect(after.match?.memberId).toBe("mem_hope_001");
+  });
+
+  it("stores one credential row per person, however often it is opened", async () => {
+    await ensurePermanentPass("mem_grace_001");
+    await ensurePermanentPass("mem_grace_001");
+    await ensurePermanentPass("mem_grace_001");
+
+    const rows = await client.execute({
+      sql: `SELECT count(*) AS n FROM member_qr_tokens WHERE identity_id = ?`,
+      args: ["per_mem_grace_001"],
+    });
+    expect(Number(rows.rows[0]?.["n"])).toBe(1);
+  });
+
+  // The token comes from the identity, never from the church's member number,
+  // because three churches may hand "CCOS-2026-00001" to three different people.
+  it("derives the token from the identity, not the member number", async () => {
+    const grace = await passTokenFor("per_mem_grace_001");
+    const hope = await passTokenFor("per_mem_hope_001");
+    expect(grace).not.toBe(hope);
+    expect(grace).not.toContain("CCOS");
+    expect(grace).toMatch(/^[A-Za-z0-9_-]{24,64}$/);
   });
 });
 
 describe("the token itself", () => {
   it("stores only a hash, never the token a scanner could reuse", async () => {
-    const issued = await issueMemberQr("mem_grace_001");
+    const issued = await ensurePermanentPass("mem_grace_001");
     const result = await client.execute(`SELECT token_hash FROM member_qr_tokens`);
     const stored = String(result.rows[0]?.["token_hash"] ?? "");
 
     expect(stored).toHaveLength(64);
-    expect(stored).not.toBe(issued!.token);
-    expect(stored).not.toContain(issued!.token);
-  });
-
-  it("issues a different token every time", async () => {
-    const one = await issueMemberQr("mem_grace_001");
-    const two = await issueMemberQr("mem_grace_001");
-    expect(one!.token).not.toBe(two!.token);
+    expect(stored).not.toBe(issued!.payload);
+    expect(stored).not.toContain(issued!.payload.split("/q/")[1]);
   });
 
   it("reads a token out of a URL, a bare token and a deep link", () => {
@@ -439,7 +428,7 @@ describe("the scan trail", () => {
   // A scan is a sensitive act even when it records nothing, so each of the four
   // answers is written down - with the outcome and its reason, never the token.
   it("records every answer, and never the token", async () => {
-    const issued = await issueMemberQr("mem_grace_001");
+    const issued = await ensurePermanentPass("mem_grace_001");
     await resolveMemberScan(issued!.payload, CHURCHES[0]!.id);
 
     const rows = await client.execute({
@@ -460,7 +449,7 @@ describe("the scan trail", () => {
     // credential row.
     const leaked = await client.execute({
       sql: `SELECT count(*) AS n FROM qr_scan_logs WHERE reason_code = ? OR outcome = ?`,
-      args: [issued!.token, issued!.token],
+      args: [issued!.payload, issued!.payload],
     });
     expect(Number(leaked.rows[0]?.["n"])).toBe(0);
   });
@@ -525,27 +514,3 @@ describe("the four answers", () => {
   });
 });
 
-describe("one live pass per person", () => {
-  // Two printed cards for the same person is how a lost pass keeps working
-  // after the office has already replaced it. The registry holds one live
-  // credential, and every superseded one is kept for the record.
-  it("leaves exactly one active pass after repeated issuing", async () => {
-    await issueMemberQr("mem_grace_001");
-    await issueMemberQr("mem_grace_001");
-    const third = await issueMemberQr("mem_grace_001");
-
-    const active = await client.execute({
-      sql: `SELECT count(*) AS n FROM member_qr_tokens WHERE identity_id = ? AND status = 'active'`,
-      args: ["per_mem_grace_001"],
-    });
-    expect(Number(active.rows[0]?.["n"])).toBe(1);
-
-    // The newest card works, and the two before it do not.
-    expect((await resolveMemberScan(third!.payload, CHURCHES[0]!.id)).kind).toBe("matched");
-    const retired = await client.execute({
-      sql: `SELECT count(*) AS n FROM member_qr_tokens WHERE identity_id = ? AND status = 'revoked'`,
-      args: ["per_mem_grace_001"],
-    });
-    expect(Number(retired.rows[0]?.["n"])).toBeGreaterThanOrEqual(2);
-  });
-});

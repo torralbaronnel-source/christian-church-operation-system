@@ -13,6 +13,7 @@ export const devSections = [
   "churches",
   "organization",
   "registry",
+  "logins",
   "admins",
   "people",
   "tickets",
@@ -56,6 +57,7 @@ export const sectionTitles: Record<DevSection, string> = {
   churches: "Churches",
   organization: "Organization",
   registry: "Global Registry",
+  logins: "Logins",
   admins: "Admins",
   people: "People Desk",
   tickets: "Support tickets",
@@ -75,6 +77,8 @@ export const sectionBlurbs: Record<DevSection, string> = {
     "Group churches into districts and regions, record mother and daughter churches, and narrow a staff member's reach to one place — grouping only, never a church's records.",
   registry:
     "One person, one row — every church that holds them, whether the card in their hand still works, and the numbers two churches happen to share. Cards are created and voided here, so the office never hunts through a member record.",
+  logins:
+    "One email address is one login. Every address a church has given access to is listed here, and an address that somehow points at two accounts is repaired in one press — no church loses the access it granted.",
   admins: "Who was provisioned for each church. Credentials live in WorkOS, never in Turso.",
   people: "Admins, pastors, staff and volunteers across every church — roles and status only.",
   tickets: "Every ticket raised by a church, with public replies and internal staff notes.",

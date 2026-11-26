@@ -1959,6 +1959,42 @@ export const policyVersions = sqliteTable(
   ],
 );
 
+// One email address = one login, platform-wide.
+//
+// The problem this fixes: WorkOS keys a person by email, but every row that
+// points at a login (`people`, `church_admins`, `church_members`) belongs to a
+// church. Nothing recorded that the same address in five churches is the same
+// login, so a creation flow that skipped the WorkOS lookup could mint a second
+// account for one person — and because the address is what WorkOS keys on, that
+// second account broke the sign-in of the church they already had.
+//
+// This table is the one answer to "does this address already sign in?". The
+// email column is canonical (trimmed, lower-cased) and carries the unique index.
+// Per-church duplicate emails stay legal: one person may serve two churches and
+// each church keeps its own role, roll row and member number. What the index
+// forbids is two different logins for one address.
+export const loginIdentities = sqliteTable(
+  "login_identities",
+  {
+    id: text("id").primaryKey(), // the canonical email itself
+    email: text("email").notNull(),
+    workosUserId: text("workos_user_id"),
+    status: text("status").notNull().default("active"), // active | merged
+    // Where the login was first seen and where it was last linked, so the console
+    // can say "this address also opens X" without reading every church table.
+    firstChurchId: text("first_church_id"),
+    lastChurchId: text("last_church_id"),
+    linkCount: integer("link_count").notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("login_identities_email_idx").on(table.email),
+    index("login_identities_workos_idx").on(table.workosUserId),
+  ],
+);
+
+export type LoginIdentityRow = typeof loginIdentities.$inferSelect;
+
 export type OrganizationalPolicyRow = typeof organizationalPolicies.$inferSelect;
 export type PolicyVersionRow = typeof policyVersions.$inferSelect;
 export type NotificationJobRow = typeof notificationJobs.$inferSelect;

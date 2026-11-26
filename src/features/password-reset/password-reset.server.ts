@@ -23,6 +23,7 @@ import {
   updateHeadlessWorkosPassword,
 } from "@/lib/workos.server";
 import { emailConfigured, sendTransactionalEmail } from "@/lib/email.server";
+import { linkLoginIdentity } from "@/lib/login-identity.server";
 import {
   buildPasswordResetEmail,
   passwordResetSubject,
@@ -279,6 +280,11 @@ export async function resetForgottenPassword(input: {
     workosUserId = made.data.id;
     created = true;
   }
+
+  // Setting a password either adopts an existing login or finishes one that was
+  // never created, and in both cases the address now resolves to this identity.
+  // Recording it is what stops a later church from minting a second account.
+  await linkLoginIdentity({ email, workosUserId, churchId: church.id });
   if (!created) {
     const updated = await updateHeadlessWorkosPassword(workosUserId, password);
     if (!updated.ok) {

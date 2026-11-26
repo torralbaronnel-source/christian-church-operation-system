@@ -18,6 +18,7 @@ export type ProvisionStepId =
   // portal row because they can fail independently.
   | "admin-member"
   | "workos-identity"
+  | "login-identity"
   | "workos-password"
   // One row per admin when a whole church is reconciled at once.
   | `admin-member-${string}`

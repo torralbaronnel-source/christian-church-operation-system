@@ -526,9 +526,17 @@ export async function undoCheckin(
   }
 }
 
-/** Mark an event completed so its check-in desk closes for good. */
-export async function completeEvent(
+/**
+ * Open or close an event's check-in desk.
+ *
+ * `open` is stored as the event's own status, so an event is only "completed"
+ * once its desk has been locked — the card can put it back to "open" the same
+ * day. A date that has already passed is refused, because that rule is the one
+ * thing this switch must never override.
+ */
+export async function setCheckinOpen(
   id: string,
+  open: boolean,
   actorRole: string,
   churchId?: string | null,
 ): Promise<EventsResult<EventRecord>> {
@@ -540,7 +548,13 @@ export async function completeEvent(
     const church = await resolveChurch(churchId ?? before.churchId);
     if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
 
-    await db.update(churchEvents).set({ status: "completed" }).where(eq(churchEvents.id, id));
+    const today = localDateIso();
+    if (open && before.eventDate < today) {
+      return { ok: false, error: "This event's date has passed, so check-in cannot be reopened." };
+    }
+
+    const next = open ? "open" : "completed";
+    await db.update(churchEvents).set({ status: next }).where(eq(churchEvents.id, id));
     const [after] = await db.select().from(churchEvents).where(eq(churchEvents.id, id)).limit(1);
     if (!after) return { ok: false, error: "The event was saved but could not be read back." };
 
@@ -550,13 +564,13 @@ export async function completeEvent(
       entity: "event",
       entityId: id,
       churchId: before.churchId,
-      summary: `Closed ${record.title}`,
+      summary: `${open ? "Reopened" : "Closed"} check-in for ${record.title}`,
       before: { status: before.status },
       after: { status: after.status },
     });
     return { ok: true, data: record, ...(warning ? { warning } : {}) };
   } catch (error) {
-    return fail(error, "Could not close the event. Try again.");
+    return fail(error, open ? "Could not reopen check-in. Try again." : "Could not close check-in. Try again.");
   }
 }
 

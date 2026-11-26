@@ -20,6 +20,7 @@ import {
   workosConfigured,
 } from "@/lib/workos.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
+import { claimLoginForEmail, linkLoginIdentity } from "@/lib/login-identity.server";
 import { requestIdentity } from "@/lib/auth-session.server";
 import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { emailConfigured, sendTransactionalEmail } from "@/lib/email.server";
@@ -264,6 +265,13 @@ export async function provisionMemberAccess(
   if (!found.ok) throw new Error(found.error);
   const existing = found.data.data[0];
 
+  // The registry is the platform's one answer to "does this address already
+  // sign in?", and its unique index refuses a second claim. Asking it here is
+  // what stops a church from minting a duplicate account for someone another
+  // church already granted.
+  const claim = await claimLoginForEmail(email, churchId);
+  if (!claim.ok) throw new Error(claim.refusal);
+
   let workosUserId: string;
   // A login that already exists is adopted, never re-passworded by default.
   //
@@ -290,6 +298,10 @@ export async function provisionMemberAccess(
     if (!created.ok) throw new Error(created.error);
     workosUserId = created.data.id;
   }
+
+  // The address is now a real login: record the identity so every later church
+  // links to it instead of inviting or creating again.
+  await linkLoginIdentity({ email, workosUserId, churchId });
 
   const personId = unfinished?.id ?? (await nextPersonId(churchId, church.slug));
   const title = (input.title ?? member.title ?? "").trim() || null;

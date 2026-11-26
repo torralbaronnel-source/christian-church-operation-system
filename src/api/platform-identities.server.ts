@@ -48,28 +48,21 @@ platformIdentitiesApi.post("/detail", async (c) => {
   return c.json(detail);
 });
 
-/** Create a card for a person from the registry, so the office need not hunt. */
+/**
+ * A permanent pass for a person, created from the registry.
+ *
+ * There is no matching revoke call: the pass is derived from the person's
+ * global identity, so handing it out again hands out the same card. A card
+ * cannot be withdrawn, and nobody has to be told their pass stopped working.
+ */
 platformIdentitiesApi.post("/pass/issue", async (c) => {
   const body = ((await readBody(c)) ?? {}) as { memberId?: string };
   if (!body.memberId?.trim()) return c.json({ error: "Choose the person." }, 400);
   await requireDevAccess("write");
-  const { issueMemberQr } = await import("@/features/membership/member-identity.server");
-  const issued = await issueMemberQr(body.memberId.trim());
+  const { ensurePermanentPass } = await import("@/features/membership/member-identity.server");
+  const issued = await ensurePermanentPass(body.memberId.trim());
   if (!issued) return c.json({ ok: false, error: "That member is not on file." }, 404);
   return c.json({ ok: true, ...issued });
-});
-
-/** Void a card from the registry, so a lost pass need not wait for the church. */
-platformIdentitiesApi.post("/pass/revoke", async (c) => {
-  await requireDevAccess("write");
-  const body = ((await readBody(c)) ?? {}) as { tokenId?: string; reason?: string };
-  if (!body.tokenId?.trim()) return c.json({ error: "Choose the card to void." }, 400);
-  const { revokeMemberQr } = await import("@/features/membership/member-identity.server");
-  const result = await revokeMemberQr(
-    body.tokenId.trim(),
-    (body.reason ?? "Voided from the global registry.").trim(),
-  );
-  return c.json(result, result.ok ? 200 : 409);
 });
 
 // Joining two identities that are one person, and undoing it. A write, so it

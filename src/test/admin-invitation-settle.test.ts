@@ -52,6 +52,7 @@ const TABLES: Array<[string, unknown]> = [
   ["people", schema.people],
   ["church_members", schema.churchMembers],
   ["audit_logs", schema.auditLogs],
+  ["login_identities", schema.loginIdentities],
 ];
 
 let client: Client;

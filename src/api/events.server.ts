@@ -78,13 +78,21 @@ eventsApi.post("/update", async (c) => {
   );
 });
 
-eventsApi.post("/complete", async (c) => {
+// The one control that opens and closes an event's check-in desk. The old
+// `/complete` route only ever closed it, so an usher who locked the desk early
+// had no way back; the flag says which way the switch is being thrown.
+eventsApi.post("/checkin-toggle", async (c) => {
   const data = z
-    .object({ id: z.string().min(1), actorRole: z.string().trim().min(1), churchId: churchRef })
+    .object({
+      id: z.string().min(1),
+      open: z.boolean(),
+      actorRole: z.string().trim().min(1),
+      churchId: churchRef,
+    })
     .parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "events", "write");
-  const { completeEvent } = await import("@/features/events/events.server");
-  return c.json(await completeEvent(data.id, rolePinned, access.churchId));
+  const { setCheckinOpen } = await import("@/features/events/events.server");
+  return c.json(await setCheckinOpen(data.id, data.open, rolePinned, access.churchId));
 });
 
 eventsApi.post("/attendance", async (c) => {

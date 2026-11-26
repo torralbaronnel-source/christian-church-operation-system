@@ -34,7 +34,6 @@ import {
   memberCreateInputSchema,
   memberIdInputSchema,
   memberQrIssueInputSchema,
-  memberQrRevokeInputSchema,
   memberScanInputSchema,
   memberUpdateInputSchema,
   membershipActorInputSchema,
@@ -241,15 +240,15 @@ membershipApi.post("/get", async (c) => {
   return c.json(result);
 });
 
-// A permanent QR pass, issued by the church that keeps the member's record,
-// and honoured inside that church only.
+// A person's permanent QR pass: one code per identity, the same code every
+// time it is printed, and honoured inside the scanning church only.
 membershipApi.post("/qr/issue", async (c) => {
   const data = memberQrIssueInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "membership", "write");
   const member = await getMember(data.id, "church-admin", access.churchId);
   if (!member.ok) return c.json(member);
-  const { issueMemberQr } = await import("@/features/membership/member-identity.server");
-  const issued = await issueMemberQr(data.id);
+  const { ensurePermanentPass } = await import("@/features/membership/member-identity.server");
+  const issued = await ensurePermanentPass(data.id);
   if (!issued)
     return c.json({ ok: false, error: "That member is not on this church's roll." }, 404);
   return c.json({
@@ -267,25 +266,6 @@ membershipApi.post("/qr/list", async (c) => {
   if (!member.ok) return c.json(member);
   const { listMemberQr } = await import("@/features/membership/member-identity.server");
   return c.json({ ok: true, codes: await listMemberQr(data.id) });
-});
-
-membershipApi.post("/qr/revoke", async (c) => {
-  const data = memberQrRevokeInputSchema.parse(await readBody(c));
-  const access = await requirePortalAccess(data.churchId, "membership", "write");
-  // The credential is voided only when it belongs to a member of this church:
-  // another church's card is not this office's to cancel.
-  const { listMemberQr, revokeMemberQr } = await import(
-    "@/features/membership/member-identity.server"
-  );
-  if (data.memberId) {
-    const member = await getMember(data.memberId, "church-admin", access.churchId);
-    if (!member.ok) return c.json(member);
-    const held = await listMemberQr(data.memberId);
-    if (!held.some((code) => code.id === data.tokenId))
-      return c.json({ ok: false, error: "That QR code belongs to another member." }, 404);
-  }
-  const result = await revokeMemberQr(data.tokenId, data.reason ?? "Withdrawn by the church office.");
-  return c.json(result, result.ok ? 200 : 404);
 });
 
 // What the scanner read, answered inside the church the usher is signed in to.

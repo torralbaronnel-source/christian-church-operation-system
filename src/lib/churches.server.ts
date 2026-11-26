@@ -27,6 +27,7 @@ import {
   updateWorkosUserProfile,
 } from "./workos.server";
 import { enrollAdminAsMember, findAdminMember, splitMemberName } from "./admin-enrollment.server";
+import { claimLoginForEmail, linkLoginIdentity } from "./login-identity.server";
 import { skippedStep, stepsWarning, type ProvisionStep } from "./provisioning-steps";
 import { seedTenantFinance, sendChurchWelcomeEmail } from "./tenant-provisioning.server";
 import { saveChurchDomain } from "./church-domains.server";
@@ -411,21 +412,56 @@ async function provisionFirstAdmin(
     }
   }
 
-  const invite = await inviteAdmin(email, organizationId);
+  // Identity is global; a church is not.
+  //
+  // This address may already sign in to another church. Inviting it again mints a
+  // second WorkOS account for one person and leaves the church they already hold.
+  // The registry is asked first: it is the one place that records "this address
+  // is this login", and its unique index refuses a second claim outright. A real
+  // identity is adopted, and only an address WorkOS has never seen is invited.
+  const claim = await claimLoginForEmail(email, church.id);
+  if (!claim.ok) {
+    steps.push({
+      id: "login-identity",
+      label: "Login identity",
+      status: "warning",
+      detail: `refused — ${claim.refusal}`,
+    });
+  }
+
+  const found = await findWorkosStaff(email);
+  if (!found.ok) {
+    steps.push({
+      id: "workos-identity",
+      label: "Existing identity",
+      status: "warning",
+      detail: `could not look it up (${found.error}), so a separate invitation was sent instead.`,
+    });
+  }
+  const linked = found.ok ? found.data.data.find((row) => row.id) : undefined;
+
+  const invite = linked ? null : await inviteAdmin(email, organizationId);
   steps.push(
-    invite.ok
+    linked
       ? {
-          id: "workos-invitation",
-          label: "Admin invitation",
+          id: "workos-identity",
+          label: "Existing identity",
           status: "ok",
-          detail: `invitation emailed to ${email}.`,
+          detail: `${email} already has a login (${linked.id}), so it was linked to this church instead of invited again.`,
         }
-      : {
-          id: "workos-invitation",
-          label: "Admin invitation",
-          status: "warning",
-          detail: `not sent — ${invite.error}`,
-        },
+      : invite && invite.ok
+        ? {
+            id: "workos-invitation",
+            label: "Admin invitation",
+            status: "ok",
+            detail: `invitation emailed to ${email}.`,
+          }
+        : {
+            id: "workos-invitation",
+            label: "Admin invitation",
+            status: "warning",
+            detail: `not sent — ${invite ? invite.error : "WorkOS did not answer."}`,
+          },
   );
 
   const rows = await db.select({ id: churchAdmins.id }).from(churchAdmins);
@@ -439,15 +475,25 @@ async function provisionFirstAdmin(
     fullName: admin.fullName.trim(),
     title: admin.title.trim() || "Church Administrator",
     roleSlug: "church-admin",
-    status: invite.ok ? "invited" : "pending",
-    workosUserId: invite.ok ? (invite.data.user_id ?? null) : null,
-    workosInvitationId: invite.ok ? invite.data.id : null,
+    // An adopted identity already holds a password, so this admin is active the
+    // moment the church exists — no invitation is waiting to be accepted.
+    status: linked ? "active" : invite && invite.ok ? "invited" : "pending",
+    workosUserId: linked ? linked.id : invite && invite.ok ? (invite.data.user_id ?? null) : null,
+    workosInvitationId: !linked && invite && invite.ok ? invite.data.id : null,
+  });
+
+  // The registry now holds this address's identity, so the next church created
+  // for this person links instead of inviting — with no manual step.
+  await linkLoginIdentity({
+    email,
+    workosUserId: linked?.id ?? (invite && invite.ok ? (invite.data.user_id ?? "") : ""),
+    churchId: church.id,
   });
   steps.push({
     id: "admin-record",
     label: "Admin record",
     status: "ok",
-    detail: `${email} saved as church admin${invite.ok ? "" : " (invitation still pending)"}.`,
+    detail: `${email} saved as church admin${linked || (invite && invite.ok) ? "" : " (invitation still pending)"}.`,
   });
 
   // A WorkOS invitation is not enough to sign in: the portal looks the person up
@@ -473,6 +519,10 @@ async function provisionFirstAdmin(
       await db.insert(people).values({
         id: formatPersonId(church.slug, sequence),
         churchId: church.id,
+        // The identity the person already signs in with follows them onto this
+        // church's roll. Without it the new church cannot be entered on that
+        // same password, which is the whole point of linking rather than inviting.
+        workosUserId: linked?.id ?? null,
         email,
         fullName: admin.fullName.trim(),
         title: admin.title.trim() || "Church Administrator",
@@ -483,7 +533,9 @@ async function provisionFirstAdmin(
         id: "portal-access",
         label: "Portal access",
         status: "ok",
-        detail: `${email} can sign in as Church Administrator.`,
+        detail: linked
+          ? `${email} can sign in here with the login they already have.`
+          : `${email} can sign in as Church Administrator.`,
       });
     }
   } catch (error) {
@@ -540,12 +592,15 @@ async function provisionFirstAdmin(
     );
     return;
   }
+  // An adopted identity already holds its password, so there is no invitation
+  // waiting to be opened: the mail tells them to sign in, not to look for one.
+  const invited = !linked && Boolean(invite && invite.ok);
   const mail = await sendChurchWelcomeEmail({
     churchName: church.name,
     adminName: admin.fullName.trim(),
     adminEmail: email,
     portalUrl: `https://${subdomainFor(church)}`,
-    invitationSent: invite.ok,
+    invitationSent: invited,
     rolesCreated,
     modulesEnabled,
   });

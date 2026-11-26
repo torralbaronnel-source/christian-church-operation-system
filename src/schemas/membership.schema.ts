@@ -64,21 +64,13 @@ export const memberIdInputSchema = z.object({
 export const membershipScopeInputSchema = churchOnlyInputSchema;
 
 /**
- * A permanent QR credential: issue one for a member, or void one.
+ * A permanent QR pass: created for a person, and never withdrawn.
  *
- * `memberId` names the person; `tokenId` names the credential, never the person.
- * Neither is a member number, because a number is a church's own count and can
- * be handed to two different people by two different churches.
+ * `memberId` names the person and is the only input, because there is no
+ * `tokenId` to pick: the pass is derived from the person's own global
+ * identity, so asking again hands back the same card.
  */
 export const memberQrIssueInputSchema = memberIdInputSchema;
-
-export const memberQrRevokeInputSchema = z.object({
-  tokenId: z.string().trim().min(1, "Choose a QR code."),
-  reason: z.string().trim().max(120).optional(),
-  role: z.string().default("church-admin"),
-  churchId: z.string().optional(),
-  memberId: z.string().trim().optional(),
-});
 
 /**
  * What the scanner read, exactly as it read it.
@@ -92,7 +84,6 @@ export const memberScanInputSchema = z.object({
   churchId: z.string().optional(),
 });
 
-export type MemberQrRevokePayload = z.infer<typeof memberQrRevokeInputSchema>;
 export type MemberScanPayload = z.infer<typeof memberScanInputSchema>;
 
 /** The tenant an acting admin manages, with the legacy role field accepted. */

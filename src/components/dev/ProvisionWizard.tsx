@@ -44,6 +44,7 @@ import {
   type ProvisionStep,
   type ProvisionStepStatus,
 } from "@/lib/provisioning-steps";
+import { LoginEmailHint } from "./LoginEmailHint";
 
 /** One colour per step status — the symbol alone would not scan quickly. */
 const provisionStepTone: Record<ProvisionStepStatus, string> = {
@@ -574,6 +575,9 @@ export function ProvisionWizard({
                         placeholder="juan@gracechurch.ph"
                         autoComplete="off"
                       />
+                      {/* Says, while typing, whether this address is a new login
+                          or one that already opens another church. */}
+                      <LoginEmailHint email={form.adminEmail} />
                     </FieldRow>
                   </div>
                   <FieldRow label="Seat / title" id="admin-title" hint="Sets the role this admin lands on.">
@@ -813,6 +817,9 @@ export function InviteAdminDialog({
               onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
               placeholder="pastor@church.ph"
             />
+            {/* The same pre-flight as the wizard: an address that already signs
+                in is linked rather than invited again. */}
+            <LoginEmailHint email={form.email} />
           </Field>
           {error && <p className="text-[11px] text-destructive">{error}</p>}
         </div>

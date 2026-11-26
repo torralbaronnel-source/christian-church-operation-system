@@ -66,8 +66,10 @@ export const updateEventFn = (input: {
     body: { ...input.data, actorRole: "church-admin" },
   });
 
-export const completeEventFn = (input: { data: { id: string; actorRole: string } & ChurchRef }) =>
-  apiRequest<EventsResult<EventRecord>>("/api/events/complete", {
+export const setCheckinOpenFn = (input: {
+  data: { id: string; open: boolean; actorRole: string } & ChurchRef;
+}) =>
+  apiRequest<EventsResult<EventRecord>>("/api/events/checkin-toggle", {
     method: "POST",
     body: { ...input.data, actorRole: "church-admin" },
   });

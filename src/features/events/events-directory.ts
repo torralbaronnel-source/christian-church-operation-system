@@ -157,6 +157,48 @@ export function checkinOpen(
 export const checkinClosedMessage =
   "Check-in is closed: this event's date has already passed.";
 
+/**
+ * The one switch that opens and closes an event's check-in desk.
+ *
+ * Closing is not the end of an event: an usher who locked the desk by mistake
+ * must be able to hand the card back, so the switch reads both ways. A date
+ * that has already passed is the only case where it cannot be reopened, and it
+ * says so instead of looking broken.
+ */
+export function checkinToggle(
+  event: { eventDate: string; status: string },
+  today: string = localDateIso(),
+): {
+  open: boolean;
+  canToggle: boolean;
+  switchLabel: string;
+  stateLabel: string;
+  hint: string;
+} {
+  const open = event.status === "open";
+  const expired = event.eventDate < today;
+
+  if (expired) {
+    return {
+      open,
+      canToggle: false,
+      switchLabel: "Check-in is closed",
+      stateLabel: "Closed",
+      hint: "This event's date has passed, so it cannot be reopened.",
+    };
+  }
+
+  return {
+    open,
+    canToggle: true,
+    switchLabel: open ? "Check-in is open" : "Check-in is closed",
+    stateLabel: open ? "Open" : "Closed",
+    hint: open
+      ? "Ushers can scan passes and check people in."
+      : "Nobody can be checked in until you switch it back on.",
+  };
+}
+
 export const eventFilters = ["all", "upcoming", "today", "completed"] as const;
 export type EventFilter = (typeof eventFilters)[number];
 

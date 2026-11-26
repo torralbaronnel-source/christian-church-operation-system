@@ -36,6 +36,11 @@ async function digest(token: string): Promise<string> {
 /** URL-safe random text. 32 bytes, which is not guessable by counting. */
 function randomToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return base64url(bytes);
+}
+
+/** Base64 without the padding, and with the two URL-sensitive characters swapped. */
+function base64url(bytes: Uint8Array): string {
   const base64 = btoa(String.fromCharCode(...bytes));
   return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
@@ -101,78 +106,73 @@ export async function loadIdentity(identityId: string): Promise<MemberIdentityRo
   return merged ?? row;
 }
 
-export type IssuedQr = { tokenId: string; token: string; payload: string };
+export type PermanentPass = { tokenId: string; payload: string };
+
+/** The fixed string mixed into a pass token, so one identity always yields one pass. */
+const passSalt = "coss.life/person-pass/v1";
 
 /**
- * Issue (or reissue) a member's permanent QR pass.
+ * A person's permanent pass token, derived from their global identity.
  *
- * The plain token is handed back once, for the card to be printed, and never
- * stored: only its SHA-256 hash reaches the database. Issuing again voids the
- * passes the member still holds, so a card reported lost cannot be quietly
- * reused, and the person's identity does not change when it is reissued.
+ * Permanent is meant literally here: the same identity always produces the
+ * same token, so a card printed today still opens the same person in ten
+ * years, and there is nothing to reissue, retire or void. It is derived from
+ * the identity rather than from the church's member number, because three
+ * churches may hand `CCOS-2026-00001` to three different people.
+ *
+ * Only the hash is written down, never the token, so a leaked copy of the
+ * table holds no usable credential. The derivation is one-way: a token cannot
+ * be turned back into the identity id it came from.
  */
-export async function issueMemberQr(memberId: string): Promise<IssuedQr | undefined> {
+export async function passTokenFor(identityId: string): Promise<string> {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${passSalt}:${identityId}`),
+  );
+  return base64url(new Uint8Array(bytes));
+}
+
+/**
+ * A member's permanent pass, made once and then simply handed back.
+ *
+ * Calling this a second time is not a reissue: the token is the same, so the
+ * card already in somebody's pocket keeps working, and printing it again
+ * prints the same card rather than a replacement.
+ */
+export async function ensurePermanentPass(memberId: string): Promise<PermanentPass | undefined> {
   const identity = await ensureMemberIdentity(memberId);
   if (!identity) return undefined;
 
   const db = await getDb();
-  // One live permanent pass per person. Superseded passes keep their rows and
-  // their dates, so the history reads honestly.
-  await db
-    .update(memberQrTokens)
-    .set({
-      status: "revoked",
-      revokedAt: new Date().toISOString(),
-      revokedReason: "Replaced by a newer permanent pass.",
-    })
-    .where(and(eq(memberQrTokens.identityId, identity.id), eq(memberQrTokens.status, "active")));
-
-  const token = randomToken();
+  const token = await passTokenFor(identity.id);
   const tokenHash = await digest(token);
-  const tokenId = `qr_${randomToken().slice(0, 24)}`;
 
-  await db.insert(memberQrTokens).values({
-    id: tokenId,
-    tokenHash,
-    identityId: identity.id,
-    status: "active",
-  });
-
-  return { tokenId, token, payload: qrPayloadFor(token) };
-}
-
-/**
- * Withdraw a credential.
- *
- * The row stays with its date and reason so the history reads honestly, and a
- * reissued pass is a new row: the person's identity never changes.
- */
-export async function revokeMemberQr(
-  tokenId: string,
-  reason: string,
-): Promise<{ ok: boolean; error?: string }> {
-  const db = await getDb();
-  const [row] = await db
-    .select({ id: memberQrTokens.id, status: memberQrTokens.status })
+  const [held] = await db
+    .select({ id: memberQrTokens.id })
     .from(memberQrTokens)
-    .where(eq(memberQrTokens.id, tokenId))
+    .where(eq(memberQrTokens.tokenHash, tokenHash))
     .limit(1);
-  if (!row) return { ok: false, error: "That QR code is not on file." };
-  if (row.status === "revoked") return { ok: true };
+  if (held) return { tokenId: held.id, payload: qrPayloadFor(token) };
 
+  // The row records that this identity's permanent pass was made. A card
+  // printed before this change keeps its own row and keeps scanning: nothing
+  // is retired, because nothing here is revocable.
+  const tokenId = `qr_${randomToken().slice(0, 24)}`;
   await db
-    .update(memberQrTokens)
-    .set({
-      status: "revoked",
-      revokedAt: new Date().toISOString(),
-      revokedReason: reason.trim() || null,
-    })
-    .where(eq(memberQrTokens.id, tokenId));
+    .insert(memberQrTokens)
+    .values({ id: tokenId, tokenHash, identityId: identity.id, status: "active" })
+    .onConflictDoNothing();
 
-  return { ok: true };
+  const [saved] = await db
+    .select({ id: memberQrTokens.id })
+    .from(memberQrTokens)
+    .where(eq(memberQrTokens.tokenHash, tokenHash))
+    .limit(1);
+
+  return { tokenId: saved?.id ?? tokenId, payload: qrPayloadFor(token) };
 }
 
-/** A member's credentials, newest first, for the office to hand out or void. */
+/** The pass rows a member holds, for the registry to report on. */
 export async function listMemberQr(memberId: string): Promise<
   { id: string; status: string; createdAt: string; revokedAt: string | undefined }[]
 > {

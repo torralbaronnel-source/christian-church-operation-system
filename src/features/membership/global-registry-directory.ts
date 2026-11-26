@@ -148,8 +148,8 @@ export function tieSummary(churches: GlobalTie[]): string {
 /** A readable line for the card page beside a person. */
 export function identityCardNote(liveTokens: number): string {
   return liveTokens > 0
-    ? `${liveTokens} working card${liveTokens === 1 ? "" : "s"} — hand out or void below.`
-    : "No card yet. One is needed before this person can be scanned.";
+    ? "Permanent card on file — the same code every time it is printed."
+    : "No card created yet. One is needed before this person can be scanned.";
 }
 
 export function filterGlobalPeople(

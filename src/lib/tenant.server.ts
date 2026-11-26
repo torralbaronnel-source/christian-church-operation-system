@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db.server";
 import { churches } from "@/lib/schema";
 import { requestIdentity } from "./auth-session.server";
 import { tenantMatches } from "./auth-directory";
+import { organizationReach } from "@/features/permissions/organization-access.server";
 import { demoChurch } from "./demo-church";
 
 // Server-only tenancy for the church portal.
@@ -50,8 +51,15 @@ export async function resolveTenant(
   if (churchId?.trim() === demoChurch.id) return { notFound: churchId };
   const identity = await requestIdentity();
   if (!identity.session && !identity.developer) throw new Error("Sign in required.");
-  if (identity.session && !tenantMatches(identity.session.church.id, churchId)) throw new Error("Cross-church access denied.");
-  const named = identity.session?.church.id ?? churchId?.trim();
+  // One church is one tenant, but two churches of a centralized organization are
+  // one house with two wings. A signed-in person naming their sister church is
+  // still naming a real row here, so the tenant is resolved from the row they
+  // asked for rather than refused outright — the permission check in
+  // `requirePortalAccess` decides what they may actually do there.
+  if (identity.session && !tenantMatches(identity.session.church.id, churchId) && !(await sisterChurch(identity.session.church.id, churchId))) {
+    throw new Error("Cross-church access denied.");
+  }
+  const named = (churchId?.trim() || identity.session?.church.id) ?? undefined;
   if (named) {
     const [row] = await db.select(columns).from(churches).where(eq(churches.id, named)).limit(1);
     return row ? { church: row } : { notFound: named };
@@ -59,6 +67,19 @@ export async function resolveTenant(
   const rows = await db.select(columns).from(churches).orderBy(asc(churches.createdAt)).limit(2);
   if (rows.length > 1) return { ambiguous: true };
   return rows[0] ? { church: rows[0] } : {};
+}
+
+/**
+ * Is `target` a sister church of `home` — same organization, reachable by it?
+ *
+ * The coarse check here only establishes that the two churches sit under one
+ * organization; whether the person may act in it is answered, per resource, by
+ * `requirePortalAccess`. Keeping both here would make every read ask twice.
+ */
+async function sisterChurch(home: string | null | undefined, target: string | null | undefined): Promise<boolean> {
+  if (!home || !target) return false;
+  const reach = await organizationReach({ fromChurchId: home, toChurchId: target, resource: "membership" });
+  return reach.allowed;
 }
 
 /** The same rule for callers that only need the id. */

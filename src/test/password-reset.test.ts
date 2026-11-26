@@ -93,6 +93,7 @@ beforeEach(async () => {
   await client.executeMultiple(`
     CREATE TABLE churches (id TEXT PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL);
     CREATE TABLE people (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, full_name TEXT NOT NULL, email TEXT NOT NULL, status TEXT NOT NULL, workos_user_id TEXT);
+    CREATE TABLE login_identities (id TEXT PRIMARY KEY, email TEXT NOT NULL, workos_user_id TEXT, status TEXT NOT NULL, first_church_id TEXT, last_church_id TEXT, link_count INTEGER NOT NULL DEFAULT 0, created_at TEXT, updated_at TEXT);
     CREATE TABLE password_reset_tokens (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, person_id TEXT NOT NULL, token_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, ip_address TEXT, user_agent TEXT, created_at INTEGER NOT NULL);
     CREATE TABLE church_auth_throttle (id TEXT PRIMARY KEY, church_id TEXT, attempts INTEGER NOT NULL, expires_at INTEGER NOT NULL);
     CREATE TABLE church_auth_sessions (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, person_id TEXT NOT NULL, workos_user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, is_platform INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP);

@@ -123,14 +123,6 @@ export const memberPassListFn = (input: { data: { id: string; role?: string } & 
     body: input.data,
   });
 
-export const revokeMemberPassFn = (input: {
-  data: { tokenId: string; memberId?: string | undefined; reason?: string | undefined } & ChurchRef;
-}) =>
-  apiRequest<{ ok: boolean; error?: string }>("/api/membership/qr/revoke", {
-    method: "POST",
-    body: input.data,
-  });
-
 export const scanMemberPassFn = (input: { data: { raw: string } & ChurchRef }) =>
   apiRequest<MemberScanResult>("/api/membership/scan", { method: "POST", body: input.data });
 

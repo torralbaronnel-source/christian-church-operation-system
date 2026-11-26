@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
-import { Download, Printer, RefreshCw, ShieldOff } from "lucide-react";
+import { Download, IdCard, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useActiveChurch } from "@/lib/active-church";
 import { isDemoChurch } from "@/lib/demo-church";
@@ -10,7 +10,7 @@ import {
   normalizeMinistry,
   type MemberRecord,
 } from "./membership-directory";
-import { issueMemberPassFn, revokeMemberPassFn } from "./membership.functions";
+import { issueMemberPassFn } from "./membership.functions";
 
 /**
  * The printable membership pass.
@@ -24,6 +24,11 @@ import { issueMemberPassFn, revokeMemberPassFn } from "./membership.functions";
  * holds an opaque token that resolves to the person, never the church's member
  * number, because three churches may each hand "CCOS-2026-00001" to a different
  * person. The number stays printed underneath, for people to read and type.
+ *
+ * The code is permanent, and that is the point: it is derived from the person's
+ * platform identity, so opening this card again brings back the same code, and
+ * the card already in somebody's pocket keeps working for as long as they are
+ * a member. There is nothing to reissue and nothing to void.
  */
 const CARD_WIDTH = 1013;
 const CARD_HEIGHT = 638;
@@ -97,66 +102,51 @@ export function MembershipPass({
   // What the QR carries. A real church gets a token from the server; the demo
   // roll keeps the old deep link, since nothing there is a real person.
   const [payload, setPayload] = useState(() => memberPassPayload(member.permanentMemberNo));
-  // The credential this card is currently showing, so Void cancels the one on
-  // the screen rather than whatever the server happens to hold.
-  const [tokenId, setTokenId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string>();
 
-  /** Ask the server for a fresh pass, which retires the one before it. */
-  const issue = async (announce?: string) => {
+  const realChurch = Boolean(churchId) && !isDemoChurch(churchId);
+
+  /**
+   * Ask for this person's permanent pass.
+   *
+   * Safe to call as often as you like: the server derives the same token from
+   * the same identity, so this is not a reissue and no card is ever retired.
+   */
+  const loadPass = async (announce?: string) => {
     if (!churchId) return;
     setBusy(true);
     try {
       const issued = await issueMemberPassFn({ data: { id: member.id, churchId } });
       if (issued.ok && issued.payload) {
         setPayload(issued.payload);
-        setTokenId(issued.tokenId);
         if (announce) {
           setNote(announce);
           onNotice?.(announce);
         }
       } else {
-        setNote(issued.error ?? "The pass could not be issued.");
+        setNote(issued.error ?? "This member's pass could not be opened.");
       }
     } catch {
-      setNote("The pass could not be issued.");
+      setNote("This member's pass could not be opened.");
     } finally {
       setBusy(false);
     }
   };
 
   useEffect(() => {
+    setNote(undefined);
     if (!churchId || isDemoChurch(churchId)) {
       setPayload(memberPassPayload(member.permanentMemberNo));
       return;
     }
-    // Deliberately NOT issuing here. Issuing a pass retires the one before it,
-    // so minting one every time the office glances at the card would silently
-    // kill the card already in the member's pocket. The office asks for one.
+    // Opening the card asks for the pass, and the reply is the same code every
+    // time. It used to mint a new pass here, which retired the card already in
+    // the member's hand — fourteen passes were killed that way in the live data.
     setPayload("");
-    setNote("No pass is on screen yet. Create one to print it — a new pass retires the card it replaces.");
+    void loadPass();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [member.id, member.permanentMemberNo, churchId]);
-
-  const realChurch = Boolean(churchId) && !isDemoChurch(churchId);
-
-  const revoke = async () => {
-    if (!churchId || !tokenId) return;
-    setBusy(true);
-    try {
-      const result = await revokeMemberPassFn({
-        data: { tokenId, memberId: member.id, churchId },
-      });
-      const passNote = result.ok
-        ? "That pass is void. Print a new one to hand out."
-        : (result.error ?? "The pass could not be voided.");
-      setNote(passNote);
-      onNotice?.(passNote);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const download = () => {
     if (!ref.current) return;
@@ -231,38 +221,20 @@ export function MembershipPass({
               </Button>
             </>
           ) : null}
-          {realChurch && (
-            <>
-              <Button
-                size="sm"
-                variant={payload ? "outline" : "default"}
-                onClick={() => void issue("A new pass is ready. The pass it replaces no longer works.")}
-                disabled={busy}
-                className="text-xs"
-              >
-                <RefreshCw className="h-3.5 w-3.5" /> {payload ? "New pass" : "Create pass"}
-              </Button>
-              {payload ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={revoke}
-                  disabled={busy || !tokenId}
-                  className="text-xs"
-                >
-                  <ShieldOff className="h-3.5 w-3.5" /> Void
-                </Button>
-              ) : null}
-            </>
+          {realChurch && !payload && (
+            <Button size="sm" onClick={() => void loadPass()} disabled={busy} className="text-xs">
+              <IdCard className="h-3.5 w-3.5" /> {busy ? "Opening…" : "Open the pass"}
+            </Button>
           )}
         </div>
       )}
 
       {note && <p className="text-center text-[11px] text-muted-foreground">{note}</p>}
-      {realChurch && !note && (
+      {realChurch && (
         <p className="text-center text-[11px] text-muted-foreground">
-          This code identifies the member alone. It records nothing until a church scans it, and it
-          opens no records by itself.
+          This card is permanent: it is the same code every time it is printed, and it identifies
+          this member alone. Nothing is recorded until a church scans it, and it opens no records
+          by itself.
         </p>
       )}
     </div>

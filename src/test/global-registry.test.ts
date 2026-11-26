@@ -156,10 +156,12 @@ describe("filterGlobalPeople", () => {
 });
 
 describe("identityCardNote", () => {
-  it("says how many cards are live, and what to do when there are none", () => {
-    expect(identityCardNote(1)).toContain("1 working card");
-    expect(identityCardNote(2)).toContain("2 working cards");
-    expect(identityCardNote(0)).toContain("No card yet");
+  // The card is permanent now, so the note no longer counts live cards or
+  // invites the office to void one: it says there is a card, and what it does.
+  it("says a permanent card exists, and what to do when there is none", () => {
+    expect(identityCardNote(1)).toContain("Permanent card");
+    expect(identityCardNote(1)).toContain("same code");
+    expect(identityCardNote(0)).toContain("No card created yet");
   });
 });
 

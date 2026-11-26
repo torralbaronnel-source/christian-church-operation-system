@@ -27,6 +27,7 @@ import { prayerApi, publicPrayerApi } from "./prayer.server";
 import { publicEventsApi } from "./public-events.server";
 import { publicPassApi } from "./public-pass.server";
 import { platformIdentitiesApi } from "./platform-identities.server";
+import { platformLoginsApi } from "./platform-logins.server";
 import { privacyApi } from "./privacy.server";
 import { platformHealthApi } from "./platform-health.server";
 import { docsApi } from "./docs.server";
@@ -102,6 +103,9 @@ apiApp.route("/platform/membership", platformMembershipApi);
 // whether the card still works. Console only - one person may belong to several
 // churches, so no single church portal may see this list.
 apiApp.route("/platform/identities", platformIdentitiesApi);
+// One email address = one login. The console asks this before it creates a church
+// or an admin, and repairs an address that already points at two accounts.
+apiApp.route("/platform/logins", platformLoginsApi);
 // Service health for the console. Mounted before `/platform` so it is matched first.
 apiApp.route("/platform/health", platformHealthApi);
 apiApp.route("/docs", docsApi);

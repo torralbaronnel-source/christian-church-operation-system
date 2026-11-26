@@ -3,7 +3,6 @@ import { Link } from "@tanstack/react-router";
 import {
   CalendarClock,
   CalendarDays,
-  CheckCircle2,
   ImagePlus,
   MapPin,
   Pencil,
@@ -16,11 +15,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { archiveNotice, actingRoles, canCreateEvent, capacityFill, dateChip, eventCounts, eventFilterLabels, eventFilters, eventStatusOf, filterEvents, formatEventDate, formatTimeRange, localDateIso, roleLabel, scheduleDeniedMessage, type EventFilter, type EventRecord } from "./events-directory";
-import { completeEventFn, createEventFn, loadEventsFn, updateEventFn, uploadEventCoverFn } from "./events.functions";
+import { archiveNotice, actingRoles, canCreateEvent, capacityFill, checkinToggle, dateChip, eventCounts, eventFilterLabels, eventFilters, eventStatusOf, filterEvents, formatEventDate, formatTimeRange, localDateIso, roleLabel, scheduleDeniedMessage, type EventFilter, type EventRecord } from "./events-directory";
+import { setCheckinOpenFn, createEventFn, loadEventsFn, updateEventFn, uploadEventCoverFn } from "./events.functions";
 import { useActiveChurch } from "@/lib/active-church";
 import { useAuth } from "@/lib/auth-query";
 import { Empty, Field, FormSection, Notice, Panel, Pill, SubmitButton, Modal } from "./events-ui";
+import { Switch } from "@/components/ui/switch";
 type Dialog =
   | { kind: "none" }
   | { kind: "create" }
@@ -43,7 +43,7 @@ function EventCard({
   canSchedule,
   busy,
   onEdit,
-  onComplete,
+  onToggle,
 }: {
   event: EventRecord;
   status: keyof typeof statusLabel;
@@ -52,9 +52,10 @@ function EventCard({
   canSchedule: boolean;
   busy: boolean;
   onEdit: () => void;
-  onComplete: () => void;
+  onToggle: (open: boolean) => void;
 }) {
   const chip = dateChip(event.eventDate);
+  const gate = checkinToggle(event, localDateIso());
   const [loaded, setLoaded] = useState(false);
 
   return (
@@ -143,6 +144,31 @@ function EventCard({
             </div>
           )}
         </div>
+
+        {/* The check-in switch is spelled out, not guessed at. The old icon-only
+         * button was mistaken for closing the event itself, so the state is in
+         * words and the switch says what throwing it does. */}
+        {canSchedule && (
+          <div className="rounded-lg border border-border bg-muted/30 px-2.5 py-2">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold leading-tight">
+                  {gate.switchLabel}
+                </p>
+                <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">
+                  {gate.hint}
+                </p>
+              </div>
+              <Switch
+                checked={gate.open}
+                disabled={!gate.canToggle || busy}
+                aria-label={gate.switchLabel}
+                onCheckedChange={(next) => onToggle(next)}
+                className="mt-0.5 shrink-0"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center gap-1 border-t border-border px-2.5 py-2">
@@ -156,33 +182,17 @@ function EventCard({
           </Link>
         </Button>
         {canSchedule && (
-          <>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="evt-press h-8 w-8 px-0 text-[11px]"
-              aria-label={`Edit ${event.title}`}
-              title="Edit"
-              onClick={onEdit}
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </Button>
-            {status !== "completed" && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="evt-press h-8 w-8 px-0 text-[11px]"
-                aria-label={`Close ${event.title}`}
-                title="Close check-in"
-                disabled={busy}
-                onClick={onComplete}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              </Button>
-            )}
-          </>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="evt-press h-8 w-8 px-0 text-[11px]"
+            aria-label={`Edit ${event.title}`}
+            title="Edit"
+            onClick={onEdit}
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </Button>
         )}
       </div>
     </article>
@@ -236,15 +246,20 @@ export function EventsWorkspace({ role }: { role: string }) {
     setDialog({ kind: "create" });
   }
 
-  async function complete(event: EventRecord) {
+  async function toggleCheckin(event: EventRecord, open: boolean) {
     setBusy(true);
-    const result = await completeEventFn({ data: { id: event.id, actorRole: role, churchId } });
+    const result = await setCheckinOpenFn({ data: { id: event.id, open, actorRole: role, churchId } });
     setBusy(false);
     if (!result.ok) {
       setNotice(result.error);
       return;
     }
-    setNotice(result.warning ?? `Closed ${result.data.title}. Check-in is now locked.`);
+    setNotice(
+      result.warning ??
+        (open
+          ? `Check-in is open again for ${result.data.title}.`
+          : `Check-in is closed for ${result.data.title}. Nobody can be checked in until you switch it back on.`),
+    );
     await refresh();
   }
 
@@ -327,7 +342,7 @@ export function EventsWorkspace({ role }: { role: string }) {
                 canSchedule={canSchedule}
                 busy={busy}
                 onEdit={() => setDialog({ kind: "edit", event })}
-                onComplete={() => void complete(event)}
+                onToggle={(open) => void toggleCheckin(event, open)}
               />
             );
           })}

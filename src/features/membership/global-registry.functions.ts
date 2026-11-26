@@ -27,12 +27,6 @@ export const issueGlobalPassFn = (input: { data: { memberId: string } }) =>
     { method: "POST", body: input.data },
   );
 
-export const revokeGlobalPassFn = (input: { data: { tokenId: string; reason?: string } }) =>
-  apiRequest<{ ok: boolean; error?: string }>("/api/platform/identities/pass/revoke", {
-    method: "POST",
-    body: input.data,
-  });
-
 export const linkGlobalPeopleFn = (input: {
   data: { sourceId: string; targetId: string; reason: string };
 }) =>

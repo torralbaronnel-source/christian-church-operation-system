@@ -26,7 +26,6 @@ import {
   issueGlobalPassFn,
   linkGlobalPeopleFn,
   listGlobalPeopleFn,
-  revokeGlobalPassFn,
   sharedNumbersFn,
   unlinkGlobalPersonFn,
 } from "./global-registry.functions";
@@ -84,33 +83,12 @@ export function GlobalRegistrySection({ canWrite }: { canWrite: boolean }) {
       const issued = await issueGlobalPassFn({ data: { memberId: row.memberId } });
       setNotice(
         issued.ok
-          ? `A card is ready for ${row.displayName}. The pass it replaces no longer works.`
+          ? `${row.displayName}'s card is ready. It is the same code every time it is printed, so the card they already hold still works.`
           : (issued.error ?? "That card could not be created."),
       );
       await load();
     } catch (failure) {
       setNotice(failure instanceof Error ? failure.message : "That card could not be created.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function voidPass(row: GlobalPersonRow) {
-    if (!canWrite || row.liveTokenIds.length === 0) return;
-    setBusy(true);
-    setNotice("");
-    try {
-      const result = await revokeGlobalPassFn({
-        data: { tokenId: row.liveTokenIds[0]!, reason: "Voided from the global registry." },
-      });
-      setNotice(
-        result.ok
-          ? `${row.displayName}'s card is void. Create a new one to hand out.`
-          : (result.error ?? "That card could not be voided."),
-      );
-      await load();
-    } catch (failure) {
-      setNotice(failure instanceof Error ? failure.message : "That card could not be voided.");
     } finally {
       setBusy(false);
     }
@@ -267,16 +245,9 @@ export function GlobalRegistrySection({ canWrite }: { canWrite: boolean }) {
                 <div className="flex shrink-0 flex-wrap items-center gap-1">
                   <MetaPill>{row.status}</MetaPill>
                   {canWrite && (
-                    <>
-                      <RowAction onClick={() => void issuePass(row)} disabled={busy}>
-                        {row.livePass ? "New card" : "Create card"}
-                      </RowAction>
-                      {row.livePass && (
-                        <RowAction onClick={() => void voidPass(row)} disabled={busy}>
-                          Void card
-                        </RowAction>
-                      )}
-                    </>
+                    <RowAction onClick={() => void issuePass(row)} disabled={busy}>
+                      {row.livePass ? "Show card" : "Create card"}
+                    </RowAction>
                   )}
                   <Button
                     type="button"
