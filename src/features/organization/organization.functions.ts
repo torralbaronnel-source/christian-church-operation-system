@@ -196,3 +196,68 @@ export const loadPlaceHistoryFn = (input: { id: string }) =>
     method: "POST",
     body: input,
   });
+
+// ---------------------------------------------------------------------------
+// Organizations: who owns a church's records, and which governance model applies.
+// ---------------------------------------------------------------------------
+
+export type OrganizationView = {
+  id: string;
+  name: string;
+  slug: string;
+  governance: string;
+  description: string | null;
+  countryCode: string | null;
+  status: string;
+  headquartersChurchId: string | null;
+  headquartersName: string | null;
+  churchCount: number;
+  memberCount: number;
+};
+
+export type OrganizationChurchRow = {
+  churchId: string;
+  name: string;
+  slug: string;
+  status: string;
+  districtName: string | null;
+  regionName: string | null;
+  memberCount: number;
+  isHeadquarters: boolean;
+};
+
+export const loadOrganizationsFn = () =>
+  apiRequest<OrganizationView[]>("/api/platform/organization/organizations", {
+    method: "POST",
+    body: {},
+  });
+
+export const loadOrganizationChurchesFn = (input: { organizationId: string }) =>
+  apiRequest<OrganizationChurchRow[]>("/api/platform/organization/organization/churches", {
+    method: "POST",
+    body: input,
+  });
+
+export const createOrganizationFn = (input: {
+  name: string;
+  slug: string;
+  governance?: string;
+  description?: string | null;
+  countryCode?: string | null;
+}) =>
+  apiRequest<{ id: string; name: string; slug: string; governance: string }>(
+    "/api/platform/organization/organization/create",
+    { method: "POST", body: input },
+  );
+
+export const organizeChurchFn = (input: { churchId: string; organizationId: string | null }) =>
+  apiRequest<{ churchId: string; organizationId: string | null }>(
+    "/api/platform/organization/church/organize",
+    { method: "POST", body: input },
+  );
+
+export const setHeadquartersFn = (input: { organizationId: string; churchId: string | null }) =>
+  apiRequest<{ organizationId: string; headquartersChurchId: string | null }>(
+    "/api/platform/organization/headquarters",
+    { method: "POST", body: input },
+  );

@@ -35,17 +35,25 @@ import {
   breadcrumbFor,
   churchRelationshipTypes,
   duplicateVerdict,
+  governanceDescriptions,
+  governanceLabels,
+  governanceModels,
+  governanceSummary,
   groupPlacementsByRegion,
   isArchivedStatus,
+  isGovernanceModel,
   matchesOrganization,
+  normalizeOrgSlug,
   orgLevelLabels,
   orgLevels,
+  orgSlugVerdict,
   parseChurchImport,
   placeStatusLabels,
   relationshipTypeLabels,
   seatPlaceLabel,
   type ChurchRelationshipType,
   type DirectoryLevel,
+  type GovernanceModel,
   type ImportRow,
   type OrgLevel,
   type PlaceStatus,
@@ -58,21 +66,26 @@ import type {
 } from "./organization.server";
 import {
   createDistrictFn,
+  createOrganizationFn,
   createRegionFn,
   createRelationshipFn,
   endRelationshipFn,
   importChurchesFn,
   loadHierarchyFn,
+  loadOrganizationsFn,
   loadPlaceHistoryFn,
   loadReachFn,
   loadRelationshipsFn,
   loadSeatsFn,
+  organizeChurchFn,
   placeChurchFn,
   registerChurchInDistrictFn,
   revokeSeatFn,
   saveSeatFn,
+  setHeadquartersFn,
   setPlaceStatusFn,
   type HierarchyPayload,
+  type OrganizationView,
 } from "./organization.functions";
 
 // Console → Organization, drawn as a directory rather than a set of forms.
@@ -112,6 +125,9 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
   const [selection, setSelection] = useState<Selection>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState<AddMode>(null);
+  const [organizations, setOrganizations] = useState<OrganizationView[]>([]);
+  /** The organization whose detail is open, or null for the list. */
+  const [organizationFocus, setOrganizationFocus] = useState<string | null>(null);
 
   const staff = useQuery(platformStaffQuery());
 
@@ -130,6 +146,13 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
       setReach(nextReach);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not load the organization.");
+    }
+    // Organizations are a newer part of the console, so they load on their own:
+    // an API that does not serve them yet must not blank the directory above.
+    try {
+      setOrganizations(await loadOrganizationsFn());
+    } catch {
+      setOrganizations([]);
     }
   }
 
@@ -614,6 +637,29 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
           </section>
         </div>
       )}
+
+      <OrganizationsPanel
+        organizations={organizations}
+        churches={churches}
+        canWrite={canWrite}
+        busy={busy}
+        focus={organizationFocus}
+        onFocus={setOrganizationFocus}
+        onCreate={(input) =>
+          run(() => createOrganizationFn(input), `${input.name} created with the ${governanceLabels[input.governance]} model.`)
+        }
+        onLinkChurch={(input) =>
+          run(
+            () => organizeChurchFn(input),
+            input.organizationId
+              ? "Church linked. Its records stay its own."
+              : "Church detached. It stands on its own.",
+          )
+        }
+        onSetHeadquarters={(input) =>
+          run(() => setHeadquartersFn(input), "Mother church recorded.")
+        }
+      />
 
       <Panel
         title="Church relationships"
@@ -2118,5 +2164,303 @@ function SeatForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Organizations: who owns a church's records, and which governance model its
+ * parent works under.
+ *
+ * Deliberately a separate workspace from the Region - District - Church directory
+ * above: grouping says where a church is found, an organization says whose
+ * records those are. Linking a church here moves one column and nothing else.
+ */
+function OrganizationsPanel({
+  organizations,
+  churches,
+  canWrite,
+  busy,
+  focus,
+  onFocus,
+  onCreate,
+  onLinkChurch,
+  onSetHeadquarters,
+}: {
+  organizations: OrganizationView[];
+  churches: HierarchyPayload["churches"];
+  canWrite: boolean;
+  busy: boolean;
+  focus: string | null;
+  onFocus: (id: string | null) => void;
+  onCreate: (input: { name: string; slug: string; governance: GovernanceModel }) => Promise<void>;
+  onLinkChurch: (input: { churchId: string; organizationId: string | null }) => Promise<void>;
+  onSetHeadquarters: (input: { organizationId: string; churchId: string | null }) => Promise<void>;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [governance, setGovernance] = useState<GovernanceModel>("centralized");
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [linked, setLinked] = useState<Record<string, string | null>>({});
+
+  const slugValue = slugTouched ? slug : normalizeOrgSlug(name);
+  const slugCheck = orgSlugVerdict(slugValue);
+  const open = focus ? organizations.find((row) => row.id === focus) ?? null : null;
+
+  if (open) {
+    return (
+      <section className="overflow-hidden rounded-lg border border-border bg-card">
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="min-w-0">
+            <button
+              type="button"
+              onClick={() => onFocus(null)}
+              className="text-[10px] uppercase tracking-wide text-muted-foreground hover:underline"
+            >
+              Organizations
+            </button>
+            <p className="mt-0.5 flex flex-wrap items-center gap-2 text-sm font-semibold">
+              {open.name}
+              {isArchivedStatus(open.status) && (
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                  Archived
+                </span>
+              )}
+            </p>
+            <p className="text-[11px] text-muted-foreground">{governanceSummary(open.governance)}</p>
+          </div>
+          <div className="flex flex-wrap gap-2 text-right">
+            <Fact label="Churches" value={open.churchCount} />
+            <Fact label="People" value={open.memberCount.toLocaleString("en-PH")} />
+          </div>
+        </div>
+
+        <div className="space-y-4 p-4">
+          <div>
+            <p className="mb-1.5 text-[11px] font-medium">Owned churches</p>
+            {churches.length === 0 ? (
+              <p className="rounded-md border border-dashed border-border px-3 py-4 text-[11px] text-muted-foreground">
+                No churches yet. Link one from the directory below.
+              </p>
+            ) : (
+              <ul className="divide-y divide-border rounded-md border border-border">
+                {churches.map((church) => {
+                  const isHq = open.headquartersChurchId === church.churchId;
+                  return (
+                    <li key={church.churchId} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-medium">{church.name}</p>
+                        <p className="text-[10px] text-muted-foreground">
+                          {breadcrumbFor([church.regionName, church.districtName, church.slug])}
+                          {church.memberCount > 0 ? ` · ${church.memberCount.toLocaleString("en-PH")} people` : ""}
+                        </p>
+                      </div>
+                      {isHq && (
+                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">
+                          Mother church
+                        </span>
+                      )}
+                      {canWrite && !isHq && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-6 text-[10px]"
+                          disabled={busy}
+                          onClick={() =>
+                            void onSetHeadquarters({ organizationId: open.id, churchId: church.churchId })
+                          }
+                        >
+                          Make mother church
+                        </Button>
+                      )}
+                      {canWrite && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-6 text-[10px]"
+                          disabled={busy}
+                          onClick={() => void onLinkChurch({ churchId: church.churchId, organizationId: null })}
+                        >
+                          Detach
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {canWrite && (
+            <div className="rounded-md border border-border p-3">
+              <p className="mb-2 text-[11px] font-medium">Link a church into this organization</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  aria-label="Church to link"
+                  className="h-7 rounded border border-border bg-background px-2 text-[11px]"
+                  value={linked[open.id] ?? ""}
+                  onChange={(event) => setLinked((current) => ({ ...current, [open.id]: event.target.value }))}
+                >
+                  <option value="">Choose a church…</option>
+                  {churches
+                    .filter((church) => church.organizationId !== open.id)
+                    .map((church) => (
+                      <option key={church.churchId} value={church.churchId}>
+                        {church.name}
+                      </option>
+                    ))}
+                </select>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 text-[11px]"
+                  disabled={busy || !(linked[open.id] ?? "")}
+                  onClick={() =>
+                    void onLinkChurch({ churchId: linked[open.id] ?? "", organizationId: open.id })
+                  }
+                >
+                  Link
+                </Button>
+              </div>
+              <p className="mt-2 text-[10px] text-muted-foreground">
+                Linking moves ownership of the church&apos;s records. It never copies a member, gift or event,
+                and detaching leaves the church standing exactly as it is.
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <p className="text-[11px] font-medium">Organizations</p>
+        {canWrite && !creating && (
+          <Button type="button" size="sm" className="h-7 gap-1.5 text-[11px]" onClick={() => setCreating(true)}>
+            <Plus className="h-3 w-3" aria-hidden /> Add organization
+          </Button>
+        )}
+      </div>
+
+      {creating && canWrite && (
+        <div className="space-y-2 border-b border-border bg-muted/30 p-3">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-[10px] uppercase tracking-wide text-muted-foreground">Name</span>
+              <Input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Grace Network"
+                className="h-7 text-[11px]"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[10px] uppercase tracking-wide text-muted-foreground">Address</span>
+              <Input
+                value={slugValue}
+                onChange={(event) => {
+                  setSlugTouched(true);
+                  setSlug(event.target.value);
+                }}
+                placeholder="grace-network"
+                className="h-7 text-[11px]"
+              />
+            </label>
+          </div>
+          {!slugCheck.ok && slugValue.trim() !== "" && (
+            <p className="text-[10px] text-rose-600">{slugCheck.reason}</p>
+          )}
+          <label className="block">
+            <span className="mb-1 block text-[10px] uppercase tracking-wide text-muted-foreground">
+              Governance model
+            </span>
+            <select
+              aria-label="Governance model"
+              className="h-7 w-full rounded border border-border bg-background px-2 text-[11px]"
+              value={governance}
+              onChange={(event) => setGovernance(event.target.value as GovernanceModel)}
+            >
+              {governanceModels.map((model) => (
+                <option key={model} value={model}>
+                  {governanceLabels[model]}
+                </option>
+              ))}
+            </select>
+            <span className="mt-1 block text-[10px] text-muted-foreground">
+              {governanceDescriptions[governance]}
+            </span>
+          </label>
+          <div className="flex gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 text-[11px]"
+              disabled={busy || name.trim().length < 2 || !slugCheck.ok}
+              onClick={() =>
+                void onCreate({ name: name.trim(), slug: slugValue, governance }).then(() => {
+                  setCreating(false);
+                  setName("");
+                  setSlug("");
+                  setSlugTouched(false);
+                  setGovernance("centralized");
+                })
+              }
+            >
+              Create organization
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 text-[11px]"
+              onClick={() => setCreating(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <div className="p-2">
+        {organizations.length === 0 ? (
+          <p className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+            No organization yet. A church can run on its own, so this is not required.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {organizations.map((row) => (
+              <li key={row.id}>
+                <button
+                  type="button"
+                  onClick={() => onFocus(row.id)}
+                  className="flex w-full flex-wrap items-center gap-2 px-2 py-2 text-left hover:bg-muted/60"
+                >
+                  <Layers className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[11px] font-medium">{row.name}</span>
+                    <span className="block text-[10px] text-muted-foreground">
+                      {governanceLabels[isGovernanceModel(row.governance) ? row.governance : "centralized"]}
+                      {row.headquartersName ? ` · mother church ${row.headquartersName}` : ""}
+                    </span>
+                  </span>
+                  {isArchivedStatus(row.status) && (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      Archived
+                    </span>
+                  )}
+                  <span className="text-[10px] text-muted-foreground">
+                    {row.churchCount} {row.churchCount === 1 ? "church" : "churches"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
   );
 }

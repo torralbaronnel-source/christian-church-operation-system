@@ -581,3 +581,72 @@ export function groupPlacementsByRegion(placements: PlacementForTree[]): Hierarc
     unplaced: [...unplaced].sort((a, b) => a.name.localeCompare(b.name)),
   };
 }
+
+/**
+ * The governance models an organization may declare.
+ *
+ * The engine is the same for every model; this setting says how much authority
+ * the parent holds over its units, so another denomination is not forced into
+ * this project's own centralized arrangement.
+ */
+export const governanceModels = ["centralized", "federated", "independent", "hybrid"] as const;
+export type GovernanceModel = (typeof governanceModels)[number];
+
+export const governanceLabels: Record<GovernanceModel, string> = {
+  centralized: "Centralized",
+  federated: "Federated",
+  independent: "Independent",
+  hybrid: "Hybrid",
+};
+
+export const governanceDescriptions: Record<GovernanceModel, string> = {
+  centralized: "The parent organization has full administrative authority over its units.",
+  federated: "Organizations cooperate while keeping their own ownership and administration.",
+  independent: "Each church runs on its own, with no mandatory parent above it.",
+  hybrid: "Central authority for some modules, independent management for the rest.",
+};
+
+export function isGovernanceModel(value: string): value is GovernanceModel {
+  return (governanceModels as readonly string[]).includes(value);
+}
+
+/**
+ * Whether a unit below may set its own policy instead of inheriting the parent's.
+ *
+ * `centralized` and `federated` are the two cases people mix up: a federation
+ * lets units differ, a centralized network does not. This is the one place that
+ * distinction lives, so no screen has to decide it again.
+ */
+export function parentMayOverride(governance: GovernanceModel | string): boolean {
+  return governance === "independent" || governance === "hybrid";
+}
+
+/** A governance model as a person reads it in one line. */
+export function governanceSummary(governance: GovernanceModel | string): string {
+  const model: GovernanceModel = isGovernanceModel(governance) ? governance : "centralized";
+  return parentMayOverride(model)
+    ? `${governanceLabels[model]} - units may set their own policy.`
+    : `${governanceLabels[model]} - units inherit the parent's policy.`;
+}
+
+/**
+ * An organization's permanent address: lowercase letters, digits and single
+ * hyphens, at least three characters, like a church's own slug.
+ */
+export function normalizeOrgSlug(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+}
+
+export function orgSlugVerdict(value: string): RuleVerdict {
+  const slug = normalizeOrgSlug(value);
+  if (slug.length < 3) return { ok: false, reason: "The address must be at least 3 characters." };
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    return { ok: false, reason: "Use only lowercase letters, numbers and single hyphens." };
+  }
+  return { ok: true };
+}

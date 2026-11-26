@@ -226,6 +226,71 @@ platformOrganizationApi.post("/place/history", async (c) => {
   return c.json(await listPlaceHistory({ id: data.id }));
 });
 
+platformOrganizationApi.post("/organization/churches", async (c) => {
+  await requireDevAccess("read");
+  const data = z
+    .object({ organizationId: z.string().trim().min(1, "Choose the organization.") })
+    .parse(await readBody(c));
+  const { listOrganizationChurches } = await import("@/features/organization/organization.server");
+  return c.json(await listOrganizationChurches(data.organizationId));
+});
+
+/** POST /api/platform/organization/organizations — every organization and its size. */
+platformOrganizationApi.post("/organizations", async (c) => {
+  await requireDevAccess("read");
+  const { listOrganizations } = await import("@/features/organization/organization.server");
+  return c.json(await listOrganizations());
+});
+
+platformOrganizationApi.post("/organization/create", async (c) => {
+  const staff = await requireDevAccess("write");
+  const data = z
+    .object({
+      name: z.string().trim().min(2, "An organization name is required."),
+      slug: z.string().trim().min(3, "The address must be at least 3 characters."),
+      governance: z.string().trim().optional(),
+      description: z.string().trim().max(500).nullable().optional(),
+      countryCode: z.string().trim().max(2).nullable().optional(),
+    })
+    .parse(await readBody(c));
+  const { createOrganization } = await import("@/features/organization/organization.server");
+  const result = await createOrganization({
+    name: data.name,
+    slug: data.slug,
+    ...(data.governance ? { governance: data.governance } : {}),
+    description: data.description ?? null,
+    countryCode: data.countryCode ?? null,
+    actor: staff.email,
+  });
+  return c.json(result);
+});
+
+/** POST /api/platform/organization/church/organize — link, move or detach a church. */
+platformOrganizationApi.post("/church/organize", async (c) => {
+  const staff = await requireDevAccess("write");
+  const data = z
+    .object({
+      churchId: z.string().trim().min(1, "Choose the church."),
+      organizationId: z.string().trim().min(1).nullable(),
+    })
+    .parse(await readBody(c));
+  const { setChurchOrganization } = await import("@/features/organization/organization.server");
+  return c.json(await setChurchOrganization({ ...data, actor: staff.email }));
+});
+
+/** POST /api/platform/organization/headquarters — name or clear the mother church. */
+platformOrganizationApi.post("/headquarters", async (c) => {
+  const staff = await requireDevAccess("write");
+  const data = z
+    .object({
+      organizationId: z.string().trim().min(1, "Choose the organization."),
+      churchId: z.string().trim().min(1).nullable(),
+    })
+    .parse(await readBody(c));
+  const { setOrganizationHeadquarters } = await import("@/features/organization/organization.server");
+  return c.json(await setOrganizationHeadquarters({ ...data, actor: staff.email }));
+});
+
 /** POST /api/platform/organization/reach — what the signed-in staff member reaches. */
 platformOrganizationApi.post("/reach", async (c) => {
   const staff = await requireDevAccess("read");

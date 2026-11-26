@@ -24,12 +24,13 @@ const timestamps = {
     .default(sql`(current_timestamp)`),
 };
 
-/** Churches / organizations — the tenant root. */
-export const organizations = sqliteTable("organizations", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  ...timestamps,
-});
+/**
+ * Churches / organizations — the tenant root.
+ *
+ * The `organizations` table itself is declared further down, beside the
+ * regional grouping: an organization owns churches and carries its governance
+ * model, so it belongs with the hierarchy rather than here.
+ */
 
 /**
  * Churches provisioned from the platform `/dev` portal.
@@ -51,6 +52,13 @@ export const churches = sqliteTable(
     districtId: text("district_id").references((): AnySQLiteColumn => districts.id, {
       onDelete: "set null",
     }),
+    // Which organization owns this church's records. Nullable on purpose: a
+    // church may stand alone, and dissolving an organization detaches its
+    // churches instead of deleting them.
+    organizationId: text("organization_id").references(
+      (): AnySQLiteColumn => organizations.id,
+      { onDelete: "set null" },
+    ),
     customDomain: text("custom_domain"),
     faviconUrl: text("favicon_url"),
     logoUrl: text("logo_url"), // horizontal logo, light background
@@ -1479,6 +1487,44 @@ export type ChurchPrivacySettingsRow = typeof churchPrivacySettings.$inferSelect
  * A region is an administrative grouping, never a data tenant. It answers "which
  * churches does this leader oversee?", not "whose records are these?".
  */
+/**
+ * An organization is the ownership boundary a mother church governs.
+ *
+ * Regions, districts and churches say how churches are grouped for
+ * administration; an organization says whose records those churches are and
+ * which governance model their parent may apply. `headquartersChurchId` is the
+ * mother church / headquarters, when the organization has one.
+ *
+ * `governance` is configurable rather than fixed, because another denomination
+ * may run a federation or fully independent churches on the same engine.
+ *
+ * The unique name/slug and `onDelete: "set null"` from churches are both
+ * deliberate: an organization is never dissolved by cascade.
+ */
+export const organizations = sqliteTable(
+  "organizations",
+  {
+    id: text("id").primaryKey(), // org_<uuid>
+    name: text("name").notNull(),
+    slug: text("slug").notNull(), // permanent address, like a church slug
+    governance: text("governance").notNull().default("centralized"), // centralized | federated | independent | hybrid
+    headquartersChurchId: text("headquarters_church_id").references(
+      (): AnySQLiteColumn => churches.id,
+      { onDelete: "set null" },
+    ),
+    description: text("description"),
+    countryCode: text("country_code"),
+    status: text("status").notNull().default("active"), // active | archived
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("organizations_name_idx").on(table.name),
+    uniqueIndex("organizations_slug_idx").on(table.slug),
+    index("organizations_governance_idx").on(table.governance),
+    index("organizations_status_idx").on(table.status),
+  ],
+);
+
 export const regions = sqliteTable(
   "regions",
   {

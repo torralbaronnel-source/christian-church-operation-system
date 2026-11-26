@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, like, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, like, or, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import {
   auditLogs,
@@ -7,6 +7,7 @@ import {
   churches,
   districts,
   organizationalMemberships,
+  organizations,
   platformUsers,
   regions,
 } from "@/lib/schema";
@@ -17,9 +18,12 @@ import {
   churchRelationshipTypes,
   isArchivedStatus,
   isChurchRelationshipType,
+  isGovernanceModel,
   isOrgLevel,
   isPlaceStatus,
+  normalizeOrgSlug,
   orgScopeVerdict,
+  orgSlugVerdict,
   relationshipTypeLabels,
   relationshipVerdict,
   type ChurchPlacement,
@@ -69,6 +73,8 @@ export type ChurchPlacementRow = ChurchPlacement & {
   districtId: string | null;
   /** Live member roll size, so a district can show what it actually holds. */
   memberCount: number;
+  /** The organization that owns this church's records, if any. */
+  organizationId: string | null;
 };
 
 export type RegionWithDistricts = {
@@ -95,6 +101,7 @@ export async function listChurchPlacements(): Promise<ChurchPlacementRow[]> {
       districtStatus: districts.status,
       regionId: districts.regionId,
       regionName: regions.name,
+      organizationId: churches.organizationId,
     })
     .from(churches)
     .leftJoin(districts, eq(churches.districtId, districts.id))
@@ -123,6 +130,7 @@ export async function listChurchPlacements(): Promise<ChurchPlacementRow[]> {
     regionId: row.regionId ?? null,
     regionName: row.regionName ?? null,
     memberCount: members.get(row.churchId) ?? 0,
+    organizationId: row.organizationId ?? null,
   }));
 }
 
@@ -816,4 +824,291 @@ export async function staffReach(staffId: string): Promise<StaffReach> {
     seats.some((seat) => canSeeChurch(seat, church)),
   );
   return { seats, visibleChurchIds: visible.map((church) => church.churchId) };
+}
+
+// ---------------------------------------------------------------------------
+// Organizations: the ownership boundary a mother church governs.
+// ---------------------------------------------------------------------------
+
+export type OrganizationView = {
+  id: string;
+  name: string;
+  slug: string;
+  governance: string;
+  description: string | null;
+  countryCode: string | null;
+  status: string;
+  headquartersChurchId: string | null;
+  headquartersName: string | null;
+  churchCount: number;
+  memberCount: number;
+};
+
+export type OrganizationChurchRow = {
+ churchId: string;
+  name: string;
+  slug: string;
+  status: string;
+  districtName: string | null;
+  regionName: string | null;
+  memberCount: number;
+  /** True when this church is the organization's mother church / headquarters. */
+  isHeadquarters: boolean;
+};
+
+/** Every organization with its size, for the console's registry. */
+export async function listOrganizations(): Promise<OrganizationView[]> {
+  const db = await getDb();
+  const rows = await db
+    .select({
+      id: organizations.id,
+      name: organizations.name,
+      slug: organizations.slug,
+      governance: organizations.governance,
+      description: organizations.description,
+      countryCode: organizations.countryCode,
+      status: organizations.status,
+      headquartersChurchId: organizations.headquartersChurchId,
+      headquartersName: sql<
+        string | null
+      >`(select hq.name from churches hq where hq.id = ${organizations.headquartersChurchId})`,
+    })
+    .from(organizations)
+    .orderBy(asc(organizations.name));
+
+  // Two grouped reads rather than a query per organization, so the registry stays
+  // fast with a hundred organizations in it.
+  const churchCounts = await db
+    .select({ organizationId: churches.organizationId, total: sql<number>`count(*)` })
+    .from(churches)
+    .where(isNotNull(churches.organizationId))
+    .groupBy(churches.organizationId);
+
+  const churchIds = await db
+    .select({ churchId: churches.id, organizationId: churches.organizationId })
+    .from(churches)
+    .where(isNotNull(churches.organizationId));
+  const memberCounts = await db
+    .select({ churchId: churchMembers.churchId, total: sql<number>`count(*)` })
+    .from(churchMembers)
+    .groupBy(churchMembers.churchId);
+  const membersByChurch = new Map(memberCounts.map((row) => [row.churchId, Number(row.total)]));
+  const membersByOrg = new Map<string, number>();
+  for (const row of churchIds) {
+    const orgId = row.organizationId;
+    if (!orgId) continue;
+    membersByOrg.set(orgId, (membersByOrg.get(orgId) ?? 0) + (membersByChurch.get(row.churchId) ?? 0));
+  }
+
+  const counts = new Map(churchCounts.map((row) => [row.organizationId ?? "", Number(row.total)]));
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    governance: row.governance,
+    description: row.description ?? null,
+    countryCode: row.countryCode ?? null,
+    status: row.status,
+    headquartersChurchId: row.headquartersChurchId ?? null,
+    headquartersName: row.headquartersName ?? null,
+    churchCount: counts.get(row.id) ?? 0,
+    memberCount: membersByOrg.get(row.id) ?? 0,
+  }));
+}
+
+/** The churches an organization owns, with where each sits. */
+export async function listOrganizationChurches(organizationId: string): Promise<OrganizationChurchRow[]> {
+  const db = await getDb();
+  const org = await db
+    .select({ id: organizations.id, headquartersChurchId: organizations.headquartersChurchId })
+    .from(organizations)
+    .where(eq(organizations.id, organizationId))
+    .limit(1);
+  if (org.length === 0) throw new Error("That organization was not found.");
+  const headquartersId = org[0]!.headquartersChurchId ?? null;
+
+  const rows = await db
+    .select({
+      churchId: churches.id,
+      name: churches.name,
+      slug: churches.slug,
+      status: churches.status,
+      districtName: districts.name,
+      regionName: regions.name,
+    })
+    .from(churches)
+    .leftJoin(districts, eq(churches.districtId, districts.id))
+    .leftJoin(regions, eq(districts.regionId, regions.id))
+    .where(eq(churches.organizationId, organizationId))
+    .orderBy(asc(churches.name));
+
+  return rows.map((row) => ({
+    churchId: row.churchId,
+    name: row.name,
+    slug: row.slug,
+    status: row.status,
+    districtName: row.districtName ?? null,
+    regionName: row.regionName ?? null,
+    memberCount: 0,
+    isHeadquarters: row.churchId === headquartersId,
+  }));
+}
+
+/** Create an organization. A name and address are unique across the platform. */
+export async function createOrganization(input: {
+  name: string;
+  slug: string;
+  governance?: string;
+  description?: string | null;
+  countryCode?: string | null;
+  actor?: string;
+}): Promise<{ id: string; name: string; slug: string; governance: string }> {
+  const name = input.name.trim();
+  if (name.length < 2) throw new Error("An organization name is required.");
+  const slug = normalizeOrgSlug(input.slug || name);
+  const slugCheck = orgSlugVerdict(slug);
+  if (!slugCheck.ok) throw new Error(slugCheck.reason);
+  const governance = input.governance && isGovernanceModel(input.governance) ? input.governance : "centralized";
+
+  const db = await getDb();
+  const nameClash = await db
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(eq(organizations.name, name))
+    .limit(1);
+  if (nameClash.length > 0) {
+    throw new Error("An organization with that name already exists. Choose another name.");
+  }
+  const slugClash = await db
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(eq(organizations.slug, slug))
+    .limit(1);
+  if (slugClash.length > 0) {
+    throw new Error("That address is already taken. Choose another one.");
+  }
+
+  const id = newId("org");
+  await db.insert(organizations).values({
+    id,
+    name,
+    slug,
+    governance,
+    description: input.description?.trim() || null,
+    countryCode: input.countryCode?.trim().toUpperCase() || null,
+    updatedAt: now(),
+  });
+  await writeAudit({
+    action: "create",
+    entity: "organizations",
+    entityId: id,
+    ...auditActor(input.actor),
+    summary: `Created organization ${name}.`,
+    after: { name, slug, governance },
+  });
+  return { id, name, slug, governance };
+}
+
+/**
+ * Link a church to an organization, move it to another, or detach it
+ * (`organizationId: null`).
+ *
+ * Only one column moves. The church keeps every member, gift, event and
+ * certificate it had, and detaching leaves it standing alone rather than
+ * deleting it.
+ */
+export async function setChurchOrganization(input: {
+  churchId: string;
+  organizationId: string | null;
+  actor?: string;
+}): Promise<{ churchId: string; organizationId: string | null }> {
+  const db = await getDb();
+  const church = await db
+    .select({ id: churches.id, name: churches.name, organizationId: churches.organizationId })
+    .from(churches)
+    .where(eq(churches.id, input.churchId))
+    .limit(1);
+  if (church.length === 0) throw new Error("That church was not found.");
+  const current = church[0]!;
+
+  if (input.organizationId) {
+    const org = await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.id, input.organizationId))
+      .limit(1);
+    if (org.length === 0) throw new Error("That organization was not found.");
+  }
+
+  await db
+    .update(churches)
+    .set({ organizationId: input.organizationId, updatedAt: now() })
+    .where(eq(churches.id, input.churchId));
+
+  await writeAudit({
+    action: "update",
+    entity: "churches",
+    entityId: input.churchId,
+    ...auditActor(input.actor),
+    summary: input.organizationId
+      ? `Linked ${current.name} to an organization.`
+      : `Detached ${current.name} from its organization.`,
+    before: { organizationId: current.organizationId ?? null },
+    after: { organizationId: input.organizationId },
+  });
+  return { churchId: input.churchId, organizationId: input.organizationId };
+}
+
+/**
+ * Name a church as the organization's mother church / headquarters, or clear it.
+ *
+ * The headquarters must belong to the organization: naming a church it does not
+ * own would give a parent authority over a church whose records are not its own.
+ */
+export async function setOrganizationHeadquarters(input: {
+  organizationId: string;
+  churchId: string | null;
+  actor?: string;
+}): Promise<{ organizationId: string; headquartersChurchId: string | null }> {
+  const db = await getDb();
+  const org = await db
+    .select({ id: organizations.id, name: organizations.name, headquartersChurchId: organizations.headquartersChurchId })
+    .from(organizations)
+    .where(eq(organizations.id, input.organizationId))
+    .limit(1);
+  if (org.length === 0) throw new Error("That organization was not found.");
+  const place = org[0]!;
+
+  if (input.churchId) {
+    const church = await db
+      .select({ id: churches.id, organizationId: churches.organizationId, name: churches.name })
+      .from(churches)
+      .where(eq(churches.id, input.churchId))
+      .limit(1);
+    if (church.length === 0) throw new Error("That church was not found.");
+    const child = church[0]!;
+    if (child.organizationId !== input.organizationId) {
+      throw new Error(
+        `${child.name} does not belong to ${place.name}. Link it first, then name it as the mother church.`,
+      );
+    }
+  }
+
+  await db
+    .update(organizations)
+    .set({ headquartersChurchId: input.churchId, updatedAt: now() })
+    .where(eq(organizations.id, input.organizationId));
+
+  await writeAudit({
+    action: "update",
+    entity: "organizations",
+    entityId: input.organizationId,
+    ...auditActor(input.actor),
+    summary: input.churchId
+      ? `Named the mother church of ${place.name}.`
+      : `Cleared the mother church of ${place.name}.`,
+    before: { headquartersChurchId: place.headquartersChurchId ?? null },
+    after: { headquartersChurchId: input.churchId },
+  });
+  return { organizationId: input.organizationId, headquartersChurchId: input.churchId };
 }
