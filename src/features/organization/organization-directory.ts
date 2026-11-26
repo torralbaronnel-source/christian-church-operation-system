@@ -255,6 +255,47 @@ export function isArchivedStatus(status: string | null | undefined): boolean {
   return (status ?? "").trim().toLowerCase() === "archived";
 }
 
+/**
+ * Whether a new place would duplicate one that already exists.
+ *
+ * Two districts called "District 1" in the same region are indistinguishable in
+ * the directory, and two churches with the same name in one district are worse:
+ * a leader picks the wrong row and administers the wrong church. So a duplicate
+ * inside one parent is refused.
+ *
+ * The same name elsewhere is left alone: a church in another district has
+ * different siblings, so a genuine second "Saint Mary" is never touched by this.
+ *
+ * Names are compared after folding case, accents and spacing, so "Grace  Church"
+ * and "grace church" are caught as the same name.
+ */
+export function duplicateVerdict(input: {
+  level: DirectoryLevel;
+  name: string;
+  /** Places of the same level already inside the destination, by name. */
+  siblings: readonly string[];
+}): RuleVerdict {
+  const folded = foldName(input.name);
+  if (!folded) return { ok: false, reason: "Type a name first." };
+  const clash = input.siblings.find((sibling) => foldName(sibling) === folded);
+  if (!clash) return { ok: true };
+  const place = input.level === "church" ? "church" : input.level;
+  return {
+    ok: false,
+    reason: `Another ${place} here is already called ${clash}. Use a different name, or pick the existing one instead of adding a second.`,
+  };
+}
+
+/** Lowercase, no accents, single spaces — how two names are compared for a clash. */
+export function foldName(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** The two states a place may be in. Nothing here is ever deleted. */
 export const placeStatuses = ["active", "archived"] as const;
 export type PlaceStatus = (typeof placeStatuses)[number];

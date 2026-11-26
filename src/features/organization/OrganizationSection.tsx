@@ -33,6 +33,7 @@ import {
   addLevelLabels,
   breadcrumbFor,
   churchRelationshipTypes,
+  duplicateVerdict,
   groupPlacementsByRegion,
   isArchivedStatus,
   matchesOrganization,
@@ -1030,6 +1031,7 @@ function RegionWorkspace({
             busy={busy}
             regionId={region.id}
             regionName={region.name}
+            siblings={(region.districts ?? []).map((district) => district.name)}
             onCreate={onCreateDistrict}
             onDone={onCancelAdd}
           />
@@ -1167,6 +1169,7 @@ function DistrictWorkspace({
           <RegisterChurchForm
             busy={busy}
             districtName={district.name}
+            siblings={churches.map((church) => church.name)}
             onCreate={onRegister}
             onDone={onCancelAdd}
           />
@@ -1377,15 +1380,19 @@ function RegisterChurchForm({
   districtName,
   onCreate,
   onDone,
+  siblings,
 }: {
   busy: boolean;
   districtName: string;
   onCreate: (input: { name: string; slug: string }) => Promise<void>;
   onDone: () => void;
+  /** Churches already inside this district, so a second one with the same name is refused. */
+  siblings: readonly string[];
 }) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const suggestion = normalizeSlug(slug || name);
+  const clash = duplicateVerdict({ level: "church", name, siblings });
 
   return (
     <form
@@ -1425,12 +1432,15 @@ function RegisterChurchForm({
         Registered inside {districtName}, taken from this workspace. The church gets its own
         records, its own admin and no members yet.
       </p>
+      {!clash.ok && name.trim() && (
+        <p className="text-[10px] text-destructive sm:col-span-2">{clash.reason}</p>
+      )}
       <div className="flex items-center gap-1 sm:col-span-2">
         <Button
           type="submit"
           size="sm"
           className="h-8 gap-1.5 text-[11px]"
-          disabled={busy || !name.trim() || !suggestion}
+          disabled={busy || !name.trim() || !suggestion || !clash.ok}
         >
           <Plus className="h-3 w-3" aria-hidden /> Register church
         </Button>
@@ -1514,14 +1524,18 @@ function DistrictForm({
   regionName,
   onCreate,
   onDone,
+  siblings,
 }: {
   busy: boolean;
   regionId: string;
   regionName: string;
   onCreate: (input: { regionId: string; name: string }) => Promise<void>;
   onDone: () => void;
+  /** Districts already inside this region, so a second one with the same name is refused. */
+  siblings: readonly string[];
 }) {
   const [name, setName] = useState("");
+  const clash = duplicateVerdict({ level: "district", name, siblings });
 
   return (
     <form
@@ -1543,8 +1557,16 @@ function DistrictForm({
           className="h-8 text-xs"
         />
       </Field>
+      {!clash.ok && name.trim() && (
+        <p className="text-[10px] text-destructive sm:col-span-2">{clash.reason}</p>
+      )}
       <div className="flex items-center gap-1">
-        <Button type="submit" size="sm" className="h-8 gap-1.5 text-[11px]" disabled={busy || !name.trim()}>
+        <Button
+          type="submit"
+          size="sm"
+          className="h-8 gap-1.5 text-[11px]"
+          disabled={busy || !name.trim() || !clash.ok}
+        >
           <Plus className="h-3 w-3" aria-hidden /> Add
         </Button>
         <Button type="button" variant="ghost" size="sm" className="h-8 text-[11px]" onClick={onDone}>

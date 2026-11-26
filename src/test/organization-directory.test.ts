@@ -5,6 +5,8 @@ import {
   archiveVerdict,
   breadcrumbFor,
   childLevelOf,
+  duplicateVerdict,
+  foldName,
   isArchivedStatus,
   isPlaceStatus,
   matchesOrganization,
@@ -196,5 +198,47 @@ describe("retiring a place instead of deleting it", () => {
     expect(isArchivedStatus("  ARCHIVED ")).toBe(true);
     expect(isArchivedStatus("active")).toBe(false);
     expect(isArchivedStatus(null)).toBe(false);
+  });
+});
+
+describe("duplicate names inside one parent", () => {
+  it("refuses a district that repeats one already in the region", () => {
+    const verdict = duplicateVerdict({
+      level: "district",
+      name: "District 1",
+      siblings: ["District 1", "District 2"],
+    });
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) expect(verdict.reason).toContain("already called District 1");
+  });
+
+  it("folds case, accents and spacing before comparing", () => {
+    // A leader who types the same name with different spacing is adding the
+    // church they already have, and the directory must say so rather than
+    // quietly building a second identical row.
+    expect(
+      duplicateVerdict({ level: "church", name: "grace  church", siblings: ["Grace Church"] })
+        .ok,
+    ).toBe(false);
+    expect(
+      duplicateVerdict({ level: "church", name: "Nuestra Señora", siblings: ["Nuestra Senora"] })
+        .ok,
+    ).toBe(false);
+    expect(foldName("  Grace   Church ")).toBe("grace church");
+  });
+
+  it("allows a new name, and a duplicate elsewhere is not this rule's business", () => {
+    // Siblings are the places inside ONE parent, so a church named Saint Mary in
+    // another district never reaches this check.
+    expect(
+      duplicateVerdict({ level: "church", name: "Saint Mary", siblings: ["Grace Church"] }).ok,
+    ).toBe(true);
+    expect(duplicateVerdict({ level: "district", name: "District 3", siblings: [] }).ok).toBe(true);
+  });
+
+  it("asks for a name instead of refusing an empty one", () => {
+    const verdict = duplicateVerdict({ level: "district", name: "   ", siblings: ["District 1"] });
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) expect(verdict.reason).toBe("Type a name first.");
   });
 });
