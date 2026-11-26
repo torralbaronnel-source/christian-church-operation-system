@@ -65,10 +65,16 @@ import type {
   StaffReach,
 } from "./organization.server";
 import {
+  delegationLevelLabels,
+  grantableLevels,
+  type DelegationLevel,
+} from "./delegation-directory";
+import {
   createDistrictFn,
   createOrganizationFn,
   createRegionFn,
   createRelationshipFn,
+  delegateSeatFn,
   endRelationshipFn,
   importChurchesFn,
   loadHierarchyFn,
@@ -802,6 +808,42 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
                 name: church.name,
               }))}
               onSave={(input) => run(() => saveSeatFn(input), "Seat saved.")}
+            />
+          )}
+          {canWrite && (
+            <DelegationForm
+              busy={busy}
+              actorLevel={
+                reach === null
+                  ? null
+                  : reach.seats.length === 0
+                    ? "platform"
+                    : reach.seats.some((seat) => seat.level === "platform")
+                      ? "platform"
+                      : reach.seats.some((seat) => seat.level === "region")
+                        ? "region"
+                        : reach.seats.some((seat) => seat.level === "district")
+                          ? "district"
+                          : "church"
+              }
+              colleagueStaff={(staff.data ?? []).map((member) => ({
+                id: member.id,
+                email: member.email,
+              }))}
+              districts={(hierarchy?.regions ?? []).flatMap((region) =>
+                (region.districts ?? []).map((district) => ({
+                  id: district.id,
+                  name: district.name,
+                  churchCount: district.churchCount,
+                })),
+              )}
+              churches={(hierarchy?.churches ?? []).map((church) => ({
+                id: church.churchId,
+                name: church.name,
+              }))}
+              onGrant={(input) =>
+                run(() => delegateSeatFn(input), "Seat delegated.")
+              }
             />
           )}
         </div>
@@ -2161,6 +2203,147 @@ function SeatForm({
           disabled={busy || !chosenStaff || !chosenPlace}
         >
           <Users className="h-3 w-3" aria-hidden /> Save seat
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Handing a colleague a seat.
+ *
+ * The rungs on offer come from the asking person's own reach: a church seat may
+ * pass on only a church seat, and a leader holding nothing is shown no form at
+ * all rather than one that refuses. The sentence under the picker says how far
+ * the seat reaches before the button is pressed, so nobody delegates blind.
+ */
+function DelegationForm({
+  busy,
+  actorLevel,
+  colleagueStaff,
+  districts,
+  churches,
+  onGrant,
+}: {
+  busy: boolean;
+  actorLevel: OrgLevel | null;
+  colleagueStaff: { id: string; email: string }[];
+  districts: { id: string; name: string; churchCount: number }[];
+  churches: { id: string; name: string }[];
+  onGrant: (input: {
+    targetStaffId: string;
+    level: DelegationLevel;
+    placeId: string;
+    title?: string | null;
+  }) => Promise<void>;
+}) {
+  const levels = grantableLevels(actorLevel);
+  const [staffId, setStaffId] = useState("");
+  const [level, setLevel] = useState<DelegationLevel>(levels[0] ?? "church");
+  const [placeId, setPlaceId] = useState("");
+  const [title, setTitle] = useState("");
+
+  if (levels.length === 0) {
+    return (
+      <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+        Your account holds no seat yet, so there is nothing for you to delegate. A seat has to be
+        granted to you first.
+      </p>
+    );
+  }
+
+  const chosenStaff = staffId || colleagueStaff[0]?.id || "";
+  const places: { id: string; name: string; churchCount: number }[] =
+    level === "district"
+      ? districts
+      : churches.map((church) => ({ ...church, churchCount: 1 }));
+  const chosenPlace = placeId || places[0]?.id || "";
+  const chosenMeta = places.find((place) => place.id === chosenPlace) ?? null;
+
+  return (
+    <form
+      className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onGrant({
+          targetStaffId: chosenStaff,
+          level,
+          placeId: chosenPlace,
+          title,
+        }).then(() => setTitle(""));
+      }}
+    >
+      <Field label="Colleague" id="delegate-staff">
+        <select
+          id="delegate-staff"
+          value={chosenStaff}
+          onChange={(event) => setStaffId(event.target.value)}
+          className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+        >
+          {colleagueStaff.length === 0 && <option value="">No other staff yet</option>}
+          {colleagueStaff.map((member) => (
+            <option key={member.id} value={member.id}>
+              {member.email}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Seat covers" id="delegate-level">
+        <select
+          id="delegate-level"
+          value={level}
+          onChange={(event) => {
+            setLevel(event.target.value as DelegationLevel);
+            setPlaceId("");
+          }}
+          className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+        >
+          {levels.map((value) => (
+            <option key={value} value={value}>
+              {delegationLevelLabels[value]}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Place" id="delegate-place">
+        <select
+          id="delegate-place"
+          value={chosenPlace}
+          onChange={(event) => setPlaceId(event.target.value)}
+          className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+        >
+          {places.length === 0 && <option value="">Nothing to choose yet</option>}
+          {places.map((place) => (
+            <option key={place.id} value={place.id}>
+              {place.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Seat title" id="delegate-title" hint="Optional, shown beside the seat.">
+        <Input
+          id="delegate-title"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="Branch administrator"
+          className="h-8 text-xs"
+        />
+      </Field>
+      <p className="sm:col-span-2 text-[11px] text-muted-foreground">
+        {chosenMeta === null
+          ? "Choose where this seat reaches."
+          : `This seat reaches ${chosenMeta.churchCount} ${
+              chosenMeta.churchCount === 1 ? "church" : "churches"
+            }, and you can only delegate places you administer.`}
+      </p>
+      <div className="sm:col-span-2">
+        <Button
+          type="submit"
+          size="sm"
+          className="h-8 gap-1.5 text-[11px]"
+          disabled={busy || !chosenStaff || !chosenPlace}
+        >
+          <ShieldCheck className="h-3 w-3" aria-hidden /> Grant seat
         </Button>
       </div>
     </form>

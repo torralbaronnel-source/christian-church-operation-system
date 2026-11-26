@@ -261,3 +261,21 @@ export const setHeadquartersFn = (input: { organizationId: string; churchId: str
     "/api/platform/organization/headquarters",
     { method: "POST", body: input },
   );
+
+/**
+ * Hand a colleague a seat that reaches no further than your own.
+ *
+ * The server re-reads which churches the place covers before it writes, so a
+ * district seat cannot come to mean another organization's branches by the form
+ * having been opened a day earlier.
+ */
+export const delegateSeatFn = (input: {
+  targetStaffId: string;
+  level: "church" | "district";
+  placeId: string;
+  title?: string | null;
+}) =>
+  apiRequest<{ id: string; placeName: string; churchCount: number }>(
+    "/api/platform/organization/delegation",
+    { method: "POST", body: input },
+  );

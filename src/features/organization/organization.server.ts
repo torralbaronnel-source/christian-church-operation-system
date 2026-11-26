@@ -33,6 +33,7 @@ import {
   type PlaceStatus,
   type RelationshipLink,
 } from "./organization-directory";
+import { delegationVerdict, type DelegationLevel } from "./delegation-directory";
 
 // Server-only work for the organizational hierarchy.
 //
@@ -1111,4 +1112,122 @@ export async function setOrganizationHeadquarters(input: {
     after: { headquartersChurchId: input.churchId },
   });
   return { organizationId: input.organizationId, headquartersChurchId: input.churchId };
+}
+
+// ---------------------------------------------------------------------------
+// Delegation: handing a colleague a seat that reaches no further than your own.
+// ---------------------------------------------------------------------------
+
+/** The widest rung a set of seats reaches; a staff member with none reaches everything. */
+function widestLevel(seats: OrgScope[]): OrgLevel {
+  if (seats.some((seat) => seat.level === "platform")) return "platform";
+  if (seats.some((seat) => seat.level === "region")) return "region";
+  if (seats.some((seat) => seat.level === "district")) return "district";
+  return "church";
+}
+
+export type PlaceCoverage = {
+  placeId: string;
+  placeName: string;
+  churchIds: string[];
+  churchNames: string[];
+};
+
+/**
+ * Which churches one place covers, so a delegation can be judged before it is
+ * written.
+ *
+ * A district covers the churches sitting in it, resolved live: a church moved
+ * into the district tomorrow is inside the seat granted today, which is why the
+ * count is read again when the form is submitted rather than trusted from it.
+ */
+export async function placeCoverage(
+  level: DelegationLevel,
+  placeId: string,
+): Promise<PlaceCoverage | null> {
+  const db = await getDb();
+  if (level === "church") {
+    const rows = await db
+      .select({ id: churches.id, name: churches.name })
+      .from(churches)
+      .where(eq(churches.id, placeId))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    return { placeId: row.id, placeName: row.name, churchIds: [row.id], churchNames: [row.name] };
+  }
+
+  const districtRows = await db
+    .select({ id: districts.id, name: districts.name })
+    .from(districts)
+    .where(eq(districts.id, placeId))
+    .limit(1);
+  const district = districtRows[0];
+  if (!district) return null;
+
+  const churchRows = await db
+    .select({ id: churches.id, name: churches.name })
+    .from(churches)
+    .where(eq(churches.districtId, district.id))
+    .orderBy(asc(churches.name));
+
+  return {
+    placeId: district.id,
+    placeName: district.name,
+    churchIds: churchRows.map((row) => row.id),
+    churchNames: churchRows.map((row) => row.name),
+  };
+}
+
+/**
+ * Hand a colleague a seat, refused unless it reaches no further than the asking
+ * leader's own.
+ *
+ * The existing `saveOrganizationalSeat` stays the one place a seat is written;
+ * this is the guarded door in front of it. A refusal is one sentence a person
+ * can act on, and nothing is written.
+ */
+export async function grantDelegatedSeat(input: {
+  actorStaffId: string;
+  targetStaffId: string;
+  level: DelegationLevel;
+  placeId: string;
+  title?: string | null;
+  actor?: string;
+}): Promise<{ ok: true; id: string; placeName: string } | { ok: false; reason: string }> {
+  const reach = await staffReach(input.actorStaffId);
+  const actorLevel: OrgLevel = widestLevel(reach.seats);
+  // A staff member holding no seat keeps the platform's full reach, exactly as
+  // `requestOrgContext` reads it, so `null` here means "every church".
+  const circleChurchIds = reach.seats.length === 0 ? null : reach.visibleChurchIds;
+
+  const coverage = await placeCoverage(input.level, input.placeId);
+  if (!coverage) {
+    return {
+      ok: false,
+      reason:
+        input.level === "district" ? "That district was not found." : "That church was not found.",
+    };
+  }
+
+  const verdict = delegationVerdict({
+    actorLevel,
+    actorStaffId: input.actorStaffId,
+    targetStaffId: input.targetStaffId,
+    level: input.level,
+    coveredChurchIds: coverage.churchIds,
+    circleChurchIds,
+  });
+  if (!verdict.ok) return verdict;
+
+  const saved = await saveOrganizationalSeat({
+    staffId: input.targetStaffId,
+    level: input.level,
+    churchId: input.level === "church" ? coverage.placeId : null,
+    districtId: input.level === "district" ? coverage.placeId : null,
+    title: input.title ?? null,
+    ...(input.actor ? { actor: input.actor } : {}),
+  });
+  if (!saved.ok) return saved;
+  return { ok: true, id: saved.id, placeName: coverage.placeName };
 }

@@ -53,6 +53,16 @@ const seatInput = z.object({
   title: z.string().trim().max(120).nullable().optional(),
 });
 
+/** A seat handed to a colleague: one colleague, one rung, one place. */
+const delegationInput = z.object({
+  targetStaffId: z.string().trim().min(1, "Choose the staff member who receives this seat."),
+  level: z.enum(["church", "district"], {
+    message: "Choose whether this seat covers one church or one district.",
+  }),
+  placeId: z.string().trim().min(1, "Choose the place this seat covers."),
+  title: z.string().trim().max(120).nullable().optional(),
+});
+
 /** POST /api/platform/organization/hierarchy — regions, districts and placements. */
 platformOrganizationApi.post("/hierarchy", async (c) => {
   await requireDevAccess("read");
@@ -186,6 +196,57 @@ platformOrganizationApi.post("/seat/revoke", async (c) => {
     "@/features/organization/organization.server"
   );
   return c.json(await revokeOrganizationalSeat({ id: data.id, actor: staff.email }));
+});
+
+/**
+ * POST /api/platform/organization/delegation
+ *
+ * Hands a seat to a colleague, refused unless it reaches no further than the
+ * asking leader's own places -- a mother church administrator governs the
+ * branches in its organization and never another organization's.
+ *
+ * The rung is re-read from the database when the form is submitted, so a church
+ * moved into the district after the page loaded is still inside the seat.
+ */
+platformOrganizationApi.post("/delegation", async (c) => {
+  const staff = await requireDevAccess();
+  const data = delegationInput.parse(await readBody(c));
+  const { placeCoverage, grantDelegatedSeat } = await import(
+    "@/features/organization/organization.server"
+  );
+  const coverage = await placeCoverage(data.level, data.placeId);
+  if (!coverage) {
+    return c.json(
+      {
+        error: data.level === "district" ? "That district was not found." : "That church was not found.",
+      },
+      409,
+    );
+  }
+  const result = await grantDelegatedSeat({
+    actorStaffId: String((staff as { id?: string }).id ?? ""),
+    targetStaffId: data.targetStaffId,
+    level: data.level,
+    placeId: data.placeId,
+    title: data.title ?? null,
+    actor: staff.email,
+  });
+  if (!result.ok) return c.json({ error: result.reason }, 409);
+  return c.json(
+    { id: result.id, placeName: coverage.placeName, churchCount: coverage.churchIds.length },
+    201,
+  );
+});
+
+/** The places a delegation may cover, for the console's picker. */
+platformOrganizationApi.post("/delegation/places", async (c) => {
+  const staff = await requireDevAccess("read");
+  const { listChurchPlacements, listRegions, staffReach } = await import(
+    "@/features/organization/organization.server"
+  );
+  const staffReachResult = await staffReach(String((staff as { id?: string }).id ?? ""));
+  const [places, regions] = await Promise.all([listChurchPlacements(), listRegions()]);
+  return c.json({ places, regions, visibleChurchIds: staffReachResult.visibleChurchIds });
 });
 
 /**
