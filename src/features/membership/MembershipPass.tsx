@@ -131,9 +131,11 @@ export function MembershipPass({
       setPayload(memberPassPayload(member.permanentMemberNo));
       return;
     }
-    // Asking for a pass issues one, so it is only asked for when the office
-    // opens the card.
-    void issue();
+    // Deliberately NOT issuing here. Issuing a pass retires the one before it,
+    // so minting one every time the office glances at the card would silently
+    // kill the card already in the member's pocket. The office asks for one.
+    setPayload("");
+    setNote("No pass is on screen yet. Create one to print it — a new pass retires the card it replaces.");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [member.id, member.permanentMemberNo, churchId]);
 
@@ -190,14 +192,20 @@ export function MembershipPass({
           {churchName}
         </div>
         <div className="flex h-[62%] items-center justify-center px-4">
-          <QRCodeCanvas
-            ref={ref}
-            value={payload}
-            size={512}
-            marginSize={1}
-            level="H"
-            style={{ width: "100%", height: "100%", maxWidth: 220 }}
-          />
+          {payload ? (
+            <QRCodeCanvas
+              ref={ref}
+              value={payload}
+              size={512}
+              marginSize={1}
+              level="H"
+              style={{ width: "100%", height: "100%", maxWidth: 220 }}
+            />
+          ) : (
+            <p className="max-w-[200px] text-[11px] leading-relaxed text-[#737D8C]">
+              No code yet. The card below can be printed once a pass is created.
+            </p>
+          )}
         </div>
         <div className="px-3">
           <p className="truncate text-[13px] font-bold uppercase text-[#202938]">{fullName(member)}</p>
@@ -213,32 +221,38 @@ export function MembershipPass({
 
       {!compact && (
         <div className="flex flex-wrap justify-center gap-2">
-          <Button size="sm" onClick={download} className="text-xs">
-            <Download className="h-3.5 w-3.5" /> Download PNG
-          </Button>
-          <Button size="sm" variant="outline" onClick={print} className="text-xs">
-            <Printer className="h-3.5 w-3.5" /> Print ID card
-          </Button>
+          {payload ? (
+            <>
+              <Button size="sm" onClick={download} className="text-xs">
+                <Download className="h-3.5 w-3.5" /> Download PNG
+              </Button>
+              <Button size="sm" variant="outline" onClick={print} className="text-xs">
+                <Printer className="h-3.5 w-3.5" /> Print ID card
+              </Button>
+            </>
+          ) : null}
           {realChurch && (
             <>
               <Button
                 size="sm"
-                variant="outline"
+                variant={payload ? "outline" : "default"}
                 onClick={() => void issue("A new pass is ready. The pass it replaces no longer works.")}
                 disabled={busy}
                 className="text-xs"
               >
-                <RefreshCw className="h-3.5 w-3.5" /> New pass
+                <RefreshCw className="h-3.5 w-3.5" /> {payload ? "New pass" : "Create pass"}
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={revoke}
-                disabled={busy || !tokenId}
-                className="text-xs"
-              >
-                <ShieldOff className="h-3.5 w-3.5" /> Void
-              </Button>
+              {payload ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={revoke}
+                  disabled={busy || !tokenId}
+                  className="text-xs"
+                >
+                  <ShieldOff className="h-3.5 w-3.5" /> Void
+                </Button>
+              ) : null}
             </>
           )}
         </div>
