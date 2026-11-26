@@ -9,6 +9,10 @@ import { isModuleActive, PlatformSessionError } from "@/lib/auth-directory";
 import { demoChurch, demoEnabledModules, isDemoMode } from "@/lib/demo-church";
 import { currentHostResolution, servesDeveloperConsole } from "@/lib/host-resolution";
 import { PlatformLanding } from "@/features/platform-landing/PlatformLanding";
+import { YesTeamLanding } from "@/features/yesteam/YesTeamLanding";
+/** The one church address that shows a ministry page instead of the church page. */
+const YOUTH_MINISTRY_SLUG = "yesteam";
+
 export function PortalSession({ children }: { children: ReactNode }) {
   const { data, isPending, error } = useQuery(authQuery);
   const navigate = useNavigate(); const pathname = useRouterState({ select: s => s.location.pathname });
@@ -52,6 +56,12 @@ export function PortalSession({ children }: { children: ReactNode }) {
   }
   // Signed out on a church address: the public welcome page comes before the portal.
   if (data && !data.authenticated && !data.developer && !demo && pathname === "/" && hostChurch) {
+    // One address gets the ministry's own page instead of the standard church
+    // welcome page: the youth group has its own brand and its own photographs.
+    // Everything behind it — the calendar, the events page — is still the church's.
+    if (hostChurch.slug === YOUTH_MINISTRY_SLUG) {
+      return <YesTeamLanding slug={hostChurch.slug} churchName={hostChurch.name} />;
+    }
     return <ChurchLanding provided={hostChurch} />;
   }
   if (!data || (!data.authenticated && !data.developer && !demo && pathname !== "/")) return null;

@@ -24,6 +24,7 @@ import { platformRequestsApi, publicRequestsApi } from "./portal-requests.server
 import { platformOrganizationApi } from "./organization.server";
 import { platformMembershipApi } from "./platform-membership.server";
 import { prayerApi, publicPrayerApi } from "./prayer.server";
+import { publicEventsApi } from "./public-events.server";
 import { privacyApi } from "./privacy.server";
 import { platformHealthApi } from "./platform-health.server";
 import { docsApi } from "./docs.server";
@@ -65,6 +66,10 @@ apiApp.route("/branding", brandingApi);
 apiApp.route("/public", publicRequestsApi);
 // Prayer needs sent from a church's own website, by somebody with no account.
 apiApp.route("/public/churches", publicPrayerApi);
+// The calendar a church's public website shows: dates, times and places only,
+// never who attended. Mounted before the prayer routes' siblings so the two
+// public lists stay separately mounted.
+apiApp.route("/public/churches", publicEventsApi);
 apiApp.route("/membership", membershipApi);
 apiApp.route("/households", householdsApi);
 apiApp.route("/people", peopleApi);

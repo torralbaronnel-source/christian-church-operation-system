@@ -1,0 +1,673 @@
+/*
+ * YES TEAM's own public landing page.
+ *
+ * Imported by `src/features/yesteam/YesTeamLanding.tsx`. Every rule is scoped to
+ * `.yt-root`, so this palette never repaints a church workspace: the church app
+ * already defines `--border`, `--muted` and `--brand` for its own shell.
+ *
+ * Two fonts, both from Google: Baloo 2 (rounded, cartoony) for headings and the
+ * rally-cry tagline, Nunito (soft, warm) for body text.
+ */
+
+@import url("https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@400;600;700&display=swap");
+
+.yt-root {
+  --yt-red: #e63946;
+  --yt-red-ink: #ffffff;
+  --yt-blue: #457b9d;
+  --yt-sky: #a8dadc;
+  --yt-cream: #fff8f0;
+  --yt-ink: #2b2d42;
+  --yt-muted: #6c757d;
+  --yt-card: #ffffff;
+  --yt-radius: 24px;
+  --yt-radius-sm: 16px;
+  --yt-pill: 999px;
+  --yt-shadow: 0 8px 24px rgba(43, 45, 66, 0.08);
+
+  display: block;
+  background: var(--yt-cream);
+  color: var(--yt-ink);
+  font-family: "Nunito", "Quicksand", system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.7;
+  /* A blob may sit a few pixels past an edge; this keeps it from making the
+     page scroll sideways on a phone. */
+  overflow-x: clip;
+}
+
+.yt-root * {
+  box-sizing: border-box;
+}
+
+.yt-root h1,
+.yt-root h2,
+.yt-root h3 {
+  font-family: "Baloo 2", "Fredoka", "Nunito", sans-serif;
+  line-height: 1.2;
+  margin: 0;
+}
+
+.yt-root p {
+  margin: 0;
+}
+
+.yt-shell {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+
+.yt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.9rem 2rem;
+  border: 0;
+  border-radius: var(--yt-pill);
+  background: var(--yt-red);
+  color: var(--yt-red-ink);
+  font-family: "Nunito", sans-serif;
+  font-size: 1rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    transform 0.3s ease,
+    box-shadow 0.3s ease,
+    background 0.3s ease;
+  box-shadow: 0 6px 16px rgba(230, 57, 70, 0.28);
+}
+
+.yt-btn:hover {
+  background: #d33340;
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px rgba(230, 57, 70, 0.34);
+}
+
+.yt-btn:focus-visible {
+  outline: 3px solid var(--yt-blue);
+  outline-offset: 3px;
+}
+
+.yt-btn-ghost {
+  background: transparent;
+  color: var(--yt-ink);
+  box-shadow: none;
+  border: 2px solid rgba(43, 45, 66, 0.16);
+}
+
+.yt-btn-ghost:hover {
+  background: rgba(43, 45, 66, 0.05);
+  box-shadow: none;
+}
+
+/* ── Hero ─────────────────────────────────────────────────────────────── */
+
+.yt-hero {
+  position: relative;
+  padding: 2.5rem 0 3.5rem;
+}
+
+/* A soft sky-blue blob behind the photo, low opacity: playful, not busy. */
+.yt-blob {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+.yt-blob-a {
+  top: -40px;
+  right: -60px;
+  width: 320px;
+  height: 320px;
+  border-radius: 46% 54% 38% 62% / 52% 40% 60% 48%;
+  background: var(--yt-sky);
+}
+
+.yt-blob-b {
+  bottom: 40px;
+  left: -70px;
+  width: 240px;
+  height: 240px;
+  border-radius: 58% 42% 64% 36% / 44% 58% 42% 56%;
+  background: #ffe6d9;
+  opacity: 0.6;
+}
+
+.yt-hero-inner {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 1.75rem;
+  align-items: center;
+}
+
+/* The photo is the star: large, rounded, with a gentle shadow. */
+.yt-hero-photo {
+  position: relative;
+  border-radius: var(--yt-radius);
+  overflow: hidden;
+  box-shadow: var(--yt-shadow);
+  border: 3px solid #ffffff;
+}
+
+.yt-hero-photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+
+.yt-hero-copy {
+  text-align: center;
+}
+
+.yt-logo {
+  width: 132px;
+  height: auto;
+  margin: 0 auto 0.75rem;
+  display: block;
+  /* The supplied mark is a JPG on a white square, so it is framed as a rounded
+     badge rather than left as a raw square sitting on the cream. */
+  padding: 10px;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 6px 18px rgba(43, 45, 66, 0.12);
+}
+
+.yt-hero-title {
+  font-size: 2.5rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--yt-ink);
+}
+
+.yt-hero-sub {
+  margin-top: 0.35rem;
+  font-family: "Baloo 2", sans-serif;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--yt-red);
+}
+
+.yt-hero-lede {
+  margin-top: 1rem;
+  color: var(--yt-muted);
+  font-size: 1rem;
+  max-width: 34rem;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.yt-hero-cta {
+  margin-top: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+.yt-doodle {
+  position: absolute;
+  color: var(--yt-red);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* ── Section frame ────────────────────────────────────────────────────── */
+
+.yt-section {
+  padding: 4rem 0;
+}
+
+.yt-head {
+  text-align: center;
+  margin-bottom: 2.5rem;
+}
+
+.yt-kicker {
+  font-family: "Nunito", sans-serif;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--yt-blue);
+  margin-bottom: 0.5rem;
+}
+
+.yt-h2 {
+  font-size: 1.75rem;
+  font-weight: 800;
+  color: var(--yt-red);
+}
+
+.yt-sub {
+  margin-top: 0.6rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--yt-blue);
+}
+
+/* ── Tagline block ────────────────────────────────────────────────────── */
+
+.yt-rally {
+  font-family: "Baloo 2", sans-serif;
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--yt-red);
+  text-align: center;
+  margin-bottom: 2.25rem;
+}
+
+.yt-cols {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.yt-word {
+  position: relative;
+  padding: 1.75rem 1.5rem;
+  border-radius: var(--yt-radius);
+  background: var(--yt-card);
+  box-shadow: var(--yt-shadow);
+  border: 2px solid rgba(168, 218, 220, 0.7);
+}
+
+.yt-word h3 {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--yt-red);
+  margin-bottom: 0.5rem;
+}
+
+.yt-word p {
+  color: var(--yt-muted);
+}
+
+/* ── Mission & vision ─────────────────────────────────────────────────── */
+
+.yt-cards {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.yt-card {
+  position: relative;
+  padding: 2rem 1.75rem 1.85rem;
+  border-radius: var(--yt-radius);
+  background: var(--yt-card);
+  box-shadow: var(--yt-shadow);
+  border: 2px solid rgba(168, 218, 220, 0.8);
+  transition:
+    transform 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+.yt-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 14px 34px rgba(43, 45, 66, 0.12);
+}
+
+.yt-card-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: var(--yt-pill);
+  background: rgba(69, 123, 157, 0.12);
+  color: var(--yt-blue);
+  margin-bottom: 1rem;
+}
+
+.yt-card h3 {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--yt-red);
+  margin-bottom: 0.6rem;
+}
+
+.yt-card p {
+  color: var(--yt-muted);
+}
+
+/* ── Events ───────────────────────────────────────────────────────────── */
+
+.yt-events {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.yt-event {
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--yt-card);
+  box-shadow: var(--yt-shadow);
+  border: 2px solid rgba(168, 218, 220, 0.7);
+  text-decoration: none;
+  color: inherit;
+  transition:
+    transform 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+.yt-event:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 14px 34px rgba(43, 45, 66, 0.14);
+}
+
+.yt-event-media {
+  position: relative;
+  overflow: hidden;
+}
+
+.yt-event-media img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  transition: transform 0.3s ease;
+}
+
+.yt-event:hover .yt-event-media img {
+  transform: scale(1.04);
+}
+
+.yt-badge {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  padding: 0.35rem 0.85rem;
+  border-radius: var(--yt-pill);
+  background: var(--yt-red);
+  color: var(--yt-red-ink);
+  font-family: "Baloo 2", sans-serif;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.yt-event-body {
+  padding: 1.1rem 1.25rem 1.35rem;
+}
+
+.yt-event-body h3 {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--yt-ink);
+}
+
+.yt-event-detail {
+  margin-top: 0.35rem;
+  font-size: 0.9rem;
+  color: var(--yt-muted);
+}
+
+.yt-empty {
+  border-radius: var(--yt-radius);
+  background: var(--yt-card);
+  border: 2px dashed rgba(69, 123, 157, 0.4);
+  padding: 2.5rem 1.5rem;
+  text-align: center;
+}
+
+.yt-empty h3 {
+  font-size: 1.15rem;
+  color: var(--yt-ink);
+  margin-bottom: 0.4rem;
+}
+
+.yt-empty p {
+  color: var(--yt-muted);
+  font-size: 0.95rem;
+}
+
+.yt-section-cta {
+  margin-top: 2.25rem;
+  display: flex;
+  justify-content: center;
+}
+
+/* ── Past events photo grid ───────────────────────────────────────────── */
+
+.yt-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.yt-shot {
+  position: relative;
+  border-radius: var(--yt-radius-sm);
+  overflow: hidden;
+  box-shadow: var(--yt-shadow);
+}
+
+.yt-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  transition: transform 0.3s ease;
+}
+
+.yt-shot:hover img {
+  transform: scale(1.05);
+}
+
+/* ── Footer ───────────────────────────────────────────────────────────── */
+
+.yt-footer {
+  margin-top: 2rem;
+  background: var(--yt-ink);
+  color: #f4f4f8;
+  border-radius: var(--yt-radius) var(--yt-radius) 0 0;
+  padding: 3rem 0 2rem;
+  text-align: center;
+}
+
+.yt-footer-brand {
+  font-family: "Baloo 2", sans-serif;
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.yt-footer-address {
+  margin-top: 0.6rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: rgba(244, 244, 248, 0.72);
+}
+
+.yt-footer-affil {
+  margin-top: 1.1rem;
+  font-size: 0.78rem;
+  color: rgba(244, 244, 248, 0.5);
+}
+
+.yt-footer-links {
+  margin-top: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.25rem;
+  font-size: 0.85rem;
+}
+
+.yt-footer-links a {
+  color: rgba(244, 244, 248, 0.78);
+  text-decoration: none;
+  transition: color 0.3s ease;
+}
+
+.yt-footer-links a:hover {
+  color: #ffffff;
+}
+
+.yt-footer-copy {
+  margin-top: 1.5rem;
+  font-size: 0.75rem;
+  color: rgba(244, 244, 248, 0.45);
+}
+
+/* ── Tablet ───────────────────────────────────────────────────────────── */
+
+@media (min-width: 640px) {
+  .yt-cols {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .yt-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .yt-events {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .yt-gallery {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .yt-h2 {
+    font-size: 2.1rem;
+  }
+
+  .yt-hero-title {
+    font-size: 3.2rem;
+  }
+
+  .yt-hero-sub {
+    font-size: 1rem;
+  }
+
+  .yt-section {
+    padding: 5rem 0;
+  }
+}
+
+/* ── Desktop: photo left, words right ─────────────────────────────────── */
+
+@media (min-width: 1024px) {
+  .yt-shell {
+    padding: 0 2rem;
+  }
+
+  .yt-hero {
+    padding: 3.5rem 0 5rem;
+  }
+
+  .yt-hero-inner {
+    grid-template-columns: 1.05fr 1fr;
+    gap: 3rem;
+  }
+
+  .yt-hero-copy {
+    text-align: left;
+  }
+
+  .yt-logo {
+    margin-left: 0;
+  }
+
+  .yt-hero-lede,
+  .yt-hero-cta {
+    margin-left: 0;
+    margin-right: 0;
+    justify-content: flex-start;
+  }
+
+  .yt-hero-title {
+    font-size: 4.5rem;
+  }
+
+  .yt-hero-sub {
+    font-size: 1.1rem;
+  }
+
+  .yt-events {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2rem;
+  }
+
+  .yt-h2 {
+    font-size: 2.5rem;
+  }
+
+  .yt-sub {
+    font-size: 1.1rem;
+  }
+
+  .yt-rally {
+    font-size: 1.5rem;
+  }
+
+  .yt-gallery {
+    gap: 1.25rem;
+  }
+
+  .yt-section {
+    padding: 6rem 0;
+  }
+}
+
+/* ── Motion off for anyone who asked for none ─────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .yt-root *,
+  .yt-root *::before,
+  .yt-root *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .yt-root [data-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .yt-card:hover,
+  .yt-event:hover,
+  .yt-shot:hover img,
+  .yt-event:hover .yt-event-media img,
+  .yt-btn:hover {
+    transform: none;
+  }
+}
+
+/* The reveal attribute starts hidden; the page's own effect marks it visible.
+   If the animation library never arrives, this rule keeps every section readable
+   rather than leaving the page blank. */
+.yt-root [data-reveal] {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 0.6s ease,
+    transform 0.6s ease;
+}
+
+.yt-root [data-reveal="in"] {
+  opacity: 1;
+  transform: none;
+}
