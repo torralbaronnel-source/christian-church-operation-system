@@ -175,23 +175,16 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   }, [query, churchId]);
   const presentNos = useMemo(() => new Set(checkins.map((entry) => entry.memberNo)), [checkins]);
   /**
-   * Present means the same person, not just the same number.
+   * Present means present, in this church.
    *
-   * The sample directory and saved membership records can hand out the same
-   * permanent number to two different people, so an id-only check told a member
-   * who had never checked in that they were already present.
+   * A member number is unique on one church's own roll, so one number here is
+   * one person. The old check compared names loosely, which let a second row
+   * through when a saved record and the sample roll spelled a name differently;
+   * the database then refused it with "Could not record the check-in", a
+   * sentence that told the usher nothing.
    */
-  const presentPeople = useMemo(
-    () => new Set(checkins.map((entry) => `${entry.memberNo}|${normaliseName(entry.memberName)}`)),
-    [checkins],
-  );
   function isPresent(member: MemberRecord): boolean {
-    const no = member.memberNo;
-    const name = normaliseName([member.title, member.firstName, member.lastName].filter(Boolean).join(" "));
-    if (presentPeople.has(`${no}|${name}`)) return true;
-    // Only trust a bare number when no one with that number has a different name.
-    const sameNo = checkins.filter((entry) => entry.memberNo === no);
-    return sameNo.length > 0 && sameNo.every((entry) => normaliseName(entry.memberName) === name);
+    return presentNos.has(member.memberNo);
   }
 
   async function refresh(eventIdToLoad: string) {

@@ -36,15 +36,6 @@ export type EventsResult<T> = { ok: true; data: T; warning?: string } | { ok: fa
 type EventRow = typeof churchEvents.$inferSelect;
 type CheckinRow = typeof eventCheckins.$inferSelect;
 
-/** Compare names on letters alone, so titles and punctuation do not matter. */
-function looseName(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function fail(error: unknown, fallback: string): { ok: false; error: string } {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes("UNIQUE")) return { ok: false, error: "That recorded entry already exists." };
@@ -396,11 +387,15 @@ async function recordCheckin(args: {
         eq(eventCheckins.memberNo, memberNo),
       ),
     )
-    .limit(5);
-  // The same permanent number can belong to two different people (sample
-  // directory vs saved record), so only block when this person is present.
-  if (existing.some((row) => looseName(row.memberName) === looseName(memberName))) {
-    return { ok: false, error: `${memberName} is already marked present for this event.` };
+    .limit(1);
+  // One number in one church is one person: a member number is unique on a
+  // church's own roll. The old code compared names loosely and let a second row
+  // through when they differed, which then failed the event+member uniqueness
+  // at the database with "Could not record the check-in" - a sentence that told
+  // the usher nothing. A person already present is present.
+  if (existing.length > 0) {
+    const name = existing[0]?.memberName?.trim() || memberName;
+    return { ok: false, error: `${name} is already marked present for this event.` };
   }
 
   const rows = await db
