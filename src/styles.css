@@ -1182,3 +1182,119 @@
   gap: 6px;
 }
 
+/* ------------------------------------------------------------------ */
+/* Attendance check-in station                                         */
+/* ------------------------------------------------------------------ */
+/*
+ * The desk is used standing up, at arm's length, hundreds of times on a
+ * Sunday. So the motion here is deliberately small: one slow beam that says
+ * "the camera is watching", and a short lift when a check-in lands. Nothing
+ * loops fast, nothing animates a property the browser has to lay out.
+ */
+
+.scan-stage {
+  position: relative;
+  isolation: isolate;
+}
+
+/* Four corner brackets, drawn with gradients so no extra element or SVG is
+ * needed. They frame the code the usher is holding up. */
+.scan-frame {
+  position: absolute;
+  inset: 12% 22%;
+  pointer-events: none;
+  border-radius: 10px;
+  --corner: rgba(255, 255, 255, 0.55);
+  background:
+    linear-gradient(var(--corner), var(--corner)) left top / 18px 2px no-repeat,
+    linear-gradient(var(--corner), var(--corner)) left top / 2px 18px no-repeat,
+    linear-gradient(var(--corner), var(--corner)) right top / 18px 2px no-repeat,
+    linear-gradient(var(--corner), var(--corner)) right top / 2px 18px no-repeat,
+    linear-gradient(var(--corner), var(--corner)) left bottom / 18px 2px no-repeat,
+    linear-gradient(var(--corner), var(--corner)) left bottom / 2px 18px no-repeat,
+    linear-gradient(var(--corner), var(--corner)) right bottom / 18px 2px no-repeat,
+    linear-gradient(var(--corner), var(--corner)) right bottom / 2px 18px no-repeat;
+}
+
+/* A single soft line sweeping down the frame: proof the reader is alive even
+ * when nothing is in front of the lens yet. 2.6s is slow on purpose - a fast
+ * sweep reads as "something is wrong". */
+.scan-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 42%;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.16) 55%,
+    rgba(255, 255, 255, 0.3) 82%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: scan-beam 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+@keyframes scan-beam {
+  0% {
+    transform: translateY(-42%);
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(238%);
+    opacity: 0.55;
+  }
+}
+
+/* A landed check-in: one short rise and settle, then done. 240ms, ease-out,
+ * because the usher is already turning to the next person. */
+.scan-landed {
+  animation: scan-landed 240ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@keyframes scan-landed {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* A refused scan shakes once. Small: 2px, so it reads as a nudge rather than
+ * a broken layout. */
+.scan-refused {
+  animation: scan-refused 220ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes scan-refused {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-2px);
+  }
+  65% {
+    transform: translateX(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-beam {
+    animation: none;
+    opacity: 0;
+  }
+
+  .scan-landed,
+  .scan-refused {
+    animation: none;
+  }
+}
+

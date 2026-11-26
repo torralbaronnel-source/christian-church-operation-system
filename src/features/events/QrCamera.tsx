@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import jsQR from "jsqr";
-import { Camera, CameraOff, Check, RefreshCw, Upload } from "lucide-react";
+import { Camera, CameraOff, Check, RefreshCw, ScanLine, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -366,29 +366,110 @@ export function QrCamera({
 
   const live = status === "live";
   const problem = live && !disabled ? (noPicture ? "no-picture" : dark ? "dark" : undefined) : undefined;
-  const overlayText = disabled
+  const statusText = disabled
     ? "Check-in is closed for this event."
     : status === "starting"
       ? "Starting the camera…"
-      : live
-        ? undefined
-        : "Press Start camera to read a member's QR pass.";
+      : status === "error"
+        ? "The camera did not start."
+        : live
+          ? problem === "dark"
+            ? "No picture from the camera"
+            : problem === "no-picture"
+              ? "Waiting for the first picture…"
+              : cameras.length > 1
+                ? `${cameras[cameraIndex]?.label || "Camera"} · reading`
+                : facing === "environment"
+                  ? "Rear camera · reading"
+                  : "Front camera · reading"
+          : "Camera off";
 
   return (
-    <div
-      className={`rounded-md border p-3 transition-colors ${flash ? "border-emerald-400 bg-emerald-50" : "border-border bg-muted/30"}`}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="flex items-center gap-1.5 text-[11px] font-medium">
-          <Camera className="h-3.5 w-3.5" /> Camera QR scanner
-          {flash && (
-            <span className="flex items-center gap-1 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">
-              <Check className="h-2.5 w-2.5" /> Scanned
-            </span>
+    <div className="overflow-hidden">
+      {/* The stage. Black, framed, and never taller than a phone screen. */}
+      <div className="scan-stage relative bg-slate-950">
+        <div className="relative aspect-video w-full overflow-hidden">
+          {/* Always mounted: the stream always has a window to land in. */}
+          <video ref={videoRef} muted autoPlay playsInline className="h-full w-full object-cover" />
+
+          {/* Idle: one clear action, right where the picture will appear. */}
+          {!live && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-slate-950 px-4 text-center">
+              <span className="grid h-12 w-12 place-items-center rounded-full border border-white/20 bg-white/5 text-white/80">
+                <ScanLine className="h-5 w-5" />
+              </span>
+              <p className="text-[12px] font-semibold text-white">
+                {disabled ? "Check-in is closed" : "Ready to read a pass"}
+              </p>
+              <p className="max-w-[34ch] text-[10px] leading-relaxed text-white/60">
+                {disabled
+                  ? "A Church Admin has to open this event before passes can be scanned."
+                  : status === "starting"
+                    ? "Allow camera access if the browser asks."
+                    : "Hold the member's card in front of the camera, or let them type their number below."}
+              </p>
+              {!disabled && status !== "starting" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="mt-1 h-8 text-[11px]"
+                  disabled={scanning}
+                  onClick={() => void start()}
+                >
+                  <Camera className="mr-1 h-3.5 w-3.5" /> Start camera
+                </Button>
+              )}
+            </div>
           )}
+
+          {/* Live: brackets and one slow beam, so the stage never looks dead. */}
+          {live && problem !== "dark" && (
+            <>
+              <div className="scan-frame" aria-hidden />
+              <div className="scan-beam" aria-hidden />
+            </>
+          )}
+
+          {live && problem === "dark" && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-slate-950 px-4 text-center">
+              <CameraOff className="h-5 w-5 text-amber-300" />
+              <span className="text-[12px] font-semibold text-amber-300">The camera is sending a black picture.</span>
+              <span className="max-w-[36ch] text-[10px] leading-relaxed text-white/70">
+                Check the lens is not covered or disabled, close any other app using the camera, or scan a photo of the pass below.
+              </span>
+            </div>
+          )}
+
+          {/* A landed read: a brief green wash and a tick, then back to reading. */}
+          {flash && (
+            <div className="absolute inset-0 flex items-center justify-center bg-emerald-500/25" aria-hidden>
+              <span className="scan-landed grid h-14 w-14 place-items-center rounded-full bg-emerald-500 text-white shadow-lg">
+                <Check className="h-6 w-6" />
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Status line and the secondary ways in. */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-background px-3 py-2">
+        <p className="flex min-w-0 items-center gap-1.5 text-[10px] text-muted-foreground">
+          <span
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+              problem === "dark" || problem === "no-picture"
+                ? "bg-amber-500"
+                : live
+                  ? "bg-emerald-500"
+                  : status === "starting"
+                    ? "bg-sky-500"
+                    : "bg-muted-foreground/40"
+            }`}
+            aria-hidden
+          />
+          <span className="truncate">{statusText}</span>
         </p>
         <div className="flex items-center gap-1.5">
-          {live ? (
+          {live && (
             <>
               <Button
                 type="button"
@@ -398,84 +479,39 @@ export function QrCamera({
                 disabled={disabled}
                 onClick={() => void switchCamera()}
               >
-                <RefreshCw className="mr-1 h-3 w-3" /> Switch camera
+                <RefreshCw className="mr-1 h-3 w-3" /> Switch
               </Button>
               <Button type="button" size="sm" variant="outline" className="h-7 text-[11px]" onClick={stop}>
                 <CameraOff className="mr-1 h-3 w-3" /> Stop
               </Button>
             </>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 text-[11px]"
-              disabled={disabled || scanning || status === "starting"}
-              onClick={() => void start()}
-            >
-              <Camera className="mr-1 h-3 w-3" /> {status === "starting" ? "Starting…" : "Start camera"}
-            </Button>
           )}
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-7 text-[11px]"
+            disabled={disabled || scanning}
+            onClick={() => fileRef.current?.click()}
+          >
+            <Upload className="mr-1 h-3 w-3" /> Photo
+          </Button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void scanPhoto(file);
+            }}
+          />
         </div>
       </div>
 
-      <div className="relative mt-2 aspect-video w-full overflow-hidden rounded-md border border-border bg-black">
-        {/* Always mounted: the stream always has a window to land in. */}
-        <video ref={videoRef} muted autoPlay playsInline className="h-full w-full object-cover" />
-        {overlayText !== undefined && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/75 px-4 text-center text-[10px] leading-relaxed text-white/80">
-            {overlayText}
-          </div>
-        )}
-        {live && overlayText === undefined && problem !== "dark" && (
-          <div className="absolute inset-0 border-2 border-dashed border-white/25" aria-hidden />
-        )}
-        {live && problem === "dark" && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black px-4 text-center text-[10px] leading-relaxed text-white/80">
-            <span className="font-semibold text-amber-300">The camera is sending a black picture.</span>
-            <span>Check the lens is not covered or disabled, close any other app using the camera, or use Scan a photo of the pass below.</span>
-          </div>
-        )}
-        {flash && <div className="absolute inset-0 bg-emerald-400/40" aria-hidden />}
-      </div>
-
-      {live && (
-        <p className="mt-1.5 text-[10px] text-muted-foreground">
-          {problem === "dark"
-            ? "No picture from the camera — the member search and the photo scan still work."
-            : problem === "no-picture"
-              ? "The camera is on but is sending no picture yet. Another app may be holding it — press Stop, then Start camera again."
-              : cameras.length > 1
-                ? `${cameras[cameraIndex]?.label || "Camera"} — hold the member's QR code inside the frame.`
-                : facing === "environment"
-                  ? "Rear camera — hold the member's QR code inside the frame."
-                  : "Front camera (kiosk mode) — hold the member's QR code inside the frame."}
-        </p>
+      {status === "error" && hint && (
+        <p className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-relaxed text-amber-800">{hint}</p>
       )}
-      {status === "error" && hint && <p className="mt-1.5 text-[10px] text-amber-700">{hint}</p>}
-
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="h-7 text-[11px]"
-          disabled={disabled || scanning}
-          onClick={() => fileRef.current?.click()}
-        >
-          <Upload className="mr-1 h-3 w-3" /> Scan a photo of the pass
-        </Button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) void scanPhoto(file);
-          }}
-        />
-      </div>
     </div>
   );
 }

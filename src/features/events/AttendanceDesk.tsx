@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Check, Clock, ScanLine, Search, UserCheck, Users } from "lucide-react";
+import { ArrowLeft, Camera, Check, ScanLine, Search, UserCheck, Users, Usb } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { findMember, memberOptions, type MemberRecord } from "@/lib/member-directory";
@@ -23,6 +23,7 @@ import {
 } from "./events-directory";
 import { loadAttendanceFn, loadEventsFn, markPresentFn } from "./events.functions";
 import { QrCamera } from "./QrCamera";
+import { HardwareScanner } from "./HardwareScanner";
 import { lookupMemberFn, scanMemberPassFn, searchMembersFn } from "@/features/membership/membership.functions";
 import { listHouseholdsFn } from "@/features/households/households.functions";
 import {
@@ -55,6 +56,9 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   );
   const [busy, setBusy] = useState(false);
   const [resolving, setResolving] = useState(false);
+  // Which reader the usher is holding. The camera is never taken away: picking
+  // the reader adds its panel above it, so a desk with no reader loses nothing.
+  const [source, setSource] = useState<"camera" | "reader">("camera");
   const [flash, setFlash] = useState(false);
   const audioRef = useRef<AudioContext | null>(null);
   const today = localDateIso();
@@ -496,23 +500,29 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
           </div>
         </>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Button asChild size="sm" variant="ghost" className="h-7 text-[11px]">
+      <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <Button asChild size="sm" variant="ghost" className="mt-0.5 h-7 shrink-0 px-2 text-[11px]">
             <Link to="/attendance">
-              <ArrowLeft className="mr-1 h-3 w-3" /> All events
+              <ArrowLeft className="mr-1 h-3 w-3" /> Events
             </Link>
           </Button>
           <div className="min-w-0">
-            <h2 className="truncate text-xs font-semibold">{event.title}</h2>
-            <p className="text-[10px] text-muted-foreground">
-              {formatEventDate(event.eventDate)} • {formatTimeRange(event.startsAt, event.endsAt)} • {event.location}
+            <h2 className="truncate text-sm font-semibold leading-tight">{event.title}</h2>
+            <p className="mt-1 truncate text-[11px] text-muted-foreground">
+              {formatEventDate(event.eventDate)} · {formatTimeRange(event.startsAt, event.endsAt)} · {event.location}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Pill tone={open ? "green" : "red"}>{open ? "Check-in open" : "Check-in closed"}</Pill>
-          <span className="tabular-nums text-[11px] text-muted-foreground">{checkins.length} present</span>
+        <div className="flex items-center gap-3">
+          <span className="flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-[10px] font-medium">
+            <span className={`h-1.5 w-1.5 rounded-full ${open ? "bg-emerald-500" : "bg-rose-500"}`} aria-hidden />
+            {open ? "Check-in open" : "Check-in closed"}
+          </span>
+          <span className="text-right leading-none">
+            <span className="block tabular-nums text-lg font-semibold leading-none">{checkins.length}</span>
+            <span className="mt-0.5 block text-[10px] text-muted-foreground">present</span>
+          </span>
         </div>
       </div>
 
@@ -585,17 +595,57 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
 
       <div className="grid gap-4 lg:grid-cols-[1.05fr_1fr]">
         <div className="space-y-3">
-          <Panel title="Scan or search a member" description="Type a name or member number, or scan a QR pass.">
+          <Panel title="Scan or search a member" description="Scan a card, or type a name or member number.">
             <div className="space-y-3">
-              <Field label="Member search" id="member-search" hint="Permanent number or name — e.g. CCOS-2026-0001">
+              <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/30 p-1">
+                <button
+                  type="button"
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors duration-150 ${
+                    source === "camera"
+                      ? "bg-background text-foreground ring-1 ring-border"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  onClick={() => setSource("camera")}
+                >
+                  <Camera className="h-3.5 w-3.5" /> Phone or webcam
+                </button>
+                <button
+                  type="button"
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors duration-150 ${
+                    source === "reader"
+                      ? "bg-background text-foreground ring-1 ring-border"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  onClick={() => setSource("reader")}
+                >
+                  <Usb className="h-3.5 w-3.5" /> USB / Bluetooth reader
+                </button>
+              </div>
+
+              {source === "reader" && (
+                <HardwareScanner
+                  disabled={!open || !canCheckIn}
+                  scanning={busy || resolving || pending !== undefined}
+                  onError={(message) => setError(message)}
+                  onScan={(payload) => void resolveScan(payload)}
+                />
+              )}
+
+              <Field label="Member search" id="member-search"
+                hint={
+                  source === "reader"
+                    ? "Type the number here if the reader is not to hand — the camera below still reads a pass too."
+                    : "Permanent number or name — e.g. CCOS-2026-0001"
+                }
+              >
                 <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     id="member-search"
                     value={query}
                     onChange={(change) => setQuery(change.target.value)}
                     placeholder="Search by member name or member number"
-                    className="h-8 pl-8 text-xs"
+                    className="h-10 pl-9 text-sm"
                     disabled={!open}
                     autoComplete="off"
                   />
@@ -603,26 +653,30 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
               </Field>
 
               {suggestions.length > 0 && (
-                <div className="overflow-hidden rounded-md border border-border">
+                <div className="overflow-hidden rounded-lg border border-border">
                   <ul className="divide-y divide-border">
                     {suggestions.map((member) => (
                       <li key={member.memberNo}>
                         <button
                           type="button"
-                          className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-[11px] hover:bg-accent"
+                          className="flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left transition-colors duration-150 hover:bg-accent active:scale-[0.99]"
                           onClick={() => openPending(member, "manual")}
                         >
-                          <span className="min-w-0">
-                            <span className="block truncate font-medium">
+                          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">
+                            {member.firstName.charAt(0)}
+                            {member.lastName.charAt(0)}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-medium">
                               {[member.title, member.firstName, member.lastName].filter(Boolean).join(" ")}
                             </span>
                             <span className="block truncate text-[10px] text-muted-foreground">
                               {member.memberNo}
-                              {member.ministry ? ` • ${member.ministry}` : ""}
+                              {member.ministry ? ` · ${member.ministry}` : ""}
                             </span>
                           </span>
-                          <span className="shrink-0 text-[10px] text-muted-foreground">
-                            {isPresent(member) ? "Already present" : "Mark present"}
+                          <span className="shrink-0 text-[10px] font-medium text-muted-foreground">
+                            {isPresent(member) ? "Present" : "Mark present"}
                           </span>
                         </button>
                       </li>
@@ -635,6 +689,8 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
                 <p className="text-[11px] text-muted-foreground">No member matches “{query.trim()}”.</p>
               )}
 
+              {/* The camera is always here. A reader adds its own panel above
+                  it, so a desk with no hardware scans exactly as before. */}
               <QrCamera
                 disabled={!open || !canCheckIn}
                 scanning={busy || resolving || pending !== undefined}
@@ -664,23 +720,35 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
               text="Scanned or searched members appear here the moment they are marked present."
             />
           ) : (
-            <ul className="divide-y divide-border">
-              {checkins.map((entry) => (
-                <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-                  <div className="min-w-0">
+            <ul className="max-h-[28rem] divide-y divide-border overflow-y-auto">
+              {checkins.map((entry, index) => (
+                <li
+                  key={entry.id}
+                  className={`flex items-center gap-3 px-4 py-2.5 ${index === 0 ? "scan-landed" : ""}`}
+                >
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-100 text-emerald-700">
+                    <Check className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-medium">{entry.memberName}</p>
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="truncate text-[10px] text-muted-foreground">
                       {entry.memberNo}
-                      {entry.ministry ? ` • ${entry.ministry}` : ""}
+                      {entry.ministry ? ` · ${entry.ministry}` : ""}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                      <Clock className="h-3 w-3" /> {formatCheckinTime(entry.checkedInAt)}
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="tabular-nums text-[10px] text-muted-foreground">
+                      {formatCheckinTime(entry.checkedInAt)}
                     </span>
-                    <Pill tone={entry.method === "qr-scan" ? "blue" : "gray"}>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[9px] font-medium ${
+                        entry.method === "qr-scan"
+                          ? "bg-sky-50 text-sky-700 ring-1 ring-sky-200"
+                          : "bg-muted text-muted-foreground ring-1 ring-border"
+                      }`}
+                    >
                       {attendanceMethodLabels[entry.method]}
-                    </Pill>
+                    </span>
                   </div>
                 </li>
               ))}
