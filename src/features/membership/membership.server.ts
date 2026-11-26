@@ -1,6 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { churchMembers, eventCheckins, memberNumberCounters } from "@/lib/schema";
+import { churchMembers, eventCheckins, memberIdentities, memberNumberCounters } from "@/lib/schema";
+import { identityIdForMember } from "@/features/membership/member-identity.server";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { authorizeRequest } from "@/api/guards.server";
 import { requestIdentity } from "@/lib/auth-session.server";
@@ -297,10 +298,17 @@ export async function createMember(input: MemberInput): Promise<MembershipResult
     const id = await nextMemberId(church.id, church.slug);
     const permanentMemberNo = await issueMemberNo(church.id);
 
+    // The person gets a platform-wide identity of their own at the moment they
+    // are registered, and the roll row is linked to it. The church keeps its
+    // own number; the identity is what a QR resolves through.
+    const globalPersonId = identityIdForMember(id);
+    await db.insert(memberIdentities).values({ id: globalPersonId, status: "active" }).onConflictDoNothing();
+
     await db.insert(churchMembers).values({
       id,
       churchId: church.id,
       permanentMemberNo,
+      globalPersonId,
       title: draft.title ?? null,
       firstName: draft.firstName,
       lastName: draft.lastName,

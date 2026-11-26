@@ -130,8 +130,10 @@ export function nextSequenceFrom(memberNos: string[]): number {
 /**
  * The QR payload for a member's pass.
  *
- * The scanner reads the permanent number out of whatever string it finds, so
- * this deep link, a bare number and a JSON blob all resolve to the same person.
+ * Carries the permanent number the old way, and is kept only for the demo roll
+ * and for a church that has not issued a permanent pass yet. A pass printed by
+ * a real church carries an opaque token instead (`https://coss.life/q/<token>`),
+ * because three churches may each hand this same number to a different person.
  */
 export function memberPassPayload(memberNo: string): string {
   return `ccos://member/${memberNo.toUpperCase()}`;

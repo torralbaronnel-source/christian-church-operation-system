@@ -3,8 +3,7 @@ import { getDb } from "@/lib/db.server";
 import { churchEvents, eventCheckins } from "@/lib/schema";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
-import {
-  attendanceDeniedMessage,
+import { attendanceDeniedMessage,
   attendanceMethodLabels,
   canCreateEvent,
   canMarkAttendance,
@@ -25,6 +24,8 @@ import {
   type EventInput,
   type EventRecord,
 } from "./events-directory";
+import { resolveMemberScan } from "@/features/membership/member-identity.server";
+import { tokenFromScan } from "@/features/membership/member-identity-directory";
 
 // Server-only database work for the Schedule Event + Attendance modules.
 // Every write appends an audit-log row (best effort: a logging failure never
@@ -326,78 +327,130 @@ export async function markPresent(input: CheckinInput): Promise<EventsResult<Che
     if (!event) return { ok: false, error: "That event no longer exists." };
     if (!checkinOpen(event)) return { ok: false, error: checkinClosedMessage };
 
+    // A permanent pass carries a random token, not a number. It is resolved
+    // inside this church, so the same "CCOS-2026-00001" in another church can
+    // never be marked present here by accident, and a membership is never
+    // created on the strength of a scan.
+    if (tokenFromScan(input.memberRef)) {
+      const scan = await resolveMemberScan(input.memberRef, church.id);
+      if (scan.kind !== "matched" || !scan.match) return { ok: false, error: scan.message };
+      const memberName = input.memberName?.trim() || scan.match.name;
+      const memberNo = scan.match.memberNo;
+      return recordCheckin({
+        churchId: church.id,
+        churchSlug: church.slug,
+        event,
+        memberNo,
+        memberName,
+        ministry: input.ministry ?? scan.match.ministry,
+        method: input.method,
+        actorRole: input.actorRole,
+      });
+    }
+
     const memberNo = parseMemberScan(input.memberRef) ?? input.memberRef.trim().toUpperCase();
     if (!memberNo) return { ok: false, error: "Scan a member QR or enter a member number." };
     const memberName = input.memberName?.trim() || memberNo;
 
-    const existing = await db
-      .select({ id: eventCheckins.id, memberName: eventCheckins.memberName })
-      .from(eventCheckins)
-      .where(
-        and(
-          eq(eventCheckins.churchId, church.id),
-          eq(eventCheckins.eventId, event.id),
-          eq(eventCheckins.memberNo, memberNo),
-        ),
-      )
-      .limit(5);
-    // The same permanent number can belong to two different people (sample
-    // directory vs saved record), so only block when this person is present.
-    if (existing.some((row) => looseName(row.memberName) === looseName(memberName))) {
-      return { ok: false, error: `${memberName} is already marked present for this event.` };
-    }
-
-    const rows = await db
-      .select({ id: eventCheckins.id })
-      .from(eventCheckins)
-      .where(eq(eventCheckins.churchId, church.id));
-    // The old sequence started at rows.length + 1, which reuses an id as soon
-    // as any earlier check-in was undone. Parse the highest number instead so a
-    // removed row never collides with the next insert.
-    let sequence =
-      rows.reduce((highest, row) => {
-        const tail = Number(row.id.slice(row.id.lastIndexOf("_") + 1));
-        return Number.isFinite(tail) && tail > highest ? tail : highest;
-      }, 0) + 1;
-    while (rows.some((row) => row.id === formatCheckinId(church.slug, sequence))) sequence += 1;
-    const id = formatCheckinId(church.slug, sequence);
-
-    const checkedInAt = new Date().toISOString();
-    await db.insert(eventCheckins).values({
-      id,
+    return recordCheckin({
       churchId: church.id,
-      eventId: event.id,
+      churchSlug: church.slug,
+      event,
       memberNo,
       memberName,
-      ministry: input.ministry?.trim() || null,
+      ministry: input.ministry,
       method: input.method,
-      checkedInAt,
-      markedByRole: input.actorRole,
+      actorRole: input.actorRole,
     });
-
-    const [saved] = await db.select().from(eventCheckins).where(eq(eventCheckins.id, id)).limit(1);
-    if (!saved) return { ok: false, error: "The check-in was saved but could not be read back." };
-    const record = toCheckin(saved);
-
-    const warning = await audit({
-      action: "create",
-      entity: "attendance",
-      entityId: id,
-      churchId: church.id,
-      summary: `Marked ${memberName} present at ${event.title} (${attendanceMethodLabels[record.method]})`,
-      after: {
-        event: event.title,
-        date: event.eventDate,
-        memberNo,
-        method: attendanceMethodLabels[record.method],
-        markedBy: roleLabel(input.actorRole),
-      },
-    });
-
-    return { ok: true, data: record, ...(warning ? { warning } : {}) };
   } catch (error) {
     return fail(error, "Could not record the check-in. Try again.");
   }
+}
+
+/**
+ * Write the check-in once the person and their roll record are settled.
+ *
+ * Both a typed member number and a scanned permanent pass end here, so the
+ * duplicate rule, the id sequence and the audit entry are decided in one place.
+ */
+async function recordCheckin(args: {
+  churchId: string;
+  churchSlug: string;
+  event: EventRow;
+  memberNo: string;
+  memberName: string;
+  ministry?: string | undefined;
+  method: AttendanceMethod;
+  actorRole: string;
+}): Promise<EventsResult<CheckinRecord>> {
+  const { churchId, churchSlug, event, memberNo, memberName, actorRole } = args;
+  const db = await getDb();
+
+  const existing = await db
+    .select({ id: eventCheckins.id, memberName: eventCheckins.memberName })
+    .from(eventCheckins)
+    .where(
+      and(
+        eq(eventCheckins.churchId, churchId),
+        eq(eventCheckins.eventId, event.id),
+        eq(eventCheckins.memberNo, memberNo),
+      ),
+    )
+    .limit(5);
+  // The same permanent number can belong to two different people (sample
+  // directory vs saved record), so only block when this person is present.
+  if (existing.some((row) => looseName(row.memberName) === looseName(memberName))) {
+    return { ok: false, error: `${memberName} is already marked present for this event.` };
+  }
+
+  const rows = await db
+    .select({ id: eventCheckins.id })
+    .from(eventCheckins)
+    .where(eq(eventCheckins.churchId, churchId));
+  // The old sequence started at rows.length + 1, which reuses an id as soon
+  // as any earlier check-in was undone. Parse the highest number instead so a
+  // removed row never collides with the next insert.
+  let sequence =
+    rows.reduce((highest, row) => {
+      const tail = Number(row.id.slice(row.id.lastIndexOf("_") + 1));
+      return Number.isFinite(tail) && tail > highest ? tail : highest;
+    }, 0) + 1;
+  while (rows.some((row) => row.id === formatCheckinId(churchSlug, sequence))) sequence += 1;
+  const id = formatCheckinId(churchSlug, sequence);
+
+  const checkedInAt = new Date().toISOString();
+  await db.insert(eventCheckins).values({
+    id,
+    churchId,
+    eventId: event.id,
+    memberNo,
+    memberName,
+    ministry: args.ministry?.trim() || null,
+    method: args.method,
+    checkedInAt,
+    markedByRole: actorRole,
+  });
+
+  const [saved] = await db.select().from(eventCheckins).where(eq(eventCheckins.id, id)).limit(1);
+  if (!saved) return { ok: false, error: "The check-in was saved but could not be read back." };
+  const record = toCheckin(saved);
+
+  const warning = await audit({
+    action: "create",
+    entity: "attendance",
+    entityId: id,
+    churchId,
+    summary: `Marked ${memberName} present at ${event.title} (${attendanceMethodLabels[record.method]})`,
+    after: {
+      event: event.title,
+      date: event.eventDate,
+      memberNo,
+      method: attendanceMethodLabels[record.method],
+      markedBy: roleLabel(actorRole),
+    },
+  });
+
+  return { ok: true, data: record, ...(warning ? { warning } : {}) };
 }
 
 /** Undo a check-in that was made by mistake (logged). */

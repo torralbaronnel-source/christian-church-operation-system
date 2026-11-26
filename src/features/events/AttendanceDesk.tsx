@@ -23,7 +23,7 @@ import {
 } from "./events-directory";
 import { loadAttendanceFn, loadEventsFn, markPresentFn } from "./events.functions";
 import { QrCamera } from "./QrCamera";
-import { lookupMemberFn, searchMembersFn } from "@/features/membership/membership.functions";
+import { lookupMemberFn, scanMemberPassFn, searchMembersFn } from "@/features/membership/membership.functions";
 import { listHouseholdsFn } from "@/features/households/households.functions";
 import {
   dependentsByPermanentNo,
@@ -335,19 +335,41 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   /**
    * Turn whatever the scanner read into a person.
    *
-   * Saved membership records are checked first so a real pass finds its member,
-   * then the demo directory, and finally the bare member number so check-in still
-   * works for someone who is not in the directory yet.
+   * The server is asked first, because only it can tell a permanent pass (an
+   * opaque token) from an older one (a member number), and only it knows which
+   * of this church's records the pass belongs to. The demo roll answers locally
+   * because it has no API behind it.
    */
   async function resolveScan(payload: string) {
-    const memberNo = parseMemberScan(payload);
-    if (!memberNo) {
-      setError("That QR code is not a CCOS member pass. Ask the member for their card or type the number.");
-      return;
-    }
     setError(undefined);
     setResolving(true);
     try {
+      const scanned = isDemoChurch(churchId)
+        ? undefined
+        : await scanMemberPassFn({ data: { raw: payload, churchId } });
+
+      // Only a token-carrying pass can be refused in these two ways. An old-style
+      // number keeps the path below, so an unprinted member can still be marked.
+      if (scanned && scanned.kind !== "matched") {
+        if (scanned.kind !== "unknown") {
+          setError(scanned.message);
+          return;
+        }
+        // "Unknown" also covers a code this church never issued, so fall through
+        // to the number path only when the payload really holds a number.
+        if (!parseMemberScan(payload)) {
+          setError(scanned.message);
+          return;
+        }
+      }
+
+      const memberNo = scanned?.match?.memberNo ?? parseMemberScan(payload);
+      if (!memberNo) {
+        setError(
+          "That QR code is not a COSS member pass. Ask the member for their card or type the number.",
+        );
+        return;
+      }
       // The demo church reads its own local roll; a real church asks the server
       // for its saved member and falls back to the bare number only. Neither one
       // ever borrows the bundled sample directory.

@@ -88,4 +88,50 @@ export const listChurchesFn = () =>
     body: {},
   });
 
+// The permanent QR pass, and the scan that reads one.
+//
+// A pass carries an opaque token, never the member number: the number is the
+// church's own count, and three churches can hand "CCOS-2026-00001" to three
+// different people. These calls live on this module because they are acts of
+// the church office, guarded by the same portal session as the rest of it.
+
+export type IssuedMemberPass = {
+  ok: boolean;
+  prompt?: string;
+  tokenId?: string;
+  payload?: string;
+  memberNo?: string;
+  error?: string;
+};
+
+export type MemberPassRecord = { id: string; status: string; createdAt: string; revokedAt?: string };
+
+export type MemberScanResult = {
+  kind: "matched" | "unknown" | "revoked" | "not_a_member";
+  message: string;
+  match?: { memberId: string; memberNo: string; name: string; ministry?: string | undefined };
+};
+
+export const issueMemberPassFn = (input: {
+  data: { id: string; role?: string } & ChurchRef;
+}) =>
+  apiRequest<IssuedMemberPass>("/api/membership/qr/issue", { method: "POST", body: input.data });
+
+export const memberPassListFn = (input: { data: { id: string; role?: string } & ChurchRef }) =>
+  apiRequest<{ ok: boolean; codes: MemberPassRecord[] }>("/api/membership/qr/list", {
+    method: "POST",
+    body: input.data,
+  });
+
+export const revokeMemberPassFn = (input: {
+  data: { tokenId: string; memberId?: string | undefined; reason?: string | undefined } & ChurchRef;
+}) =>
+  apiRequest<{ ok: boolean; error?: string }>("/api/membership/qr/revoke", {
+    method: "POST",
+    body: input.data,
+  });
+
+export const scanMemberPassFn = (input: { data: { raw: string } & ChurchRef }) =>
+  apiRequest<MemberScanResult>("/api/membership/scan", { method: "POST", body: input.data });
+
 export type { MemberChange };

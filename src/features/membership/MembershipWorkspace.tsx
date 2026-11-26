@@ -711,7 +711,9 @@ export function MembershipWorkspace({ role }: { role: string }) {
       {/* QR pass */}
       <Dialog open={pane.kind === "pass"} onOpenChange={(open) => !open && setPane({ kind: "none" })}>
         <DialogContent className="max-w-sm">
-          {pane.kind === "pass" && <MembershipPass member={pane.member} churchName={churchName} />}
+          {pane.kind === "pass" && (
+            <MembershipPass member={pane.member} churchName={churchName} onNotice={setNotice} />
+          )}
         </DialogContent>
       </Dialog>
 

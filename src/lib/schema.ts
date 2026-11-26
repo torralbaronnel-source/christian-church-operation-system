@@ -633,6 +633,14 @@ export const churchMembers = sqliteTable(
       .references(() => churches.id, { onDelete: "cascade" }),
     permanentMemberNo: text("permanent_member_no").notNull(), // CCOS-2026-00001
 
+    // The platform-wide person this roll row belongs to. Two churches may each
+    // keep "CCOS-2026-00001" for the same person: the number is the church's
+    // own convention, while this identity is the one unique person. NULL only
+    // for a legacy row that predates the registry; new rows always carry it.
+    globalPersonId: text("global_person_id").references(() => memberIdentities.id, {
+      onDelete: "set null",
+    }),
+
     // Name and identity
     title: text("title"), // Ptr., Elder, Deacon, Bro., Sis.
     // Mirrors the account card's photo so the directory and check-in show it.
@@ -683,6 +691,9 @@ export const churchMembers = sqliteTable(
     // their own CCOS-YYYY-NNNNN series, so the index carries the tenant column.
     uniqueIndex("church_members_church_no_idx").on(table.churchId, table.permanentMemberNo),
     index("church_members_church_idx").on(table.churchId),
+    // The scanner reaches a roll row from a global identity, so the link is
+    // indexed for that lookup rather than scanned row by row.
+    index("church_members_identity_idx").on(table.globalPersonId, table.churchId),
     index("church_members_church_status_idx").on(table.churchId, table.status),
     // The member list filters by household, so the pair is indexed like the
     // other tenant-owned columns.
@@ -1777,6 +1788,54 @@ export const memberAffiliations = sqliteTable(
 );
 
 export type MemberAffiliationRow = typeof memberAffiliations.$inferSelect;
+
+// Global member identity registry (multi-church identity architecture, phase 1).
+//
+// One row per person for the whole platform, and deliberately almost empty: the
+// church's own record stays in `church_members`, so a name, an address or a
+// ministry is never copied here and never needs keeping in step. `mergedIntoId`
+// is set when two identities turn out to be one person; nothing is ever deleted.
+export const memberIdentities = sqliteTable(
+  "member_identities",
+  {
+    id: text("id").primaryKey(), // per_<church member id> or per_<random>
+    status: text("status").notNull().default("active"), // active | merged | erased
+    mergedIntoId: text("merged_into_id").references((): AnySQLiteColumn => memberIdentities.id, {
+      onDelete: "set null",
+    }),
+    ...timestamps,
+  },
+  (table) => [index("member_identities_status_idx").on(table.status)],
+);
+
+export type MemberIdentityRow = typeof memberIdentities.$inferSelect;
+
+// Permanent QR credentials (multi-church identity architecture, phase 2).
+//
+// Only the SHA-256 hash of the token is stored, exactly like the password reset
+// tokens: a leaked database copy contains no usable credential. One token
+// resolves to one identity, and a token is never derived from a member number,
+// so two churches sharing "CCOS-2026-00001" cannot collide.
+export const memberQrTokens = sqliteTable(
+  "member_qr_tokens",
+  {
+    id: text("id").primaryKey(), // qr_<random>
+    tokenHash: text("token_hash").notNull(), // SHA-256 hex of the token
+    identityId: text("identity_id")
+      .notNull()
+      .references(() => memberIdentities.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("active"), // active | revoked
+    revokedAt: text("revoked_at"),
+    revokedReason: text("revoked_reason"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("member_qr_tokens_hash_idx").on(table.tokenHash),
+    index("member_qr_tokens_identity_idx").on(table.identityId, table.status),
+  ],
+);
+
+export type MemberQrTokenRow = typeof memberQrTokens.$inferSelect;
 
 // Governance policies (governance architecture, phase 6).
 //

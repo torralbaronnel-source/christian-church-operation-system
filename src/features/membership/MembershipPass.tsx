@@ -1,8 +1,16 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
-import { Download, Printer } from "lucide-react";
+import { Download, Printer, RefreshCw, ShieldOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { fullName, memberPassPayload, normalizeMinistry, type MemberRecord } from "./membership-directory";
+import { useActiveChurch } from "@/lib/active-church";
+import { isDemoChurch } from "@/lib/demo-church";
+import {
+  fullName,
+  memberPassPayload,
+  normalizeMinistry,
+  type MemberRecord,
+} from "./membership-directory";
+import { issueMemberPassFn, revokeMemberPassFn } from "./membership.functions";
 
 /**
  * The printable membership pass.
@@ -11,6 +19,11 @@ import { fullName, memberPassPayload, normalizeMinistry, type MemberRecord } fro
  * 1013 x 638 px — that is 300 DPI, so a card printer or a PNG download both
  * come out crisp. The ministry line is left out entirely when the member has
  * none, rather than printing an empty "Unassigned".
+ *
+ * What the code carries matters more than how it looks: a real church's pass
+ * holds an opaque token that resolves to the person, never the church's member
+ * number, because three churches may each hand "CCOS-2026-00001" to a different
+ * person. The number stays printed underneath, for people to read and type.
  */
 const CARD_WIDTH = 1013;
 const CARD_HEIGHT = 638;
@@ -70,12 +83,78 @@ export function MembershipPass({
   member,
   churchName,
   compact = false,
+  onNotice,
 }: {
   member: MemberRecord;
   churchName: string;
   compact?: boolean;
+  /** Announced outside the dialog, so a voided pass is not confirmed only inside it. */
+  onNotice?: (message: string) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const { churchId } = useActiveChurch();
+
+  // What the QR carries. A real church gets a token from the server; the demo
+  // roll keeps the old deep link, since nothing there is a real person.
+  const [payload, setPayload] = useState(() => memberPassPayload(member.permanentMemberNo));
+  // The credential this card is currently showing, so Void cancels the one on
+  // the screen rather than whatever the server happens to hold.
+  const [tokenId, setTokenId] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string>();
+
+  /** Ask the server for a fresh pass, which retires the one before it. */
+  const issue = async (announce?: string) => {
+    if (!churchId) return;
+    setBusy(true);
+    try {
+      const issued = await issueMemberPassFn({ data: { id: member.id, churchId } });
+      if (issued.ok && issued.payload) {
+        setPayload(issued.payload);
+        setTokenId(issued.tokenId);
+        if (announce) {
+          setNote(announce);
+          onNotice?.(announce);
+        }
+      } else {
+        setNote(issued.error ?? "The pass could not be issued.");
+      }
+    } catch {
+      setNote("The pass could not be issued.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!churchId || isDemoChurch(churchId)) {
+      setPayload(memberPassPayload(member.permanentMemberNo));
+      return;
+    }
+    // Asking for a pass issues one, so it is only asked for when the office
+    // opens the card.
+    void issue();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [member.id, member.permanentMemberNo, churchId]);
+
+  const realChurch = Boolean(churchId) && !isDemoChurch(churchId);
+
+  const revoke = async () => {
+    if (!churchId || !tokenId) return;
+    setBusy(true);
+    try {
+      const result = await revokeMemberPassFn({
+        data: { tokenId, memberId: member.id, churchId },
+      });
+      const passNote = result.ok
+        ? "That pass is void. Print a new one to hand out."
+        : (result.error ?? "The pass could not be voided.");
+      setNote(passNote);
+      onNotice?.(passNote);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const download = () => {
     if (!ref.current) return;
@@ -113,7 +192,7 @@ export function MembershipPass({
         <div className="flex h-[62%] items-center justify-center px-4">
           <QRCodeCanvas
             ref={ref}
-            value={memberPassPayload(member.permanentMemberNo)}
+            value={payload}
             size={512}
             marginSize={1}
             level="H"
@@ -133,14 +212,44 @@ export function MembershipPass({
       </div>
 
       {!compact && (
-        <div className="flex justify-center gap-2">
+        <div className="flex flex-wrap justify-center gap-2">
           <Button size="sm" onClick={download} className="text-xs">
             <Download className="h-3.5 w-3.5" /> Download PNG
           </Button>
           <Button size="sm" variant="outline" onClick={print} className="text-xs">
             <Printer className="h-3.5 w-3.5" /> Print ID card
           </Button>
+          {realChurch && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void issue("A new pass is ready. The pass it replaces no longer works.")}
+                disabled={busy}
+                className="text-xs"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> New pass
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={revoke}
+                disabled={busy || !tokenId}
+                className="text-xs"
+              >
+                <ShieldOff className="h-3.5 w-3.5" /> Void
+              </Button>
+            </>
+          )}
         </div>
+      )}
+
+      {note && <p className="text-center text-[11px] text-muted-foreground">{note}</p>}
+      {realChurch && !note && (
+        <p className="text-center text-[11px] text-muted-foreground">
+          This code identifies the member alone. It records nothing until a church scans it, and it
+          opens no records by itself.
+        </p>
       )}
     </div>
   );
