@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  Archive,
   Building2,
   ChevronDown,
   ChevronRight,
   GitBranch,
+  History,
   Layers,
   Plus,
   RefreshCw,
@@ -36,15 +38,18 @@ import {
   matchesOrganization,
   orgLevelLabels,
   orgLevels,
+  placeStatusLabels,
   relationshipTypeLabels,
   seatPlaceLabel,
   type ChurchRelationshipType,
   type DirectoryLevel,
   type OrgLevel,
+  type PlaceStatus,
 } from "./organization-directory";
 import type {
   ChurchRelationshipView,
   OrganizationalSeatView,
+  PlaceHistoryEntry,
   StaffReach,
 } from "./organization.server";
 import {
@@ -53,6 +58,7 @@ import {
   createRelationshipFn,
   endRelationshipFn,
   loadHierarchyFn,
+  loadPlaceHistoryFn,
   loadReachFn,
   loadRelationshipsFn,
   loadSeatsFn,
@@ -60,6 +66,7 @@ import {
   registerChurchInDistrictFn,
   revokeSeatFn,
   saveSeatFn,
+  setPlaceStatusFn,
   type HierarchyPayload,
 } from "./organization.functions";
 
@@ -490,6 +497,14 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
                   run(() => createDistrictFn(input), `District ${input.name} added.`)
                 }
                 onSelectDistrict={(id) => setSelection({ level: "district", id })}
+                onToggleStatus={(next) =>
+                  run(
+                    () => setPlaceStatusFn({ id: selected.region.id, level: "region", status: next }),
+                    next === "archived"
+                      ? `${selected.region.name} archived. Nothing inside it was deleted.`
+                      : `${selected.region.name} restored.`,
+                  )
+                }
               />
             ) : selected.level === "district" ? (
               <DistrictWorkspace
@@ -530,6 +545,19 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
                 }
                 onSelectChurch={(id) => setSelection({ level: "church", id })}
                 onSelectRegion={(id) => setSelection({ level: "region", id })}
+                onToggleStatus={(next) =>
+                  run(
+                    () =>
+                      setPlaceStatusFn({
+                        id: selected.district.id,
+                        level: "district",
+                        status: next,
+                      }),
+                    next === "archived"
+                      ? `${selected.district.name} archived. Nothing inside it was deleted.`
+                      : `${selected.district.name} restored.`,
+                  )
+                }
               />
             ) : (
               <ChurchWorkspace
@@ -730,16 +758,82 @@ function DirectorySkeleton() {
   );
 }
 
+/**
+ * What happened to one place, loaded when the workspace opens it.
+ *
+ * A district's history is not only rows naming the district: moving a church in
+ * logs the church, with the district in the snapshot, so both are searched — which
+ * is why this list shows "added X" and "removed Y" rather than looking untouched.
+ */
+function PlaceActivity({ placeId }: { placeId: string }) {
+  const [entries, setEntries] = useState<PlaceHistoryEntry[] | null>(null);
+  const [problem, setProblem] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    setEntries(null);
+    setProblem("");
+    loadPlaceHistoryFn({ id: placeId })
+      .then((rows) => {
+        if (live) setEntries(rows);
+      })
+      .catch((failure: unknown) => {
+        if (live) setProblem(failure instanceof Error ? failure.message : "Could not read the history.");
+      });
+    return () => {
+      live = false;
+    };
+  }, [placeId]);
+
+  return (
+    <div className="space-y-1.5">
+      <p className="flex items-center gap-1.5 text-[11px] font-medium">
+        <History className="h-3 w-3 text-muted-foreground" aria-hidden /> Activity
+      </p>
+      {problem && <p className="text-[10px] text-destructive">{problem}</p>}
+      {entries === null && !problem && (
+        <p className="text-[10px] text-muted-foreground">Reading the history…</p>
+      )}
+      {entries !== null && entries.length === 0 && (
+        <p className="text-[10px] text-muted-foreground">
+          Nothing recorded yet. Creating a district, moving a church or archiving a place is
+          written here.
+        </p>
+      )}
+      {entries !== null && entries.length > 0 && (
+        <ul className="divide-y divide-border rounded-md border border-border">
+          {entries.map((entry) => (
+            <li key={entry.id} className="px-3 py-1.5">
+              <p className="text-[11px]">{entry.summary}</p>
+              <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                <MetaPill>{entry.action}</MetaPill>
+                <span>{entry.actor ?? "system"}</span>
+                <span aria-hidden>·</span>
+                <span>{new Date(entry.createdAt).toLocaleString("en-PH")}</span>
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** A breadcrumb line and the level's own status, shared by all three workspaces. */
 function WorkspaceHead({
   crumbs,
   title,
   status,
+  busy,
+  onToggleStatus,
 }: {
   crumbs: { label: string; onClick?: () => void }[];
   title: string;
   status: string;
+  busy?: boolean;
+  onToggleStatus?: (next: PlaceStatus) => void;
 }) {
+  const archived = isArchivedStatus(status);
   return (
     <div className="border-b border-border px-4 py-3">
       <p className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
@@ -762,7 +856,20 @@ function WorkspaceHead({
       </p>
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold tracking-tight">{title}</h2>
-        <MetaPill>{status}</MetaPill>
+        <MetaPill>{placeStatusLabels[archived ? "archived" : "active"]}</MetaPill>
+        {onToggleStatus && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="ml-auto h-7 gap-1.5 text-[11px]"
+            disabled={busy}
+            onClick={() => onToggleStatus(archived ? "active" : "archived")}
+          >
+            <Archive className="h-3 w-3" aria-hidden />
+            {archived ? "Restore" : "Archive"}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -878,6 +985,7 @@ function RegionWorkspace({
   onCancelAdd,
   onCreateDistrict,
   onSelectDistrict,
+  onToggleStatus,
 }: {
   region: HierarchyPayload["regions"][number];
   churches: HierarchyPayload["churches"];
@@ -888,6 +996,7 @@ function RegionWorkspace({
   onCancelAdd: () => void;
   onCreateDistrict: (input: { regionId: string; name: string }) => Promise<void>;
   onSelectDistrict: (id: string) => void;
+  onToggleStatus?: (next: PlaceStatus) => void;
 }) {
   const members = churches.reduce((total, church) => total + (church.memberCount ?? 0), 0);
 
@@ -897,6 +1006,8 @@ function RegionWorkspace({
         crumbs={[{ label: "Coss.life" }, { label: region.name }]}
         title={region.name}
         status={region.status}
+        busy={busy}
+        {...(canWrite && onToggleStatus ? { onToggleStatus } : {})}
       />
       <div className="space-y-4 p-4">
         <div className="grid gap-2 sm:grid-cols-3">
@@ -968,6 +1079,8 @@ function RegionWorkspace({
           Grouping is not tenancy. A church in this region keeps its own members, giving and
           pastoral records; seeing it here never opens them.
         </p>
+
+        <PlaceActivity placeId={region.id} />
       </div>
     </>
   );
@@ -990,6 +1103,7 @@ function DistrictWorkspace({
   onRegister,
   onSelectChurch,
   onSelectRegion,
+  onToggleStatus,
 }: {
   district: { id: string; name: string; description: string | null; status: string; churchCount: number };
   region: HierarchyPayload["regions"][number];
@@ -1006,6 +1120,7 @@ function DistrictWorkspace({
   onRegister: (input: { name: string; slug: string }) => Promise<void>;
   onSelectChurch: (id: string) => void;
   onSelectRegion: (id: string) => void;
+  onToggleStatus?: (next: PlaceStatus) => void;
 }) {
   const members = churches.reduce((total, church) => total + (church.memberCount ?? 0), 0);
   const districtSeats = seats.filter(
@@ -1018,6 +1133,8 @@ function DistrictWorkspace({
         crumbs={[{ label: region.name, onClick: () => onSelectRegion(region.id) }, { label: district.name }]}
         title={district.name}
         status={district.status}
+        busy={busy}
+        {...(canWrite && onToggleStatus ? { onToggleStatus } : {})}
       />
       <div className="space-y-4 p-4">
         <div className="grid gap-2 sm:grid-cols-3">
@@ -1127,6 +1244,8 @@ function DistrictWorkspace({
           A district administrator reaches these churches by default. Reading a member's giving,
           prayer note or counselling record still needs that church's own role.
         </p>
+
+        <PlaceActivity placeId={district.id} />
       </div>
     </>
   );

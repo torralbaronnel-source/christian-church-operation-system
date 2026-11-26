@@ -1,11 +1,13 @@
 import { apiRequest } from "@/lib/api-client";
 import { createChurchFn } from "@/lib/churches.functions";
 import { normalizeSlug } from "@/lib/church-directory";
-import type { ChurchRelationshipType, OrgLevel } from "./organization-directory";
+import type { ChurchRelationshipType, OrgLevel, PlaceStatus } from "./organization-directory";
 import type {
   ChurchPlacementRow,
   ChurchRelationshipView,
   OrganizationalSeatView,
+  PlaceHistoryEntry,
+  PlaceStatusResult,
   RegionWithDistricts,
   StaffReach,
 } from "./organization.server";
@@ -137,3 +139,24 @@ export const revokeSeatFn = (input: { id: string }) =>
 
 export const loadReachFn = () =>
   apiRequest<StaffReach>("/api/platform/organization/reach", { method: "POST", body: {} });
+
+/**
+ * Archive or restore a region or district. Nothing is deleted — the place keeps its
+ * id, so it can be brought back with the same churches still inside.
+ */
+export const setPlaceStatusFn = (input: {
+  id: string;
+  level: "region" | "district";
+  status: PlaceStatus;
+}) =>
+  apiRequest<PlaceStatusResult>("/api/platform/organization/place/status", {
+    method: "POST",
+    body: input,
+  });
+
+/** What has happened to one place, newest first. */
+export const loadPlaceHistoryFn = (input: { id: string }) =>
+  apiRequest<PlaceHistoryEntry[]>("/api/platform/organization/place/history", {
+    method: "POST",
+    body: input,
+  });

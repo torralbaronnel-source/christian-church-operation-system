@@ -188,6 +188,44 @@ platformOrganizationApi.post("/seat/revoke", async (c) => {
   return c.json(await revokeOrganizationalSeat({ id: data.id, actor: staff.email }));
 });
 
+/**
+ * POST /api/platform/organization/place/status
+ *
+ * Archive or restore a region or district. Nothing is deleted: the row keeps its
+ * id, so a retired place can be brought back and its churches keep their parish.
+ * A refusal is a 409 with the sentence a person can act on.
+ */
+platformOrganizationApi.post("/place/status", async (c) => {
+  const staff = await requireDevAccess();
+  const data = z
+    .object({
+      id: z.string().trim().min(1, "Choose the place."),
+      level: z.enum(["region", "district"], { message: "Choose a region or a district." }),
+      status: z.enum(["active", "archived"], { message: "Choose active or archived." }),
+    })
+    .parse(await readBody(c));
+  const { setPlaceStatus } = await import("@/features/organization/organization.server");
+  const result = await setPlaceStatus({ ...data, actor: staff.email });
+  if (!result.ok) return c.json({ error: result.reason }, 409);
+  return c.json(result.place);
+});
+
+/**
+ * POST /api/platform/organization/place/history
+ *
+ * What happened to one place. Moves of churches into and out of a district are
+ * found through the before/after snapshots, so a district does not look untouched
+ * while churches came and went.
+ */
+platformOrganizationApi.post("/place/history", async (c) => {
+  await requireDevAccess("read");
+  const data = z
+    .object({ id: z.string().trim().min(1, "Choose the place.") })
+    .parse(await readBody(c));
+  const { listPlaceHistory } = await import("@/features/organization/organization.server");
+  return c.json(await listPlaceHistory({ id: data.id }));
+});
+
 /** POST /api/platform/organization/reach — what the signed-in staff member reaches. */
 platformOrganizationApi.post("/reach", async (c) => {
   const staff = await requireDevAccess("read");

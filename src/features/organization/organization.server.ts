@@ -1,6 +1,7 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import {
+  auditLogs,
   churchMembers,
   churchRelationships,
   churches,
@@ -11,10 +12,13 @@ import {
 } from "@/lib/schema";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import {
+  archiveVerdict,
   canSeeChurch,
   churchRelationshipTypes,
+  isArchivedStatus,
   isChurchRelationshipType,
   isOrgLevel,
+  isPlaceStatus,
   orgScopeVerdict,
   relationshipTypeLabels,
   relationshipVerdict,
@@ -22,6 +26,7 @@ import {
   type ChurchRelationshipType,
   type OrgLevel,
   type OrgScope,
+  type PlaceStatus,
   type RelationshipLink,
 } from "./organization-directory";
 
@@ -278,6 +283,152 @@ export async function setChurchDistrict(input: {
     after: { districtId: input.districtId },
   });
   return { churchId: input.churchId, districtId: input.districtId };
+}
+
+export type PlaceStatusResult = {
+  id: string;
+  level: "region" | "district";
+  name: string;
+  status: PlaceStatus;
+};
+
+/**
+ * Archive or restore a region or district. Nothing is ever deleted.
+ *
+ * Retiring a place is a status change, not a removal: the row keeps its id, so a
+ * dissolved district can be brought back later and its churches keep their parish.
+ * Archiving refuses while live work still sits inside — a district holding
+ * churches, or a region holding running districts — because those churches would
+ * silently drop out of the directory while still holding members and money.
+ */
+export async function setPlaceStatus(input: {
+  id: string;
+  level: "region" | "district";
+  status: string;
+  actor?: string;
+}): Promise<{ ok: true; place: PlaceStatusResult } | { ok: false; reason: string }> {
+  if (!isPlaceStatus(input.status)) return { ok: false, reason: "Choose active or archived." };
+  const db = await getDb();
+
+  if (input.level === "region") {
+    const found = await db
+      .select({ id: regions.id, name: regions.name, status: regions.status })
+      .from(regions)
+      .where(eq(regions.id, input.id))
+      .limit(1);
+    const current = found[0];
+    if (!current) return { ok: false, reason: "That region was not found." };
+
+    const live = await db
+      .select({ id: districts.id })
+      .from(districts)
+      .where(and(eq(districts.regionId, current.id), eq(districts.status, "active")));
+
+    const verdict = archiveVerdict({
+      level: "region",
+      status: input.status,
+      liveDistrictCount: live.length,
+    });
+    if (!verdict.ok) return verdict;
+
+    await db.update(regions).set({ status: input.status, updatedAt: now() }).where(eq(regions.id, current.id));
+    await writeAudit({
+      action: "update",
+      entity: "regions",
+      entityId: current.id,
+      ...auditActor(input.actor),
+      summary:
+        input.status === "archived"
+          ? `Archived region ${current.name}. Nothing inside it was deleted.`
+          : `Restored region ${current.name}.`,
+      before: { status: current.status },
+      after: { status: input.status },
+    });
+    return { ok: true, place: { id: current.id, level: "region", name: current.name, status: input.status } };
+  }
+
+  const found = await db
+    .select({ id: districts.id, name: districts.name, status: districts.status, regionId: districts.regionId })
+    .from(districts)
+    .where(eq(districts.id, input.id))
+    .limit(1);
+  const current = found[0];
+  if (!current) return { ok: false, reason: "That district was not found." };
+
+  const inside = await db
+    .select({ id: churches.id })
+    .from(churches)
+    .where(eq(churches.districtId, current.id));
+
+  const verdict = archiveVerdict({
+    level: "district",
+    status: input.status,
+    churchCount: inside.length,
+  });
+  if (!verdict.ok) return verdict;
+
+  await db.update(districts).set({ status: input.status, updatedAt: now() }).where(eq(districts.id, current.id));
+  await writeAudit({
+    action: "update",
+    entity: "districts",
+    entityId: current.id,
+    ...auditActor(input.actor),
+    summary:
+      input.status === "archived"
+        ? `Archived district ${current.name}. Nothing inside it was deleted.`
+        : `Restored district ${current.name}.`,
+    before: { status: current.status, regionId: current.regionId },
+    after: { status: input.status },
+  });
+  return { ok: true, place: { id: current.id, level: "district", name: current.name, status: input.status } };
+}
+
+export type PlaceHistoryEntry = {
+  id: string;
+  actor: string | null;
+  action: string;
+  entity: string;
+  entityId: string;
+  summary: string;
+  createdAt: string;
+};
+
+/**
+ * What has happened to one place, newest first.
+ *
+ * A place's history is not only rows whose `entityId` is that place: moving a
+ * church into a district logs the *church*, with the district in the before and
+ * after snapshots. Both are searched, so a district's history shows what arrived
+ * and what left instead of looking untouched while churches came and went.
+ */
+export async function listPlaceHistory(input: {
+  id: string;
+  limit?: number;
+}): Promise<PlaceHistoryEntry[]> {
+  const db = await getDb();
+  const needle = `%${input.id}%`;
+  const rows = await db
+    .select()
+    .from(auditLogs)
+    .where(
+      or(
+        eq(auditLogs.entityId, input.id),
+        like(auditLogs.beforeJson, needle),
+        like(auditLogs.afterJson, needle),
+      ),
+    )
+    .orderBy(desc(auditLogs.createdAt))
+    .limit(input.limit ?? 50);
+
+  return rows.map((row) => ({
+    id: row.id,
+    actor: row.actor,
+    action: row.action,
+    entity: row.entity,
+    entityId: row.entityId,
+    summary: row.summary,
+    createdAt: row.createdAt,
+  }));
 }
 
 export type ChurchRelationshipView = {

@@ -2,12 +2,16 @@
 import { describe, expect, it } from "vitest";
 import {
   addLevelLabels,
+  archiveVerdict,
   breadcrumbFor,
   childLevelOf,
   isArchivedStatus,
+  isPlaceStatus,
   matchesOrganization,
+  placeStatusLabels,
   seatPlaceLabel,
   type DirectoryLevel,
+  type PlaceStatus,
 } from "@/features/organization/organization-directory";
 
 // The organizational directory draws one tree out of three rungs and one
@@ -138,5 +142,59 @@ describe("the directory rung list", () => {
       expect(childLevelOf(level)).not.toBe("region");
       expect(addLevelLabels[level]).toBeTruthy();
     }
+  });
+});
+
+describe("retiring a place instead of deleting it", () => {
+  it("only knows the two states a place may be in", () => {
+    expect(isPlaceStatus("active")).toBe(true);
+    expect(isPlaceStatus("archived")).toBe(true);
+    expect(isPlaceStatus("deleted")).toBe(false);
+    expect(isPlaceStatus("")).toBe(false);
+    const both: PlaceStatus[] = ["active", "archived"];
+    for (const status of both) expect(placeStatusLabels[status]).toBeTruthy();
+  });
+
+  it("lets an empty district or region go quiet", () => {
+    expect(archiveVerdict({ level: "district", status: "archived", churchCount: 0 }).ok).toBe(true);
+    expect(
+      archiveVerdict({ level: "region", status: "archived", liveDistrictCount: 0 }).ok,
+    ).toBe(true);
+  });
+
+  it("refuses to hide a district that still holds churches", () => {
+    const one = archiveVerdict({ level: "district", status: "archived", churchCount: 1 });
+    expect(one.ok).toBe(false);
+    if (!one.ok) expect(one.reason).toContain("one church");
+
+    const many = archiveVerdict({ level: "district", status: "archived", churchCount: 12 });
+    expect(many.ok).toBe(false);
+    if (!many.ok) expect(many.reason).toContain("12 churches");
+  });
+
+  it("refuses to hide a region whose districts are still running", () => {
+    const one = archiveVerdict({ level: "region", status: "archived", liveDistrictCount: 1 });
+    expect(one.ok).toBe(false);
+    if (!one.ok) expect(one.reason).toContain("one active district");
+
+    const many = archiveVerdict({ level: "region", status: "archived", liveDistrictCount: 5 });
+    expect(many.ok).toBe(false);
+    if (!many.ok) expect(many.reason).toContain("5 active districts");
+  });
+
+  it("always allows bringing a place back", () => {
+    // Restoring changes nothing about what sits inside, so a district still
+    // holding churches comes straight back without a second confirmation.
+    expect(archiveVerdict({ level: "district", status: "active", churchCount: 12 }).ok).toBe(true);
+    expect(archiveVerdict({ level: "region", status: "active", liveDistrictCount: 5 }).ok).toBe(
+      true,
+    );
+  });
+
+  it("reads an archived place as hidden even when the text is messy", () => {
+    expect(isArchivedStatus("Archived")).toBe(true);
+    expect(isArchivedStatus("  ARCHIVED ")).toBe(true);
+    expect(isArchivedStatus("active")).toBe(false);
+    expect(isArchivedStatus(null)).toBe(false);
   });
 });

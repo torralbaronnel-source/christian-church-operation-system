@@ -255,6 +255,67 @@ export function isArchivedStatus(status: string | null | undefined): boolean {
   return (status ?? "").trim().toLowerCase() === "archived";
 }
 
+/** The two states a place may be in. Nothing here is ever deleted. */
+export const placeStatuses = ["active", "archived"] as const;
+export type PlaceStatus = (typeof placeStatuses)[number];
+
+export function isPlaceStatus(value: string): value is PlaceStatus {
+  return (placeStatuses as readonly string[]).includes(value);
+}
+
+export const placeStatusLabels: Record<PlaceStatus, string> = {
+  active: "Active",
+  archived: "Archived",
+};
+
+/**
+ * Whether a region or district may be archived, and what to say when it may not.
+ *
+ * Archiving is how a place is retired: nothing is deleted, so a dissolved district
+ * can be brought back with the same id and its churches never lose their parish.
+ * The one thing archiving must not do is hide a place that still holds live work —
+ * a district with churches inside it, or a region with districts still running —
+ * because those churches would quietly fall out of the directory while still
+ * holding their own members and money.
+ *
+ * Restoring is always allowed: bringing a place back changes nothing about what
+ * sits inside it.
+ */
+export function archiveVerdict(input: {
+  level: "region" | "district";
+  status: PlaceStatus;
+  /** Churches still inside, for a district. */
+  churchCount?: number;
+  /** Districts still running inside, for a region. */
+  liveDistrictCount?: number;
+}): RuleVerdict {
+  if (input.status === "active") return { ok: true };
+
+  const churches = input.churchCount ?? 0;
+  if (input.level === "district" && churches > 0) {
+    return {
+      ok: false,
+      reason:
+        churches === 1
+          ? "That district still holds one church. Move it to another district first, then archive this one."
+          : `That district still holds ${churches} churches. Move them to another district first, then archive this one.`,
+    };
+  }
+
+  const districts = input.liveDistrictCount ?? 0;
+  if (input.level === "region" && districts > 0) {
+    return {
+      ok: false,
+      reason:
+        districts === 1
+          ? "That region still holds one active district. Archive that district first, then this region."
+          : `That region still holds ${districts} active districts. Archive them first, then this region.`,
+    };
+  }
+
+  return { ok: true };
+}
+
 /**
  * Whether a directory row matches what was typed.
  *
