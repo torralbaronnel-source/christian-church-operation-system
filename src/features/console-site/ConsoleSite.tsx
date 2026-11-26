@@ -136,7 +136,7 @@ const faqs = [
 export function ConsoleSite() {
   useEffect(() => {
     const previousTitle = document.title;
-    document.title = `CCOS Console — ${consoleHostName()}`;
+    document.title = `COSS Console — ${consoleHostName()}`;
     document
       .querySelector('meta[name="description"]')
       ?.setAttribute(
@@ -184,7 +184,7 @@ export function ConsoleSite() {
             <span style={{ color: "var(--brand)" }}>
               <ConsoleMark />
             </span>
-            CCOS Console
+            COSS Console
             <span>{consoleHostName()}</span>
           </Link>
           <nav className="ccs-top-links" aria-label="Console site">

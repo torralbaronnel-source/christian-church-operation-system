@@ -127,7 +127,7 @@ describe("platform identity", () => {
 
   it("keeps a stored policy and repairs one it does not recognise", () => {
     const base = {
-      platformName: "CCOS",
+      platformName: "COSS",
       tagline: null,
       companyName: null,
       supportEmail: null,

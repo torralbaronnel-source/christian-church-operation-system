@@ -611,7 +611,7 @@ function StaffGate({ onUnlock }: { onUnlock: () => Promise<void> }) {
   return (
     <div className="grid min-h-screen place-items-center bg-background px-4">
       <div className="w-full max-w-sm">
-        <img src="/brand/ccos-mark.png" alt="" className="mb-4 h-9 w-auto object-contain" />
+        <img src="/brand/coss-mark.png" alt="" className="mb-4 h-9 w-auto object-contain" />
         <p className="text-xs font-semibold text-muted-foreground">CCOS · Platform staff</p>
         <h1 className="mt-2 text-2xl font-semibold">Developer console</h1>
         <form onSubmit={submit} className="mt-7 space-y-4">

@@ -203,10 +203,10 @@ function BrandBlock() {
   return (
     <div className="flex items-center gap-2 border-b border-border px-4 py-3">
       <span className="grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-md bg-white ring-1 ring-border">
-        <img src="/brand/ccos-mark.png" alt="" className="h-6 w-6 object-contain" />
+        <img src="/brand/coss-mark.png" alt="" className="h-6 w-6 object-contain" />
       </span>
       <span className="min-w-0">
-        <span className="block truncate text-[12px] font-semibold leading-tight">CCOS Console</span>
+        <span className="block truncate text-[12px] font-semibold leading-tight">COSS Console</span>
         <span className="block text-[10px] uppercase tracking-wide text-muted-foreground">
           Platform staff
         </span>

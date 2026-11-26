@@ -155,9 +155,9 @@ export type PlatformBranding = {
 
 /** What a fresh install shows before the owner changes anything. */
 export const defaultPlatformBranding: PlatformBranding = {
-  platformName: "CCOS",
+  platformName: "COSS",
   tagline: "Next-Generation Church Management & Operations Platform",
-  companyName: "CCOS",
+  companyName: "COSS",
   supportEmail: "support@coss.life",
   publicUrl: "https://coss.life",
   logoLightUrl: null,
@@ -166,7 +166,7 @@ export const defaultPlatformBranding: PlatformBranding = {
   faviconUrl: null,
   ogImageUrl: null,
   watermarkPolicy: "tenant_toggleable",
-  watermarkCustomText: "Powered by CCOS",
+  watermarkCustomText: "Powered by COSS",
   watermarkLinkUrl: "https://coss.life",
   adminConsoleTheme: "slate",
   adminDensity: "standard",

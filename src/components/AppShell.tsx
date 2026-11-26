@@ -596,8 +596,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Button>
           {!collapsed && (
             <span className="flex min-w-0 items-center gap-2">
-              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground">
-                {auth.authenticated && auth.user.church.logoUrl ? <img src={auth.user.church.logoUrl} alt="" className="h-6 w-6 object-contain" /> : <Church className="h-3.5 w-3.5" />}
+              <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md ${auth.authenticated ? "bg-primary text-primary-foreground" : "bg-surface"}`}>
+                {auth.authenticated && auth.user.church.logoUrl ? <img src={auth.user.church.logoUrl} alt="" className="h-6 w-6 object-contain" /> : auth.authenticated ? <Church className="h-3.5 w-3.5" /> : <img src="/brand/coss-mark.png" alt="" className="h-6 w-6 object-contain" />}
               </span>
               <span className="truncate text-[13px] font-semibold">{churchLabel}</span>
             </span>

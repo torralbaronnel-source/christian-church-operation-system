@@ -1,6 +1,33 @@
 import type { ChurchBrand } from "./auth-directory";
 import { contrastingForeground, isHexColor, withAlpha } from "./color-contrast";
 
+/**
+ * The browser tab an address shows. A church may upload two files; either one
+ * is allowed to stand in for the other, because a congregation that supplied
+ * only a square logo still expects its own mark in the tab rather than the
+ * platform's.
+ */
+export type TabIcon = {
+  faviconUrl?: string | null | undefined;
+  appleTouchIconUrl?: string | null | undefined;
+  logoIconUrl?: string | null | undefined;
+  logoUrl?: string | null | undefined;
+};
+
+/** The first of the four uploaded marks that is actually a web address. */
+export function tabIconHref(church: TabIcon): string | null {
+  for (const candidate of [
+    church.faviconUrl,
+    church.appleTouchIconUrl,
+    church.logoIconUrl,
+    church.logoUrl,
+  ]) {
+    const value = candidate?.trim() ?? "";
+    if (/^https:\/\/[^\s]+$/i.test(value)) return value;
+  }
+  return null;
+}
+
 /** The three sidebar looks a church can choose between. */
 export type SidebarStyle = "light" | "brand" | "dark";
 
@@ -107,20 +134,32 @@ export function applyChurchTheme(church?: ChurchBrand) {
     root.style.setProperty("--sidebar-border", palette.border);
   }
 
-  const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  const oldIcon = icon?.href;
-  const iconHref = church.logoIconUrl ?? church.faviconUrl;
-  if (icon && iconHref && /^https:\/\//i.test(iconHref)) icon.href = iconHref;
+  // Every icon link in the head is rewritten, not just the first one: the page
+  // declares a .ico, a .png and an Apple touch icon, and a browser picks among
+  // them by size. Changing only the first leaves a church's tab inconsistent
+  // between a desktop and a phone.
+  const icons = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]'));
+  const oldIcons = icons.map((link) => link.href);
+  const iconHref = tabIconHref(church);
+  if (iconHref) {
+    for (const link of icons) {
+      link.href = iconHref;
+      link.removeAttribute("type");
+      link.removeAttribute("sizes");
+    }
+  }
 
   const apple = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
   const oldApple = apple?.href;
-  if (apple && church.appleTouchIconUrl && /^https:\/\//i.test(church.appleTouchIconUrl)) {
-    apple.href = church.appleTouchIconUrl;
-  }
+  const appleHref = church.appleTouchIconUrl?.trim() || iconHref;
+  if (apple && appleHref && /^https:\/\//i.test(appleHref)) apple.href = appleHref;
 
   return () => {
     for (const [key, value] of previous) root.style.setProperty(key, value);
-    if (icon && oldIcon) icon.href = oldIcon;
+    icons.forEach((link, index) => {
+      const had = oldIcons[index];
+      if (had) link.href = had;
+    });
     if (apple && oldApple) apple.href = oldApple;
   };
 }

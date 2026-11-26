@@ -191,8 +191,8 @@ function GetStartedPage() {
       <header className="border-b border-border bg-card">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-5 py-3">
           <Link to="/" className="flex items-center gap-2 text-sm font-semibold">
-            <img src="/brand/ccos-mark.png" alt="" className="h-7 w-7 rounded-md object-cover" />
-            CCOS
+            <img src="/brand/coss-mark.png" alt="" className="h-7 w-7 rounded-md object-cover" />
+            COSS
           </Link>
           <Link to="/login" search={{}} className="text-sm text-muted-foreground hover:text-foreground">
             Sign in

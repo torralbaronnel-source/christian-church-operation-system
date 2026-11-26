@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useRef } from "react";
 import {
   ArrowRight,
   CalendarCheck,
@@ -33,41 +33,11 @@ import { CookiePreferences, CookiePreferencesLink, useCookiePreferencesDialog } 
 const stroke = 1.75;
 
 /**
- * The COSS.life emblem, drawn as vector so it stays sharp at 38px and at 300px.
- * The geometry is the supplied logo file: a navy ring, a gold arc for the upper
- * right, a gold cross and roof, three navy figures for the congregation, and a
- * teal QR motif at the front.
+ * The COSS.life emblem: the supplied logo file, so the product page and the
+ * favicon are the same artwork rather than two drawings of it.
  */
 function CossMark({ className, label = "COSS.life emblem" }: { className?: string; label?: string }) {
-  const clipId = `coss-emblem-${useId().replace(/[:]/g, "")}`;
-  return (
-    <svg viewBox="0 0 380 380" className={className} role="img" aria-label={label}>
-      <circle cx="190" cy="190" r="139" fill="none" stroke="#1e2a5a" strokeWidth="19" />
-      <path d="M190 51 A139 139 0 0 1 321.2 144.1" fill="none" stroke="#e3b23c" strokeWidth="19" strokeLinecap="round" />
-      <clipPath id={clipId}>
-        <circle cx="190" cy="190" r="139" />
-      </clipPath>
-      <g clipPath={`url(#${clipId})`}>
-        <path d="M181 91h18v28h27v18h-27v29h-18v-29h-27v-18h27z" fill="#e3b23c" />
-        <path d="M88 207 L190 151 L292 207" fill="none" stroke="#e3b23c" strokeWidth="15" strokeLinejoin="miter" />
-        <g fill="#1e2a5a">
-          <circle cx="116" cy="239" r="22" />
-          <path d="M79 315v-38c0-22 16-39 37-39s37 17 37 39v38z" />
-          <circle cx="190" cy="225" r="25" />
-          <path d="M149 317v-43c0-25 18-44 41-44s41 19 41 44v43z" />
-          <circle cx="264" cy="239" r="22" />
-          <path d="M227 315v-38c0-22 16-39 37-39s37 17 37 39v38z" />
-        </g>
-        <g fill="none" stroke="#2dd4bf" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M157 282v-13h13 M223 282v-13h-13 M157 296v13h13 M223 296v13h-13" />
-          <rect x="169" y="274" width="13" height="13" rx="2" />
-          <rect x="199" y="274" width="13" height="13" rx="2" />
-          <rect x="169" y="296" width="13" height="13" rx="2" />
-          <path d="M198 298h5v5h5" />
-        </g>
-      </g>
-    </svg>
-  );
+  return <img src="/brand/coss-mark.png" className={className} alt={label} />;
 }
 
 /** The full lockup: emblem plus the COSS.life wordmark, set in live text. */

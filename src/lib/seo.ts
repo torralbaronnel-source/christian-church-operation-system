@@ -20,12 +20,15 @@ export const pageDescription =
 /**
  * The logo, as a real file on the site.
  *
- * Social platforms want a raster image here and mostly ignore an SVG, so this is
- * a placeholder until a 1200x630 PNG card is rendered from the same artwork.
+ * Social platforms want a raster image here and mostly ignore an SVG, so the
+ * card is the 1200x630 cover, with the emblem as the structured-data logo.
  */
-export const socialImage = `${siteUrl}/brand/coss-life-logo.svg`;
+export const socialImage = `${siteUrl}/brand/coss-cover.jpg`;
 
 export const socialImageAlt = "COSS.life - Church Operations System";
+
+/** The emblem on its own, used wherever the logo is shown without the wordmark. */
+export const brandMark = `${siteUrl}/brand/coss-mark.png`;
 
 /** What the product is, for the structured data block on the product page. */
 export const structuredData = {
@@ -37,7 +40,7 @@ export const structuredData = {
   operatingSystem: "Web browser",
   url: siteUrl,
   description: pageDescription,
-  logo: `${siteUrl}/brand/coss-life-logo.svg`,
+  logo: brandMark,
   image: socialImage,
   inLanguage: "en",
   areaServed: {
