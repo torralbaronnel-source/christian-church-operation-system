@@ -1,6 +1,7 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import {
+  churchMembers,
   churchRelationships,
   churches,
   districts,
@@ -55,10 +56,14 @@ function auditActor(actor: string | undefined): { actor?: string } {
 export type ChurchPlacementRow = ChurchPlacement & {
   name: string;
   slug: string;
+  status: string;
   districtName: string | null;
+  districtStatus: string | null;
   regionName: string | null;
   regionId: string | null;
   districtId: string | null;
+  /** Live member roll size, so a district can show what it actually holds. */
+  memberCount: number;
 };
 
 export type RegionWithDistricts = {
@@ -71,7 +76,7 @@ export type RegionWithDistricts = {
   churchCount: number;
 };
 
-/** Every church with where it sits, for the console's hierarchy view. */
+/** Every church with where it sits, for the console's directory view. */
 export async function listChurchPlacements(): Promise<ChurchPlacementRow[]> {
   const db = await getDb();
   const rows = await db
@@ -79,8 +84,10 @@ export async function listChurchPlacements(): Promise<ChurchPlacementRow[]> {
       churchId: churches.id,
       name: churches.name,
       slug: churches.slug,
+      status: churches.status,
       districtId: churches.districtId,
       districtName: districts.name,
+      districtStatus: districts.status,
       regionId: districts.regionId,
       regionName: regions.name,
     })
@@ -88,14 +95,29 @@ export async function listChurchPlacements(): Promise<ChurchPlacementRow[]> {
     .leftJoin(districts, eq(churches.districtId, districts.id))
     .leftJoin(regions, eq(districts.regionId, regions.id))
     .orderBy(asc(churches.name));
+
+  // One grouped count per church, rather than a count per row: the directory
+  // draws hundreds of churches and must not turn into hundreds of queries.
+  const counts = await db
+    .select({
+      churchId: churchMembers.churchId,
+      total: sql<number>`count(*)`,
+    })
+    .from(churchMembers)
+    .groupBy(churchMembers.churchId);
+  const members = new Map(counts.map((row) => [row.churchId, Number(row.total)]));
+
   return rows.map((row) => ({
     churchId: row.churchId,
     name: row.name,
     slug: row.slug,
+    status: row.status,
     districtId: row.districtId ?? null,
     districtName: row.districtName ?? null,
+    districtStatus: row.districtStatus ?? null,
     regionId: row.regionId ?? null,
     regionName: row.regionName ?? null,
+    memberCount: members.get(row.churchId) ?? 0,
   }));
 }
 

@@ -2,25 +2,44 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Building2,
+  ChevronDown,
+  ChevronRight,
   GitBranch,
   Layers,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { EmptyState, Field, MetaPill, Mono, Panel, PageHeader, RowAction } from "@/components/dev/dev-ui";
-import { platformStaffQuery } from "@/lib/platform-staff-query";
 import {
+  EmptyState,
+  Field,
+  MetaPill,
+  Mono,
+  Panel,
+  PageHeader,
+  RowAction,
+  Stat,
+} from "@/components/dev/dev-ui";
+import { platformStaffQuery } from "@/lib/platform-staff-query";
+import { normalizeSlug } from "@/lib/church-directory";
+import {
+  addLevelLabels,
+  breadcrumbFor,
   churchRelationshipTypes,
   groupPlacementsByRegion,
+  isArchivedStatus,
+  matchesOrganization,
   orgLevelLabels,
   orgLevels,
   relationshipTypeLabels,
+  seatPlaceLabel,
   type ChurchRelationshipType,
+  type DirectoryLevel,
   type OrgLevel,
 } from "./organization-directory";
 import type {
@@ -38,22 +57,36 @@ import {
   loadRelationshipsFn,
   loadSeatsFn,
   placeChurchFn,
+  registerChurchInDistrictFn,
   revokeSeatFn,
   saveSeatFn,
   type HierarchyPayload,
 } from "./organization.functions";
 
-// Console → Organization.
+// Console → Organization, drawn as a directory rather than a set of forms.
 //
-// Two different jobs sit on one screen, and the separation matters:
-//   - Grouping: Region → District → Church, and which church planted which. This
-//     decides who may *find* a church in the console.
-//   - Seats: which staff member's reach is narrowed to one place. With no seat a
-//     platform owner or admin keeps the whole platform, as before.
+// One workspace does three jobs, and the separation matters:
 //
-// Neither job opens a church's records. A region leader administers the churches
-// below them; reading a member's giving or pastoral note still needs that church's
-// own role, which the rules file enforces (`hierarchyRecordAccess`).
+//   - Grouping (Region → District → Church) decides where a church is found in
+//     the console. Selecting a place opens its own workspace, and creating the
+//     next rung happens *inside* it, so the parent is inherited rather than
+//     chosen again from a dropdown.
+//   - Relationships record which church planted which. They live apart from the
+//     grouping on purpose: a daughter church may sit in another district or
+//     region entirely.
+//   - Seats narrow a staff member's reach to one place.
+//
+// None of it opens a church's records. A region leader administers the churches
+// below them; reading a member's giving or a pastoral note still needs that
+// church's own role, which the rules file enforces (`hierarchyRecordAccess`).
+
+type AddMode = "region" | "district" | "register" | "move" | null;
+
+type Selection =
+  | { level: "region"; id: string }
+  | { level: "district"; id: string }
+  | { level: "church"; id: string }
+  | null;
 
 export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
   const [hierarchy, setHierarchy] = useState<HierarchyPayload | null>(null);
@@ -63,6 +96,10 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [query, setQuery] = useState("");
+  const [selection, setSelection] = useState<Selection>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [adding, setAdding] = useState<AddMode>(null);
 
   const staff = useQuery(platformStaffQuery());
 
@@ -96,6 +133,7 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
     try {
       await action();
       setNotice(done);
+      setAdding(null);
       await reload();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "That did not work.");
@@ -104,23 +142,92 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
     }
   }
 
-  const tree = useMemo(
-    () => groupPlacementsByRegion(hierarchy?.churches ?? []),
-    [hierarchy],
-  );
-  const districts = useMemo(
-    () =>
-      (hierarchy?.regions ?? []).flatMap((region) =>
-        (region.districts ?? []).map((district) => ({ ...district, regionName: region.name })),
+  const churches = hierarchy?.churches ?? [];
+  /** A count the server did not send reads as zero, never NaN on screen. */
+  const membersOf = (rows: HierarchyPayload["churches"]) =>
+    rows.reduce((total, church) => total + (church.memberCount ?? 0), 0);
+
+  const tree = useMemo(() => groupPlacementsByRegion(churches), [churches]);
+
+  /** A row survives the search when it, or anything above it, matches. */
+  const visible = useMemo(() => {
+    const matches = (parts: { name: string; code?: string | null; path?: string | null }) =>
+      matchesOrganization({ query, ...parts });
+
+    return {
+      regions: (hierarchy?.regions ?? []).filter((region) =>
+        matches({ name: region.name, code: region.countryCode, path: null }),
       ),
-    [hierarchy],
-  );
+      districtsByRegion: new Map(
+        (hierarchy?.regions ?? []).map((region) => [
+          region.id,
+          (region.districts ?? []).filter((district) =>
+            matches({
+              name: district.name,
+              path: breadcrumbFor([region.name, district.name]),
+            }),
+          ),
+        ]),
+      ),
+      churchesByDistrict: new Map(
+        (hierarchy?.regions ?? []).flatMap((region) =>
+          (region.districts ?? []).map((district) => [
+            district.id,
+            churches.filter(
+              (church) =>
+                church.districtId === district.id &&
+                matches({
+                  name: church.name,
+                  code: church.slug,
+                  path: breadcrumbFor([region.name, district.name, church.name]),
+                }),
+            ),
+          ]),
+        ),
+      ),
+      unplaced: tree.unplaced.filter((church) =>
+        matches({ name: church.name, path: null }),
+      ),
+    };
+  }, [query, hierarchy, churches, tree]);
+
+  const counts = {
+    regions: (hierarchy?.regions ?? []).length,
+    districts: (hierarchy?.regions ?? []).flatMap((region) => region.districts ?? []).length,
+    churches: churches.length,
+    members: membersOf(churches),
+  };
+
+  const selected = useMemo(() => {
+    if (!selection) return null;
+    if (selection.level === "region") {
+      const region = (hierarchy?.regions ?? []).find((row) => row.id === selection.id);
+      return region ? { level: "region" as const, region } : null;
+    }
+    if (selection.level === "district") {
+      for (const region of hierarchy?.regions ?? []) {
+        const district = (region.districts ?? []).find((row) => row.id === selection.id);
+        if (district) return { level: "district" as const, district, region };
+      }
+      return null;
+    }
+    const church = churches.find((row) => row.churchId === selection.id);
+    return church ? { level: "church" as const, church } : null;
+  }, [selection, hierarchy, churches]);
+
+  function toggle(key: string) {
+    setOpen((current) => ({ ...current, [key]: !current[key] }));
+  }
+
+  function isOpen(key: string, fallback: boolean) {
+    return open[key] ?? fallback;
+  }
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Organization"
-        description="Group churches into districts and regions, record which church planted which, and narrow a staff member's reach to one place. Grouping decides where a church is found — never what may be read inside it."
+        description="One workspace for the whole church network: pick a region, district or church on the left and manage it on the right. Grouping decides where a church is found — never what may be read inside it."
         actions={
           <Button
             type="button"
@@ -146,74 +253,316 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
         </p>
       )}
 
-      <Panel
-        title="What you reach"
-        description="Your own seats, resolved live. No seat means the whole platform, which is how the console already behaves."
-      >
-        {reach === null ? (
-          <p className="text-[11px] text-muted-foreground">Loading your reach…</p>
-        ) : (
-          <div className="space-y-2 text-[11px]">
-            <p>
-              <span className="font-medium">{reach.visibleChurchIds.length}</span>{" "}
-              {reach.visibleChurchIds.length === 1 ? "church" : "churches"} visible to you.
-            </p>
-            {reach.seats.length === 0 ? (
-              <p className="text-muted-foreground">
-                You hold no narrowing seat, so you reach every church. Adding a seat below
-                limits a staff member to that place only.
-              </p>
-            ) : (
-              <ul className="flex flex-wrap gap-1.5">
-                {reach.seats.map((seat, index) => (
-                  <li key={`${seat.level}-${index}`}>
-                    <MetaPill>{orgLevelLabels[seat.level]}</MetaPill>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-      </Panel>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Regions" value={counts.regions} icon={Layers} />
+        <Stat label="Districts" value={counts.districts} icon={GitBranch} />
+        <Stat label="Churches" value={counts.churches} icon={Building2} />
+        <Stat
+          label="People on the rolls"
+          value={counts.members.toLocaleString("en-PH")}
+          hint="Counted across every church"
+          icon={Users}
+        />
+      </div>
 
-      <Panel
-        title="Region → District → Church"
-        description="A church reaches a region through its district, so a church with no district sits outside every region until it is placed."
-      >
-        <div className="space-y-3">
-          <HierarchyTreeView tree={tree} />
-          {canWrite && hierarchy && (
-            <>
-              <RegionForm
-                busy={busy}
-                onCreate={(input) => run(() => createRegionFn(input), `Region ${input.name} added.`)}
-              />
-              <DistrictForm
-                busy={busy}
+      {hierarchy === null ? (
+        <DirectorySkeleton />
+      ) : (
+        <div className="grid gap-3 lg:grid-cols-[minmax(260px,320px)_1fr]">
+          <section className="overflow-hidden rounded-lg border border-border bg-card">
+            <div className="border-b border-border px-3 py-2">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden
+                />
+                <Input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search name, code or path"
+                  aria-label="Search organizations"
+                  className="h-8 pl-7 text-xs"
+                />
+              </div>
+            </div>
+            <div className="max-h-[520px] overflow-y-auto p-2">
+              <button
+                type="button"
+                onClick={() => setSelection(null)}
+                className={`mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] ${
+                  selection === null ? "bg-muted font-medium" : "hover:bg-muted/60"
+                }`}
+              >
+                <Layers className="h-3 w-3 text-muted-foreground" aria-hidden />
+                Whole network
+                <span className="ml-auto text-[10px] text-muted-foreground">{counts.churches}</span>
+              </button>
+
+              {visible.regions.length === 0 && query.trim() !== "" && (
+                <p className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                  Nothing matches “{query.trim()}”.
+                </p>
+              )}
+
+              {visible.regions.map((region) => {
+                const key = `rgn:${region.id}`;
+                const expanded = isOpen(key, true);
+                const districts = visible.districtsByRegion.get(region.id) ?? [];
+                return (
+                  <div key={region.id} className="mt-1">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => toggle(key)}
+                        aria-expanded={expanded}
+                        aria-label={`${expanded ? "Collapse" : "Expand"} ${region.name}`}
+                        className="grid h-5 w-5 place-items-center rounded text-muted-foreground hover:bg-muted"
+                      >
+                        {expanded ? (
+                          <ChevronDown className="h-3 w-3" aria-hidden />
+                        ) : (
+                          <ChevronRight className="h-3 w-3" aria-hidden />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelection({ level: "region", id: region.id })}
+                        className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] ${
+                          selection?.level === "region" && selection.id === region.id
+                            ? "bg-muted font-medium"
+                            : "hover:bg-muted/60"
+                        }`}
+                      >
+                        <span className="truncate">{region.name}</span>
+                        {isArchivedStatus(region.status) && <MetaPill>archived</MetaPill>}
+                        <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+                          {region.districts?.length ?? 0}
+                        </span>
+                      </button>
+                    </div>
+
+                    {expanded && (
+                      <div className="ml-5 border-l border-border pl-2">
+                        {districts.length === 0 && (
+                          <p className="py-1 text-[10px] text-muted-foreground">
+                            {query.trim() ? "No district matches." : "No district yet."}
+                          </p>
+                        )}
+                        {districts.map((district) => {
+                          const districtKey = `dst:${district.id}`;
+                          const districtsOpen = isOpen(districtKey, true);
+                          const rows =
+                            visible.churchesByDistrict.get(district.id) ?? [];
+                          return (
+                            <div key={district.id}>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => toggle(districtKey)}
+                                  aria-expanded={districtsOpen}
+                                  aria-label={`${districtsOpen ? "Collapse" : "Expand"} ${district.name}`}
+                                  className="grid h-5 w-5 place-items-center rounded text-muted-foreground hover:bg-muted"
+                                >
+                                  {districtsOpen ? (
+                                    <ChevronDown className="h-3 w-3" aria-hidden />
+                                  ) : (
+                                    <ChevronRight className="h-3 w-3" aria-hidden />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSelection({ level: "district", id: district.id })
+                                  }
+                                  className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] ${
+                                    selection?.level === "district" &&
+                                    selection.id === district.id
+                                      ? "bg-muted font-medium"
+                                      : "hover:bg-muted/60"
+                                  }`}
+                                >
+                                  <span className="truncate">{district.name}</span>
+                                  <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+                                    {district.churchCount}
+                                  </span>
+                                </button>
+                              </div>
+                              {districtsOpen && (
+                                <div className="ml-5 border-l border-border pl-2">
+                                  {rows.length === 0 && (
+                                    <p className="py-1 text-[10px] text-muted-foreground">
+                                      {query.trim() ? "No church matches." : "No church yet."}
+                                    </p>
+                                  )}
+                                  {rows.map((church) => (
+                                    <button
+                                      key={church.churchId}
+                                      type="button"
+                                      onClick={() =>
+                                        setSelection({ level: "church", id: church.churchId })
+                                      }
+                                      className={`flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] ${
+                                        selection?.level === "church" &&
+                                        selection.id === church.churchId
+                                          ? "bg-muted font-medium"
+                                          : "hover:bg-muted/60"
+                                      }`}
+                                    >
+                                      <Building2
+                                        className="h-3 w-3 shrink-0 text-muted-foreground"
+                                        aria-hidden
+                                      />
+                                      <span className="truncate">{church.name}</span>
+                                      {church.status !== "active" && (
+                                        <MetaPill>{church.status}</MetaPill>
+                                      )}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {(visible.unplaced.length > 0 || tree.unplaced.length > 0) && (
+                <div className="mt-2 border-t border-dashed border-border pt-2">
+                  <p className="px-2 text-[10px] font-medium text-muted-foreground">
+                    In no district yet
+                  </p>
+                  {visible.unplaced.length === 0 ? (
+                    <p className="px-2 py-1 text-[10px] text-muted-foreground">
+                      No match in the unplaced churches.
+                    </p>
+                  ) : (
+                    visible.unplaced.map((church) => (
+                      <button
+                        key={church.churchId}
+                        type="button"
+                        onClick={() =>
+                          setSelection({ level: "church", id: church.churchId })
+                        }
+                        className={`flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] ${
+                          selection?.level === "church" && selection.id === church.churchId
+                            ? "bg-muted font-medium"
+                            : "hover:bg-muted/60"
+                        }`}
+                      >
+                        <Building2 className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+                        <span className="truncate">{church.name}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="overflow-hidden rounded-lg border border-border bg-card">
+            {selected === null ? (
+              <NetworkOverview
                 regions={hierarchy.regions}
-                onCreate={(input) =>
+                churches={churches}
+                canWrite={canWrite}
+                busy={busy}
+                adding={adding}
+                onStartAdd={() => setAdding("region")}
+                onCancelAdd={() => setAdding(null)}
+                onCreateRegion={(input) =>
+                  run(() => createRegionFn(input), `Region ${input.name} added.`)
+                }
+                onSelect={(next) => setSelection(next)}
+              />
+            ) : selected.level === "region" ? (
+              <RegionWorkspace
+                region={selected.region}
+                churches={churches.filter((church) => church.regionId === selected.region.id)}
+                canWrite={canWrite}
+                busy={busy}
+                adding={adding}
+                onStartAdd={() => setAdding("district")}
+                onCancelAdd={() => setAdding(null)}
+                onCreateDistrict={(input) =>
                   run(() => createDistrictFn(input), `District ${input.name} added.`)
                 }
+                onSelectDistrict={(id) => setSelection({ level: "district", id })}
               />
-              <PlacementForm
+            ) : selected.level === "district" ? (
+              <DistrictWorkspace
+                district={selected.district}
+                region={selected.region}
+                churches={churches.filter((church) => church.districtId === selected.district.id)}
+                unplaced={churches.filter((church) => !church.districtId)}
+                seats={seats}
+                canWrite={canWrite}
                 busy={busy}
-                churches={hierarchy.churches}
-                districts={districts}
+                adding={adding}
+                onStartAdd={() => setAdding("register")}
+                onStartMove={() => setAdding("move")}
+                onCancelAdd={() => setAdding(null)}
                 onPlace={(input) =>
                   run(
                     () => placeChurchFn(input),
-                    input.districtId ? "Church placed." : "Church removed from its district.",
+                    `Church moved into ${selected.district.name}. Its records stay its own.`,
                   )
                 }
+                onRegister={(input) =>
+                  run(
+                    async () => {
+                      const result = await registerChurchInDistrictFn({
+                        districtId: selected.district.id,
+                        name: input.name,
+                        slug: input.slug,
+                      });
+                      if (!result.placed) {
+                        throw new Error(
+                          `${input.name} was created but could not be placed in ${selected.district.name}. It is listed under “In no district yet”.`,
+                        );
+                      }
+                      return result;
+                    },
+                    `${input.name} registered in ${selected.district.name}.`,
+                  )
+                }
+                onSelectChurch={(id) => setSelection({ level: "church", id })}
+                onSelectRegion={(id) => setSelection({ level: "region", id })}
               />
-            </>
-          )}
+            ) : (
+              <ChurchWorkspace
+                church={selected.church}
+                relationships={relationships}
+                canWrite={canWrite}
+                busy={busy}
+                districts={(hierarchy.regions ?? []).flatMap((region) =>
+                  (region.districts ?? []).map((district) => ({
+                    id: district.id,
+                    name: district.name,
+                    regionName: region.name,
+                  })),
+                )}
+                onPlace={(input) =>
+                  run(
+                    () => placeChurchFn(input),
+                    input.districtId
+                      ? "Church moved. Its records stay its own."
+                      : "Church taken out of its district.",
+                  )
+                }
+                onSelectRegion={(id) => setSelection({ level: "region", id })}
+                onSelectDistrict={(id) => setSelection({ level: "district", id })}
+              />
+            )}
+          </section>
         </div>
-      </Panel>
+      )}
 
       <Panel
         title="Church relationships"
-        description="Mother and daughter churches, church plants, partners. Both churches stay separate tenants, and either may sit in another district or region."
+        description="Mother and daughter churches, church plants, partners. Both churches stay separate tenants, and either may sit in another district or region — this is deliberately a separate workspace from the grouping above."
       >
         <div className="space-y-3">
           {relationships.length === 0 ? (
@@ -259,9 +608,13 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
             </ul>
           )}
           {canWrite && hierarchy && (
-            <RelationshipForm busy={busy} churches={hierarchy.churches} onCreate={(input) =>
-              run(() => createRelationshipFn(input), "Relationship recorded.")
-            } />
+            <RelationshipForm
+              busy={busy}
+              churches={hierarchy.churches}
+              onCreate={(input) =>
+                run(() => createRelationshipFn(input), "Relationship recorded.")
+              }
+            />
           )}
         </div>
       </Panel>
@@ -271,6 +624,18 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
         description="Narrow a staff member's reach to one region, district or church. A seat covers places, not records."
       >
         <div className="space-y-3">
+          {reach !== null && (
+            <p className="text-[11px] text-muted-foreground">
+              You reach{" "}
+              <span className="font-medium text-foreground">
+                {reach.visibleChurchIds.length}
+              </span>{" "}
+              {reach.visibleChurchIds.length === 1 ? "church" : "churches"}
+              {reach.seats.length === 0
+                ? ", because you hold no narrowing seat."
+                : " through your seats."}
+            </p>
+          )}
           {seats.length === 0 ? (
             <EmptyState
               icon={ShieldCheck}
@@ -280,23 +645,35 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
           ) : (
             <ul className="divide-y divide-border rounded-md border border-border">
               {seats.map((seat) => (
-                <li key={seat.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <li
+                  key={seat.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                >
                   <div className="min-w-0">
                     <p className="truncate text-[11px] font-medium">{seat.staffEmail}</p>
                     <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
                       <MetaPill>{orgLevelLabels[seat.level]}</MetaPill>
-                      <span>{seat.placeName ?? "No place named"}</span>
+                      <span>
+                        {seatPlaceLabel({
+                          level: seat.level,
+                          regionName:
+                            seat.level === "region" && seat.placeName
+                              ? seat.placeName
+                              : null,
+                          districtName:
+                            seat.level === "district" && seat.placeName
+                              ? seat.placeName
+                              : null,
+                          churchName:
+                            seat.level === "church" && seat.placeName ? seat.placeName : null,
+                        })}
+                      </span>
                       <MetaPill>{seat.status}</MetaPill>
                       {seat.title && <span>{seat.title}</span>}
                     </p>
                   </div>
                   {canWrite && seat.status === "active" && (
-                    <RowAction
-                      disabled={busy}
-                      onClick={() =>
-                        run(() => revokeSeatFn({ id: seat.id }), "Seat revoked.")
-                      }
-                    >
+                    <RowAction disabled={busy} onClick={() => run(() => revokeSeatFn({ id: seat.id }), "Seat revoked.")}>
                       <Trash2 className="h-3 w-3" aria-hidden />
                     </RowAction>
                   )}
@@ -307,15 +684,18 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
           {canWrite && (
             <SeatForm
               busy={busy}
-              staff={(staff.data ?? []).map((member) => ({
-                id: member.id,
-                email: member.email,
-              }))}
+              staff={(staff.data ?? []).map((member) => ({ id: member.id, email: member.email }))}
               regions={(hierarchy?.regions ?? []).map((region) => ({
                 id: region.id,
                 name: region.name,
               }))}
-              districts={districts}
+              districts={(hierarchy?.regions ?? []).flatMap((region) =>
+                (region.districts ?? []).map((district) => ({
+                  id: district.id,
+                  name: district.name,
+                  regionName: region.name,
+                })),
+              )}
               churches={(hierarchy?.churches ?? []).map((church) => ({
                 id: church.churchId,
                 name: church.name,
@@ -329,63 +709,625 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
   );
 }
 
-function HierarchyTreeView({
-  tree,
+/** The waiting state, shaped like the tree it will become. */
+function DirectorySkeleton() {
+  return (
+    <div className="grid gap-3 lg:grid-cols-[minmax(260px,320px)_1fr]">
+      {[0, 1].map((panel) => (
+        <div key={panel} className="rounded-lg border border-border bg-card p-4">
+          <div className="space-y-2">
+            {[0, 1, 2, 3, 4, 5].map((row) => (
+              <div
+                key={row}
+                className="h-4 animate-pulse rounded bg-muted"
+                style={{ width: `${[80, 62, 70, 54, 66, 48][row]}%` }}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A breadcrumb line and the level's own status, shared by all three workspaces. */
+function WorkspaceHead({
+  crumbs,
+  title,
+  status,
 }: {
-  tree: ReturnType<typeof groupPlacementsByRegion>;
+  crumbs: { label: string; onClick?: () => void }[];
+  title: string;
+  status: string;
 }) {
-  if (tree.regions.length === 0 && tree.unplaced.length === 0) {
+  return (
+    <div className="border-b border-border px-4 py-3">
+      <p className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+        {crumbs.map((crumb, index) => (
+          <span key={`${crumb.label}-${index}`} className="flex items-center gap-1">
+            {index > 0 && <span aria-hidden>›</span>}
+            {crumb.onClick ? (
+              <button
+                type="button"
+                onClick={crumb.onClick}
+                className="rounded px-1 py-0.5 uppercase tracking-wide hover:bg-muted hover:text-foreground"
+              >
+                {crumb.label}
+              </button>
+            ) : (
+              <span className="px-1 py-0.5 uppercase tracking-wide">{crumb.label}</span>
+            )}
+          </span>
+        ))}
+      </p>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold tracking-tight">{title}</h2>
+        <MetaPill>{status}</MetaPill>
+      </div>
+    </div>
+  );
+}
+
+/** The top of the tree: the whole network, and the only place a region is added. */
+function NetworkOverview({
+  regions,
+  churches,
+  canWrite,
+  busy,
+  adding,
+  onStartAdd,
+  onCancelAdd,
+  onCreateRegion,
+  onSelect,
+}: {
+  regions: HierarchyPayload["regions"];
+  churches: HierarchyPayload["churches"];
+  canWrite: boolean;
+  busy: boolean;
+  adding: AddMode;
+  onStartAdd: () => void;
+  onCancelAdd: () => void;
+  onCreateRegion: (input: { name: string; countryCode: string | null }) => Promise<void>;
+  onSelect: (next: Selection) => void;
+}) {
+  if (regions.length === 0) {
     return (
-      <EmptyState
-        icon={Layers}
-        title="No church placed yet"
-        text="Add a region, then a district inside it, then place a church. Until then every church stays independent and ungrouped."
-      />
+      <>
+        <WorkspaceHead crumbs={[{ label: "Coss.life" }]} title="Whole network" status="platform" />
+        <div className="p-4">
+          <EmptyState
+            icon={Layers}
+            title="No region yet"
+            text="Add the first region, then a district inside it, then register the churches that sit in that district. Until then every church stays independent and ungrouped."
+            action={
+              canWrite ? (
+                <RegionForm busy={busy} onCreate={onCreateRegion} />
+              ) : undefined
+            }
+          />
+        </div>
+      </>
     );
   }
 
   return (
-    <div className="space-y-3">
-      {tree.regions.map((region) => (
-        <div key={region.id} className="rounded-md border border-border">
-          <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
-            <p className="text-[11px] font-semibold">{region.name}</p>
-            <span className="text-[10px] text-muted-foreground">
-              {region.churchCount} {region.churchCount === 1 ? "church" : "churches"}
-            </span>
+    <>
+      <WorkspaceHead
+        crumbs={[{ label: "Coss.life" }]}
+        title="Whole network"
+        status={`${churches.length} churches`}
+      />
+      <div className="p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-muted-foreground">
+            Pick a region on the left, or open one from this list.
+          </p>
+          {canWrite && !adding && (
+            <Button type="button" size="sm" className="h-7 gap-1.5 text-[11px]" onClick={onStartAdd}>
+              <Plus className="h-3 w-3" aria-hidden /> {addLevelLabels.region}
+            </Button>
+          )}
+        </div>
+
+        {canWrite && adding && (
+          <div className="mt-3">
+            <RegionForm busy={busy} onCreate={onCreateRegion} onDone={onCancelAdd} />
           </div>
-          <ul className="space-y-2 p-3">
+        )}
+
+        <ul className="mt-3 divide-y divide-border rounded-md border border-border">
+          {regions.map((region) => (
+            <li key={region.id}>
+              <button
+                type="button"
+                onClick={() => onSelect({ level: "region", id: region.id })}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted/60"
+              >
+                <Layers className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 flex-1 truncate text-[11px] font-medium">
+                  {region.name}
+                </span>
+                {isArchivedStatus(region.status) && <MetaPill>archived</MetaPill>}
+                <span className="text-[10px] text-muted-foreground">
+                  {region.districts?.length ?? 0} districts · {region.churchCount} churches
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+
+        {churches.filter((church) => !church.districtId).length > 0 && (
+          <p className="mt-3 rounded-md border border-dashed border-border px-3 py-2 text-[10px] text-muted-foreground">
+            {churches.filter((church) => !church.districtId).length} churches sit in no district
+            yet. They are listed under “In no district yet” in the tree.
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** A region's workspace: its districts, its people, and the district it can add. */
+function RegionWorkspace({
+  region,
+  churches,
+  canWrite,
+  busy,
+  adding,
+  onStartAdd,
+  onCancelAdd,
+  onCreateDistrict,
+  onSelectDistrict,
+}: {
+  region: HierarchyPayload["regions"][number];
+  churches: HierarchyPayload["churches"];
+  canWrite: boolean;
+  busy: boolean;
+  adding: AddMode;
+  onStartAdd: () => void;
+  onCancelAdd: () => void;
+  onCreateDistrict: (input: { regionId: string; name: string }) => Promise<void>;
+  onSelectDistrict: (id: string) => void;
+}) {
+  const members = churches.reduce((total, church) => total + (church.memberCount ?? 0), 0);
+
+  return (
+    <>
+      <WorkspaceHead
+        crumbs={[{ label: "Coss.life" }, { label: region.name }]}
+        title={region.name}
+        status={region.status}
+      />
+      <div className="space-y-4 p-4">
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Fact label="Districts" value={region.districts?.length ?? 0} />
+          <Fact label="Churches" value={churches.length} />
+          <Fact label="People" value={members.toLocaleString("en-PH")} />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] font-medium">Districts</p>
+          {canWrite && !adding && region.districts?.length > 0 && (
+            <Button type="button" size="sm" className="h-7 gap-1.5 text-[11px]" onClick={onStartAdd}>
+              <Plus className="h-3 w-3" aria-hidden /> {addLevelLabels.district}
+            </Button>
+          )}
+        </div>
+
+        {canWrite && adding && (
+          <DistrictForm
+            busy={busy}
+            regionId={region.id}
+            regionName={region.name}
+            onCreate={onCreateDistrict}
+            onDone={onCancelAdd}
+          />
+        )}
+
+        {(region.districts?.length ?? 0) === 0 ? (
+          <EmptyState
+            icon={GitBranch}
+            title="No district in this region"
+            text="A district groups churches inside this region. Adding one here already knows its region, so nobody has to pick it again."
+            action={
+              canWrite && !adding ? (
+                <Button type="button" size="sm" className="h-7 gap-1.5 text-[11px]" onClick={onStartAdd}>
+                  <Plus className="h-3 w-3" aria-hidden /> {addLevelLabels.district}
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <ul className="divide-y divide-border rounded-md border border-border">
             {region.districts.map((district) => (
               <li key={district.id}>
-                <p className="text-[11px] font-medium">{district.name}</p>
-                {district.churches.length === 0 ? (
-                  <p className="mt-0.5 text-[10px] text-muted-foreground">No church yet.</p>
-                ) : (
-                  <ul className="mt-1 flex flex-wrap gap-1.5">
-                    {district.churches.map((church) => (
-                      <li key={church.churchId}>
-                        <MetaPill>{church.name}</MetaPill>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onSelectDistrict(district.id)}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted/60"
+                >
+                  <GitBranch className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate text-[11px] font-medium">
+                    {district.name}
+                  </span>
+                  {isArchivedStatus(district.status) && <MetaPill>archived</MetaPill>}
+                  <span className="text-[10px] text-muted-foreground">
+                    {district.churchCount} {district.churchCount === 1 ? "church" : "churches"}
+                  </span>
+                </button>
               </li>
             ))}
           </ul>
+        )}
+
+        {region.description && (
+          <p className="text-[11px] text-muted-foreground">{region.description}</p>
+        )}
+
+        <p className="rounded-md border border-dashed border-border px-3 py-2 text-[10px] text-muted-foreground">
+          Grouping is not tenancy. A church in this region keeps its own members, giving and
+          pastoral records; seeing it here never opens them.
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** A district's workspace: its churches, and registering one inside it. */
+function DistrictWorkspace({
+  district,
+  region,
+  churches,
+  unplaced,
+  seats,
+  canWrite,
+  busy,
+  adding,
+  onStartAdd,
+  onStartMove,
+  onCancelAdd,
+  onPlace,
+  onRegister,
+  onSelectChurch,
+  onSelectRegion,
+}: {
+  district: { id: string; name: string; description: string | null; status: string; churchCount: number };
+  region: HierarchyPayload["regions"][number];
+  churches: HierarchyPayload["churches"];
+  unplaced: HierarchyPayload["churches"];
+  seats: OrganizationalSeatView[];
+  canWrite: boolean;
+  busy: boolean;
+  adding: AddMode;
+  onStartAdd: () => void;
+  onStartMove: () => void;
+  onCancelAdd: () => void;
+  onPlace: (input: { churchId: string; districtId: string | null }) => Promise<void>;
+  onRegister: (input: { name: string; slug: string }) => Promise<void>;
+  onSelectChurch: (id: string) => void;
+  onSelectRegion: (id: string) => void;
+}) {
+  const members = churches.reduce((total, church) => total + (church.memberCount ?? 0), 0);
+  const districtSeats = seats.filter(
+    (seat) => seat.status === "active" && seat.level === "district" && seat.placeName === district.name,
+  );
+
+  return (
+    <>
+      <WorkspaceHead
+        crumbs={[{ label: region.name, onClick: () => onSelectRegion(region.id) }, { label: district.name }]}
+        title={district.name}
+        status={district.status}
+      />
+      <div className="space-y-4 p-4">
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Fact label="Churches" value={churches.length} />
+          <Fact label="People" value={members.toLocaleString("en-PH")} />
+          <Fact label="District seats" value={districtSeats.length} />
         </div>
-      ))}
-      {tree.unplaced.length > 0 && (
-        <div className="rounded-md border border-dashed border-border px-3 py-2">
-          <p className="text-[11px] font-medium">In no district yet</p>
-          <ul className="mt-1 flex flex-wrap gap-1.5">
-            {tree.unplaced.map((church) => (
-              <li key={church.churchId}>
-                <MetaPill>{church.name}</MetaPill>
-              </li>
-            ))}
-          </ul>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] font-medium">Churches in this district</p>
+          {canWrite && !adding && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 text-[11px]"
+                onClick={onStartMove}
+              >
+                Move a church in
+              </Button>
+              <Button type="button" size="sm" className="h-7 gap-1.5 text-[11px]" onClick={onStartAdd}>
+                <Plus className="h-3 w-3" aria-hidden /> {addLevelLabels.church}
+              </Button>
+            </div>
+          )}
         </div>
-      )}
+
+        {canWrite && adding === "register" && (
+          <RegisterChurchForm
+            busy={busy}
+            districtName={district.name}
+            onCreate={onRegister}
+            onDone={onCancelAdd}
+          />
+        )}
+
+        {canWrite && adding === "move" && (
+          <PlacementForm
+            busy={busy}
+            churches={unplaced}
+            districts={[{ id: district.id, name: district.name, regionName: region.name }]}
+            lockedDistrictId={district.id}
+            onPlace={onPlace}
+            onDone={onCancelAdd}
+          />
+        )}
+
+        {churches.length === 0 ? (
+          <EmptyState
+            icon={Building2}
+            title="No church in this district yet"
+            text="Register a church here and it already belongs to this district. Moving an existing one in changes a single column — its members, giving, attendance and certificates are never touched."
+            action={
+              canWrite && !adding ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 gap-1.5 text-[11px]"
+                  onClick={onStartAdd}
+                >
+                  <Plus className="h-3 w-3" aria-hidden /> {addLevelLabels.church}
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full text-[11px]">
+              <thead>
+                <tr className="border-b border-border text-[10px] uppercase tracking-wide text-muted-foreground">
+                  <th className="px-3 py-1.5 text-left font-medium">Church</th>
+                  <th className="px-3 py-1.5 text-left font-medium">Code</th>
+                  <th className="px-3 py-1.5 text-left font-medium">Status</th>
+                  <th className="px-3 py-1.5 text-right font-medium">Members</th>
+                  <th className="px-3 py-1.5" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {churches.map((church) => (
+                  <tr key={church.churchId} className="hover:bg-muted/50">
+                    <td className="px-3 py-2 font-medium">{church.name}</td>
+                    <td className="px-3 py-2">
+                      <Mono>{church.slug}</Mono>
+                    </td>
+                    <td className="px-3 py-2">
+                      <MetaPill>{church.status}</MetaPill>
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {(church.memberCount ?? 0).toLocaleString("en-PH")}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <RowAction onClick={() => onSelectChurch(church.churchId)}>Open</RowAction>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {district.description && (
+          <p className="text-[11px] text-muted-foreground">{district.description}</p>
+        )}
+
+        <p className="rounded-md border border-dashed border-border px-3 py-2 text-[10px] text-muted-foreground">
+          A district administrator reaches these churches by default. Reading a member's giving,
+          prayer note or counselling record still needs that church's own role.
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** One church: where it sits, who it is tied to, and how to move it. */
+function ChurchWorkspace({
+  church,
+  relationships,
+  canWrite,
+  busy,
+  districts,
+  onPlace,
+  onSelectRegion,
+  onSelectDistrict,
+}: {
+  church: HierarchyPayload["churches"][number];
+  relationships: ChurchRelationshipView[];
+  canWrite: boolean;
+  busy: boolean;
+  districts: { id: string; name: string; regionName: string }[];
+  onPlace: (input: { churchId: string; districtId: string | null }) => Promise<void>;
+  onSelectRegion: (id: string) => void;
+  onSelectDistrict: (id: string) => void;
+}) {
+  const [moving, setMoving] = useState(false);
+  const bonds = relationships.filter(
+    (relationship) =>
+      relationship.parentChurchId === church.churchId ||
+      relationship.childChurchId === church.churchId,
+  );
+
+  return (
+    <>
+      <WorkspaceHead
+        crumbs={[
+          { label: "Coss.life" },
+          church.regionName && church.regionId
+            ? { label: church.regionName, onClick: () => onSelectRegion(church.regionId as string) }
+            : { label: "No region" },
+          church.districtName && church.districtId
+            ? {
+                label: church.districtName,
+                onClick: () => onSelectDistrict(church.districtId as string),
+              }
+            : { label: "No district" },
+          { label: church.name },
+        ]}
+        title={church.name}
+        status={church.status}
+      />
+      <div className="space-y-4 p-4">
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Fact label="Members" value={(church.memberCount ?? 0).toLocaleString("en-PH")} />
+          <Fact label="Relationships" value={bonds.length} />
+          <Fact label="Address" value={`${church.slug}.coss.life`} />
+        </div>
+
+        {bonds.length > 0 && (
+          <div className="rounded-md border border-border">
+            <p className="border-b border-border px-3 py-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+              Relationships
+            </p>
+            <ul className="divide-y divide-border">
+              {bonds.map((bond) => {
+                const isParent = bond.parentChurchId === church.churchId;
+                return (
+                  <li key={bond.id} className="px-3 py-2 text-[11px]">
+                    <span className="font-medium">{bond.typeLabel}</span>
+                    <span className="mx-1.5 text-muted-foreground">
+                      {isParent ? "→" : "←"}
+                    </span>
+                    <span>{isParent ? bond.childName : bond.parentName}</span>
+                    <MetaPill>{bond.status}</MetaPill>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] font-medium">Placement</p>
+          {canWrite && !moving && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1.5 text-[11px]"
+              onClick={() => setMoving(true)}
+            >
+              Move to another district
+            </Button>
+          )}
+        </div>
+
+        {canWrite && moving && (
+          <PlacementForm
+            busy={busy}
+            churches={[church]}
+            districts={districts}
+            onPlace={onPlace}
+            onDone={() => setMoving(false)}
+          />
+        )}
+
+        <p className="text-[11px] text-muted-foreground">
+          Currently in{" "}
+          <span className="font-medium text-foreground">
+            {church.districtName ?? "no district"}
+          </span>
+          {church.regionName ? ` (${church.regionName})` : ""}. Moving it changes one column and
+          leaves its records untouched.
+        </p>
+      </div>
+    </>
+  );
+}
+
+/**
+ * Register a church *inside* the open district.
+ *
+ * The district is inherited from the workspace, so the parent is never picked
+ * again. Address is offered as a suggestion from the name and stays editable,
+ * because it becomes the church's permanent address (`slug.coss.life`).
+ */
+function RegisterChurchForm({
+  busy,
+  districtName,
+  onCreate,
+  onDone,
+}: {
+  busy: boolean;
+  districtName: string;
+  onCreate: (input: { name: string; slug: string }) => Promise<void>;
+  onDone: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const suggestion = normalizeSlug(slug || name);
+
+  return (
+    <form
+      className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onCreate({ name: name.trim(), slug: suggestion }).then(() => {
+          setName("");
+          setSlug("");
+          onDone();
+        });
+      }}
+    >
+      <Field label="Church name" id="register-name">
+        <Input
+          id="register-name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Grace Community Church"
+          className="h-8 text-xs"
+        />
+      </Field>
+      <Field
+        label="Address"
+        id="register-slug"
+        hint={suggestion ? `${suggestion}.coss.life — this becomes its permanent address.` : "Type a name to see the address."}
+      >
+        <Input
+          id="register-slug"
+          value={slug}
+          onChange={(event) => setSlug(event.target.value)}
+          placeholder={normalizeSlug(name) || "grace-manila"}
+          className="h-8 text-xs"
+        />
+      </Field>
+      <p className="text-[10px] text-muted-foreground sm:col-span-2">
+        Registered inside {districtName}, taken from this workspace. The church gets its own
+        records, its own admin and no members yet.
+      </p>
+      <div className="flex items-center gap-1 sm:col-span-2">
+        <Button
+          type="submit"
+          size="sm"
+          className="h-8 gap-1.5 text-[11px]"
+          disabled={busy || !name.trim() || !suggestion}
+        >
+          <Plus className="h-3 w-3" aria-hidden /> Register church
+        </Button>
+        <Button type="button" variant="ghost" size="sm" className="h-8 text-[11px]" onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="rounded-md border border-border px-3 py-2">
+      <p className="text-[10px] text-muted-foreground">{label}</p>
+      <p className="mt-0.5 truncate text-[13px] font-semibold tabular-nums">{value}</p>
     </div>
   );
 }
@@ -393,9 +1335,11 @@ function HierarchyTreeView({
 function RegionForm({
   busy,
   onCreate,
+  onDone,
 }: {
   busy: boolean;
   onCreate: (input: { name: string; countryCode: string | null }) => Promise<void>;
+  onDone?: () => void;
 }) {
   const [name, setName] = useState("");
   const [countryCode, setCountryCode] = useState("PH");
@@ -407,6 +1351,7 @@ function RegionForm({
         event.preventDefault();
         void onCreate({ name: name.trim(), countryCode: countryCode.trim() || null }).then(() => {
           setName("");
+          onDone?.();
         });
       }}
     >
@@ -429,50 +1374,48 @@ function RegionForm({
           className="h-8 text-xs uppercase"
         />
       </Field>
-      <Button type="submit" size="sm" className="h-8 gap-1.5 text-[11px]" disabled={busy || !name.trim()}>
-        <Plus className="h-3 w-3" aria-hidden /> Add
-      </Button>
+      <div className="flex items-center gap-1">
+        <Button type="submit" size="sm" className="h-8 gap-1.5 text-[11px]" disabled={busy || !name.trim()}>
+          <Plus className="h-3 w-3" aria-hidden /> Add
+        </Button>
+        {onDone && (
+          <Button type="button" variant="ghost" size="sm" className="h-8 text-[11px]" onClick={onDone}>
+            Cancel
+          </Button>
+        )}
+      </div>
     </form>
   );
 }
 
+/** The region is inherited from the open workspace, never re-picked. */
 function DistrictForm({
   busy,
-  regions,
+  regionId,
+  regionName,
   onCreate,
+  onDone,
 }: {
   busy: boolean;
-  regions: { id: string; name: string }[];
+  regionId: string;
+  regionName: string;
   onCreate: (input: { regionId: string; name: string }) => Promise<void>;
+  onDone: () => void;
 }) {
-  const [regionId, setRegionId] = useState("");
   const [name, setName] = useState("");
-  const chosen = regionId || regions[0]?.id || "";
 
   return (
     <form
-      className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
+      className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-[1fr_auto] sm:items-end"
       onSubmit={(event) => {
         event.preventDefault();
-        void onCreate({ regionId: chosen, name: name.trim() }).then(() => setName(""));
+        void onCreate({ regionId, name: name.trim() }).then(() => {
+          setName("");
+          onDone();
+        });
       }}
     >
-      <Field label="Region" id="district-region">
-        <select
-          id="district-region"
-          value={chosen}
-          onChange={(event) => setRegionId(event.target.value)}
-          className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
-        >
-          {regions.length === 0 && <option value="">Add a region first</option>}
-          {regions.map((region) => (
-            <option key={region.id} value={region.id}>
-              {region.name}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label="New district" id="district-name">
+      <Field label="New district" id="district-name" hint={`Belongs to ${regionName}, taken from this workspace.`}>
         <Input
           id="district-name"
           value={name}
@@ -481,14 +1424,14 @@ function DistrictForm({
           className="h-8 text-xs"
         />
       </Field>
-      <Button
-        type="submit"
-        size="sm"
-        className="h-8 gap-1.5 text-[11px]"
-        disabled={busy || !name.trim() || !chosen}
-      >
-        <Plus className="h-3 w-3" aria-hidden /> Add
-      </Button>
+      <div className="flex items-center gap-1">
+        <Button type="submit" size="sm" className="h-8 gap-1.5 text-[11px]" disabled={busy || !name.trim()}>
+          <Plus className="h-3 w-3" aria-hidden /> Add
+        </Button>
+        <Button type="button" variant="ghost" size="sm" className="h-8 text-[11px]" onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
     </form>
   );
 }
@@ -497,15 +1440,19 @@ function PlacementForm({
   busy,
   churches,
   districts,
+  lockedDistrictId,
   onPlace,
+  onDone,
 }: {
   busy: boolean;
   churches: { churchId: string; name: string }[];
   districts: { id: string; name: string; regionName: string }[];
+  lockedDistrictId?: string;
   onPlace: (input: { churchId: string; districtId: string | null }) => Promise<void>;
+  onDone: () => void;
 }) {
   const [churchId, setChurchId] = useState("");
-  const [districtId, setDistrictId] = useState("");
+  const [districtId, setDistrictId] = useState(lockedDistrictId ?? "");
   const chosen = churchId || churches[0]?.churchId || "";
 
   return (
@@ -513,7 +1460,7 @@ function PlacementForm({
       className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
       onSubmit={(event) => {
         event.preventDefault();
-        void onPlace({ churchId: chosen, districtId: districtId || null });
+        void onPlace({ churchId: chosen, districtId: districtId || null }).then(onDone);
       }}
     >
       <Field label="Church" id="place-church">
@@ -523,7 +1470,7 @@ function PlacementForm({
           onChange={(event) => setChurchId(event.target.value)}
           className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
         >
-          {churches.length === 0 && <option value="">No church yet</option>}
+          {churches.length === 0 && <option value="">No church left to move</option>}
           {churches.map((church) => (
             <option key={church.churchId} value={church.churchId}>
               {church.name}
@@ -534,7 +1481,7 @@ function PlacementForm({
       <Field
         label="District"
         id="place-district"
-        hint="Leaving this empty keeps the church ungrouped. Its records are untouched either way."
+        hint="Empty keeps the church ungrouped. Its records are untouched either way."
       >
         <select
           id="place-district"
@@ -550,14 +1497,14 @@ function PlacementForm({
           ))}
         </select>
       </Field>
-      <Button
-        type="submit"
-        size="sm"
-        className="h-8 gap-1.5 text-[11px]"
-        disabled={busy || !chosen}
-      >
-        <Building2 className="h-3 w-3" aria-hidden /> Place
-      </Button>
+      <div className="flex items-center gap-1">
+        <Button type="submit" size="sm" className="h-8 gap-1.5 text-[11px]" disabled={busy || !chosen}>
+          <Building2 className="h-3 w-3" aria-hidden /> Place
+        </Button>
+        <Button type="button" variant="ghost" size="sm" className="h-8 text-[11px]" onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
     </form>
   );
 }

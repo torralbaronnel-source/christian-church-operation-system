@@ -1,0 +1,142 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import {
+  addLevelLabels,
+  breadcrumbFor,
+  childLevelOf,
+  isArchivedStatus,
+  matchesOrganization,
+  seatPlaceLabel,
+  type DirectoryLevel,
+} from "@/features/organization/organization-directory";
+
+// The organizational directory draws one tree out of three rungs and one
+// workspace per selection. The rules that decide what can be created where, and
+// what the search finds, are pure — so they are pinned here rather than only in
+// a screen nobody can open without a staff password.
+
+describe("what may be created inside a place", () => {
+  it("walks Region → District → Church down the tree", () => {
+    expect(childLevelOf(null)).toBe("region");
+    expect(childLevelOf("region")).toBe("district");
+    expect(childLevelOf("district")).toBe("church");
+  });
+
+  it("stops at a church, because there is nothing to create inside one", () => {
+    // A church has its own details, not a child rung. Returning anything here
+    // would offer an action that cannot exist.
+    expect(childLevelOf("church")).toBeNull();
+  });
+
+  it("names the action in the words a person would use", () => {
+    expect(addLevelLabels.region).toBe("Add region");
+    expect(addLevelLabels.district).toBe("Add district");
+    expect(addLevelLabels.church).toBe("Register church");
+  });
+});
+
+describe("archived places", () => {
+  it("treats only the word archived as archived", () => {
+    expect(isArchivedStatus("archived")).toBe(true);
+    expect(isArchivedStatus("ARCHIVED")).toBe(true);
+    expect(isArchivedStatus(" active ")).toBe(false);
+  });
+
+  it("never hides a place whose status is missing or unknown", () => {
+    // Older rows and future statuses must still draw. Reading a null as archived
+    // would quietly remove a church from the tree.
+    expect(isArchivedStatus(null)).toBe(false);
+    expect(isArchivedStatus(undefined)).toBe(false);
+    expect(isArchivedStatus("")).toBe(false);
+    expect(isArchivedStatus("pending")).toBe(false);
+  });
+});
+
+describe("directory search", () => {
+  it("matches nothing typed, so the whole tree shows", () => {
+    expect(matchesOrganization({ query: "", name: "Grace Community" })).toBe(true);
+    expect(matchesOrganization({ query: "   ", name: "Grace Community" })).toBe(true);
+  });
+
+  it("ignores case and spacing", () => {
+    expect(matchesOrganization({ query: "GRACE", name: "Grace Community" })).toBe(true);
+    expect(matchesOrganization({ query: "  grace  ", name: "Grace Community" })).toBe(true);
+  });
+
+  it("finds a church by its path, not only by its own name", () => {
+    // Typing the district to see what sits inside it is the everyday use: the
+    // church's own name never mentions the district at all.
+    expect(
+      matchesOrganization({
+        query: "quezon city",
+        name: "Central Church",
+        path: "Philippines › NCR › Quezon City",
+      }),
+    ).toBe(true);
+  });
+
+  it("finds a church by the code it is addressed at", () => {
+    expect(matchesOrganization({ query: "grace-manila", name: "Grace", code: "grace-manila" })).toBe(
+      true,
+    );
+  });
+
+  it("returns nothing for a term nobody has", () => {
+    expect(matchesOrganization({ query: "zzz", name: "Grace Community", code: "grace" })).toBe(
+      false,
+    );
+  });
+});
+
+describe("breadcrumbs", () => {
+  it("joins the path with one separator", () => {
+    expect(breadcrumbFor(["Philippines", "NCR", "Quezon City"])).toBe(
+      "Philippines › NCR › Quezon City",
+    );
+  });
+
+  it("skips missing rungs instead of leaving a gap", () => {
+    expect(breadcrumbFor([null, "NCR", undefined, "Quezon City"])).toBe("NCR › Quezon City");
+    expect(breadcrumbFor([])).toBe("");
+  });
+});
+
+describe("how a seat reads", () => {
+  it("says the level and names its place", () => {
+    expect(seatPlaceLabel({ level: "region", regionName: "NCR" })).toBe("NCR");
+    expect(seatPlaceLabel({ level: "district", districtName: "Quezon City" })).toBe(
+      "Quezon City",
+    );
+    expect(seatPlaceLabel({ level: "church", churchName: "Central" })).toBe("Central");
+  });
+
+  it("keeps the level when its place is gone", () => {
+    // The seat still exists even if the place it named was removed, so it must
+    // not read as the whole platform.
+    expect(seatPlaceLabel({ level: "district", districtName: null })).toContain(
+      "district that no longer exists",
+    );
+  });
+
+  it("calls a platform seat the whole platform", () => {
+    expect(seatPlaceLabel({ level: "platform" })).toBe("Whole platform");
+  });
+
+  it("does not read a region seat as a district seat", () => {
+    // Guards the mistake of passing the wrong column: a region seat with only a
+    // district name must not silently borrow that district's wording.
+    expect(seatPlaceLabel({ level: "region", districtName: "Quezon City" })).toContain(
+      "no longer exists",
+    );
+  });
+});
+
+describe("the directory rung list", () => {
+  it("covers exactly the three levels the tree draws", () => {
+    const levels: DirectoryLevel[] = ["region", "district", "church"];
+    for (const level of levels) {
+      expect(childLevelOf(level)).not.toBe("region");
+      expect(addLevelLabels[level]).toBeTruthy();
+    }
+  });
+});

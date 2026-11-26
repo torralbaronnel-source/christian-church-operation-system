@@ -226,6 +226,84 @@ export const orgLevelLabels: Record<OrgLevel, string> = {
   church: "One church",
 };
 
+/**
+ * A row in the organizational directory: a region, a district or a church.
+ *
+ * The directory draws all three rungs with one shape, so a screen never needs
+ * three separate components to show the same tree.
+ */
+export const directoryLevels = ["region", "district", "church"] as const;
+export type DirectoryLevel = (typeof directoryLevels)[number];
+
+/** Which rung may be created *inside* another. `null` means the top of the tree. */
+export function childLevelOf(level: DirectoryLevel | null): DirectoryLevel | null {
+  if (level === null) return "region";
+  if (level === "region") return "district";
+  if (level === "district") return "church";
+  return null;
+}
+
+/** The word a person would use for the thing created at that rung. */
+export const addLevelLabels: Record<DirectoryLevel, string> = {
+  region: "Add region",
+  district: "Add district",
+  church: "Register church",
+};
+
+/** A place counts as live unless it was archived, so unknown text never hides one. */
+export function isArchivedStatus(status: string | null | undefined): boolean {
+  return (status ?? "").trim().toLowerCase() === "archived";
+}
+
+/**
+ * Whether a directory row matches what was typed.
+ *
+ * Matching is case-insensitive and covers the name, the code and the full path,
+ * so typing "ncr central" finds a church whose own name never mentions either
+ * word. An empty query matches everything — searching for nothing shows the tree.
+ */
+export function matchesOrganization(input: {
+  query: string;
+  name: string;
+  code?: string | null;
+  path?: string | null;
+}): boolean {
+  const query = input.query.trim().toLowerCase();
+  if (!query) return true;
+  const haystack = [input.name, input.code ?? "", input.path ?? ""]
+    .join(" ")
+    .toLowerCase();
+  return haystack.includes(query);
+}
+
+/**
+ * The path to one place, as a breadcrumb: "Philippines › NCR › Quezon City".
+ * Missing pieces are skipped rather than drawn as blanks, so a top-level region
+ * reads as just its own name.
+ */
+export function breadcrumbFor(parts: readonly (string | null | undefined)[]): string {
+  return parts
+    .map((part) => (part ?? "").trim())
+    .filter((part) => part.length > 0)
+    .join(" › ");
+}
+
+/**
+ * How a seat reads once it is granted: the level in words plus the place it names.
+ * A seat whose place has gone keeps its level, because the seat itself still exists.
+ */
+export function seatPlaceLabel(input: {
+  level: OrgLevel;
+  regionName?: string | null;
+  districtName?: string | null;
+  churchName?: string | null;
+}): string {
+  if (input.level === "platform") return "Whole platform";
+  if (input.level === "region") return input.regionName ?? "A region that no longer exists";
+  if (input.level === "district") return input.districtName ?? "A district that no longer exists";
+  return input.churchName ?? "A church that no longer exists";
+}
+
 /** A church's place, as the console draws it. */
 export type PlacementForTree = {
   churchId: string;

@@ -1,4 +1,6 @@
 import { apiRequest } from "@/lib/api-client";
+import { createChurchFn } from "@/lib/churches.functions";
+import { normalizeSlug } from "@/lib/church-directory";
 import type { ChurchRelationshipType, OrgLevel } from "./organization-directory";
 import type {
   ChurchPlacementRow,
@@ -52,6 +54,38 @@ export const placeChurchFn = (input: { churchId: string; districtId: string | nu
     "/api/platform/organization/church/place",
     { method: "POST", body: input },
   );
+
+/**
+ * Register a new church *inside* the district it is being viewed in.
+ *
+ * The district is inherited from the workspace, so nobody picks the parent again.
+ * If the church is created but cannot be placed, the church still exists and is
+ * listed under "In no district yet" — the message says exactly that rather than
+ * pretending the whole action failed.
+ */
+export const registerChurchInDistrictFn = async (input: {
+  districtId: string;
+  name: string;
+  slug: string;
+  admin?: { fullName: string; email: string; title?: string } | undefined;
+}): Promise<{ churchId: string; placed: boolean }> => {
+  const created = await createChurchFn({
+    data: {
+      name: input.name,
+      slug: normalizeSlug(input.slug || input.name),
+      enabledModules: [],
+      ...(input.admin ? { admin: input.admin } : {}),
+    },
+  });
+  if (!created.ok) throw new Error(created.error);
+
+  try {
+    await placeChurchFn({ churchId: created.church.id, districtId: input.districtId });
+    return { churchId: created.church.id, placed: true };
+  } catch {
+    return { churchId: created.church.id, placed: false };
+  }
+};
 
 export const loadRelationshipsFn = () =>
   apiRequest<ChurchRelationshipView[]>("/api/platform/organization/relationships", {
