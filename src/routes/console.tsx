@@ -20,6 +20,7 @@ import { DevBrandingStudio } from "@/features/platform-branding/DevBrandingStudi
 import { PortalRequestsSection } from "@/features/portal-requests/PortalRequestsSection";
 import { OrganizationSection } from "@/features/organization/OrganizationSection";
 import { MemberRegistrySection } from "@/features/membership/MemberRegistrySection";
+import { IdentityRegistrySection } from "@/features/membership/IdentityRegistrySection";
 import { InfraHealthSection } from "@/features/platform-health/InfraHealthSection";
 import { PrivacySection } from "@/features/privacy/PrivacySection";
 import {
@@ -475,6 +476,7 @@ function DevConsole() {
 
       {section === "organization" && <OrganizationSection canWrite={canWrite} />}
       {section === "registry" && <MemberRegistrySection canWrite={canWrite} />}
+      {section === "identities" && <IdentityRegistrySection />}
 
       {section === "health" && <InfraHealthSection />}
 

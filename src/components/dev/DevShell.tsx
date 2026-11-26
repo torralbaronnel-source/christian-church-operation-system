@@ -12,6 +12,7 @@ import {
   LifeBuoy,
   Network,
   BookUser,
+  Fingerprint,
   Palette,
   Search,
   Server,
@@ -36,6 +37,7 @@ const icons: Record<DevSection, LucideIcon> = {
   churches: Building2,
   organization: Network,
   registry: BookUser,
+  identities: Fingerprint,
   admins: UsersRound,
   people: UsersRound,
   tickets: LifeBuoy,
@@ -46,7 +48,7 @@ const icons: Record<DevSection, LucideIcon> = {
 };
 
 const navGroups: { label: string; items: DevSection[] }[] = [
-  { label: "Platform", items: ["overview", "requests", "churches", "organization", "registry", "admins", "health"] },
+  { label: "Platform", items: ["overview", "requests", "churches", "organization", "registry", "identities", "admins", "health"] },
   { label: "Team", items: ["people", "tickets", "audit", "privacy"] },
   { label: "White-label", items: ["domains", "themes"] },
 ];

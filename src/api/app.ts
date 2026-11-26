@@ -26,6 +26,7 @@ import { platformMembershipApi } from "./platform-membership.server";
 import { prayerApi, publicPrayerApi } from "./prayer.server";
 import { publicEventsApi } from "./public-events.server";
 import { publicPassApi } from "./public-pass.server";
+import { platformIdentitiesApi } from "./platform-identities.server";
 import { privacyApi } from "./privacy.server";
 import { platformHealthApi } from "./platform-health.server";
 import { docsApi } from "./docs.server";
@@ -97,6 +98,10 @@ apiApp.route("/platform/portal-requests", platformRequestsApi);
 apiApp.route("/platform/organization", platformOrganizationApi);
 // The central membership registry: one person, several church affiliations.
 apiApp.route("/platform/membership", platformMembershipApi);
+// The identity registry behind permanent passes: who a card belongs to, and
+// whether the card still works. Console only - one person may belong to several
+// churches, so no single church portal may see this list.
+apiApp.route("/platform/identities", platformIdentitiesApi);
 // Service health for the console. Mounted before `/platform` so it is matched first.
 apiApp.route("/platform/health", platformHealthApi);
 apiApp.route("/docs", docsApi);
