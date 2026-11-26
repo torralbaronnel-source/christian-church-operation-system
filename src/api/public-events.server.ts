@@ -1,6 +1,7 @@
 import { Hono } from "hono";
-import { churchIdForSlug } from "@/features/prayer/prayer.server";
-import { loadEvents } from "@/features/events/events.server";
+import { eq } from "drizzle-orm";
+import { getDb } from "@/lib/db.server";
+import { churches, churchEvents } from "@/lib/schema";
 import { splitEvents } from "@/features/yesteam/yesteam-directory";
 
 // The YES TEAM youth page's events, served by `ccos-api`.
@@ -9,6 +10,11 @@ import { splitEvents } from "@/features/yesteam/yesteam-directory";
 // has no account, so the route reads the church by its address and returns only
 // the fields the page already draws — title, date, time, place, description. It
 // never returns who checked in, how many did, or any other record of the church.
+//
+// The portal's own `loadEvents()` cannot be used here: it resolves the tenant
+// through the signed-in session, so a stranger calling it is told to sign in. This
+// route reads the same two tables directly instead, and returns nothing beyond
+// what is printed on a public web page.
 
 export const publicEventsApi = new Hono();
 
@@ -20,25 +26,45 @@ publicEventsApi.use("/*", async (c, next) => {
 /**
  * GET /api/public/churches/:slug/events — the church calendar, split in two.
  *
- * An address that does not exist is a 404 with a plain sentence, because the
- * page has to say something a visitor can read.
+ * An address that does not exist is a 404 with a plain sentence, because the page
+ * has to say something a visitor can read.
  */
 publicEventsApi.get("/:slug/events", async (c) => {
   const slug = c.req.param("slug");
-  const churchId = await churchIdForSlug(slug);
-  if (!churchId) return c.json({ error: "That church address was not found." }, 404);
 
-  const snapshot = await loadEvents(churchId);
-  const { upcoming, past } = splitEvents(snapshot.events, todayIsoFrom(c.req.header("cf-timezone")));
+  const db = await getDb();
+  const [church] = await db
+    .select({ id: churches.id })
+    .from(churches)
+    .where(eq(churches.slug, slug))
+    .limit(1);
+  if (!church) return c.json({ error: "That church address was not found." }, 404);
 
-  const shape = (event: (typeof snapshot.events)[number]) => ({
-    id: event.id,
-    title: event.title,
-    description: event.description ?? "",
-    location: event.location,
-    eventDate: event.eventDate,
-    startsAt: event.startsAt ?? "",
-    endsAt: event.endsAt ?? "",
+  const rows = await db
+    .select({
+      id: churchEvents.id,
+      title: churchEvents.title,
+      description: churchEvents.description,
+      location: churchEvents.location,
+      eventDate: churchEvents.eventDate,
+      startsAt: churchEvents.startsAt,
+      endsAt: churchEvents.endsAt,
+    })
+    .from(churchEvents)
+    .where(eq(churchEvents.churchId, church.id));
+
+  // Today is the visitor's own day, not the worker's: the worker runs in UTC, so
+  // a page read at 7 a.m. in Manila would otherwise call today's event past.
+  const { upcoming, past } = splitEvents(rows, todayIn(c.req.header("cf-timezone")));
+
+  const shape = (row: (typeof rows)[number]) => ({
+    id: row.id,
+    title: row.title,
+    description: row.description ?? "",
+    location: row.location,
+    eventDate: row.eventDate,
+    startsAt: row.startsAt ?? "",
+    endsAt: row.endsAt ?? "",
   });
 
   return c.json({
@@ -50,16 +76,17 @@ publicEventsApi.get("/:slug/events", async (c) => {
 });
 
 /**
- * The visitor's own calendar day.
+ * The visitor's own calendar day, as YYYY-MM-DD.
  *
- * The worker runs in UTC, so a youth page read at 7 a.m. in Manila would be
- * looking at yesterday and call an event past while it is still today. The
- * visitor's browser sends its timezone; this reads that date, and falls back to
- * UTC when it cannot.
+ * The browser sends its timezone; that date is read here. When it cannot be
+ * trusted — a missing or unknown zone — the UTC day is used instead, so the page
+ * never fails over a header.
  */
-function todayIsoFrom(timezone: string | undefined): string {
+function todayIn(timezone: string | undefined): string {
+  const fallback = new Date().toISOString().slice(0, 10);
+  const zone = (timezone ?? "").split(",")[0]?.trim();
+  if (!zone) return fallback;
   try {
-    const zone = (timezone ?? "").split(",")[0]?.trim() || "UTC";
     const parts = new Intl.DateTimeFormat("en-CA", {
       timeZone: zone,
       year: "numeric",
@@ -69,9 +96,9 @@ function todayIsoFrom(timezone: string | undefined): string {
     const year = parts.find((part) => part.type === "year")?.value;
     const month = parts.find((part) => part.type === "month")?.value;
     const day = parts.find((part) => part.type === "day")?.value;
-    if (!year || !month || !day) return new Date().toISOString().slice(0, 10);
+    if (!year || !month || !day) return fallback;
     return `${year}-${month}-${day}`;
   } catch {
-    return new Date().toISOString().slice(0, 10);
+    return fallback;
   }
 }
