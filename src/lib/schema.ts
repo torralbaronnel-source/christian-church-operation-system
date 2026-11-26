@@ -1837,6 +1837,33 @@ export const memberQrTokens = sqliteTable(
 
 export type MemberQrTokenRow = typeof memberQrTokens.$inferSelect;
 
+// Every scan of a permanent pass (identity architecture, phase 4).
+//
+// A scan asks the platform who a person is, so the trail records the outcome
+// and its reason — never the token, and never the person's details. A scan of
+// an invented code names no credential, which is why `credentialId` is nullable.
+export const qrScanLogs = sqliteTable(
+  "qr_scan_logs",
+  {
+    id: text("id").primaryKey(), // qsl_<random>
+    credentialId: text("credential_id").references(() => memberQrTokens.id, {
+      onDelete: "set null",
+    }),
+    churchId: text("church_id").references(() => churches.id, { onDelete: "cascade" }),
+    operation: text("operation").notNull().default("resolve"),
+    outcome: text("outcome").notNull(), // matched | unknown | revoked | not_a_member
+    reasonCode: text("reason_code"),
+    scannedAt: text("scanned_at").notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index("qr_scan_logs_church_idx").on(table.churchId, table.scannedAt),
+    index("qr_scan_logs_outcome_idx").on(table.outcome, table.scannedAt),
+  ],
+);
+
+export type QrScanLogRow = typeof qrScanLogs.$inferSelect;
+
 // Governance policies (governance architecture, phase 6).
 //
 // `churchId` empty means the row is the organization's own rule for every unit

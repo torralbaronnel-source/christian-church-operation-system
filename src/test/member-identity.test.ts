@@ -55,6 +55,7 @@ const TABLES: Array<[string, unknown]> = [
   ["church_members", schema.churchMembers],
   ["member_identities", schema.memberIdentities],
   ["member_qr_tokens", schema.memberQrTokens],
+  ["qr_scan_logs", schema.qrScanLogs],
 ];
 
 let client: Client;
@@ -282,6 +283,49 @@ describe("an identity is created once and kept", () => {
     expect(result.rows[0]?.["global_person_id"]).toBe("per_mem_grace_002");
     // The church's own number is untouched by the identity registry.
     expect(result.rows[0]?.["permanent_member_no"]).toBe("CCOS-2026-00002");
+  });
+});
+
+describe("the scan trail", () => {
+  // A scan is a sensitive act even when it records nothing, so each of the four
+  // answers is written down - with the outcome and its reason, never the token.
+  it("records every answer, and never the token", async () => {
+    const issued = await issueMemberQr("mem_grace_001");
+    await resolveMemberScan(issued!.payload, CHURCHES[0]!.id);
+
+    const rows = await client.execute({
+      sql: `SELECT outcome, reason_code FROM qr_scan_logs WHERE church_id = ? ORDER BY scanned_at`,
+      args: [CHURCHES[0]!.id],
+    });
+    expect(rows.rows.at(-1)?.["outcome"]).toBe("matched");
+
+    // Reading a pass at the church that does not hold them is recorded too.
+    await resolveMemberScan(issued!.payload, CHURCHES[1]!.id);
+    const refused = await client.execute({
+      sql: `SELECT outcome FROM qr_scan_logs WHERE church_id = ?`,
+      args: [CHURCHES[1]!.id],
+    });
+    expect(refused.rows.at(-1)?.["outcome"]).toBe("not_a_member");
+
+    // The token itself is never written. Only a hash is stored, and only on the
+    // credential row.
+    const leaked = await client.execute({
+      sql: `SELECT count(*) AS n FROM qr_scan_logs WHERE reason_code = ? OR outcome = ?`,
+      args: [issued!.token, issued!.token],
+    });
+    expect(Number(leaked.rows[0]?.["n"])).toBe(0);
+  });
+
+  it("records an invented code as unknown, naming no credential", async () => {
+    const invented = qrPayloadFor("z".repeat(32));
+    const scan = await resolveMemberScan(invented, CHURCHES[0]!.id);
+    expect(scan.kind).toBe("revoked");
+
+    const row = await client.execute({
+      sql: `SELECT credential_id, reason_code FROM qr_scan_logs ORDER BY scanned_at DESC LIMIT 1`,
+    });
+    expect(row.rows[0]?.["credential_id"]).toBeNull();
+    expect(row.rows[0]?.["reason_code"]).toBe("unknown_token");
   });
 });
 

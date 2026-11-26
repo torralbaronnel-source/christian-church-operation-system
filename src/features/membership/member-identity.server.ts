@@ -12,6 +12,7 @@ import {
   churchMembers,
   memberIdentities,
   memberQrTokens,
+  qrScanLogs,
   type MemberIdentityRow,
 } from "@/lib/schema";
 import { resolveTenant } from "@/lib/tenant.server";
@@ -205,6 +206,29 @@ export type ScanMatch = {
 
 export type ScanResult = ScanOutcome & { match?: ScanMatch };
 
+/** One failed line in the scan trail must never take a scan down with it. */
+async function noteScan(entry: {
+  churchId: string;
+  credentialId?: string | null;
+  outcome: string;
+  reasonCode?: string | null;
+}): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.insert(qrScanLogs).values({
+      id: `qsl_${randomToken().slice(0, 24)}`,
+      churchId: entry.churchId,
+      credentialId: entry.credentialId ?? null,
+      operation: "resolve",
+      outcome: entry.outcome,
+      reasonCode: entry.reasonCode ?? null,
+      scannedAt: new Date().toISOString(),
+    });
+  } catch {
+    // A scan that resolved correctly is not a failed scan.
+  }
+}
+
 /**
  * Resolve what a scanner read, inside the church that is scanning.
  *
@@ -235,6 +259,7 @@ export async function resolveMemberScan(
   const tokenHash = await digest(token);
   const [credential] = await db
     .select({
+      id: memberQrTokens.id,
       status: memberQrTokens.status,
       identityId: memberQrTokens.identityId,
     })
@@ -243,6 +268,12 @@ export async function resolveMemberScan(
     .limit(1);
 
   if (!credential || credential.status !== "active") {
+    await noteScan({
+      churchId: church.id,
+      credentialId: credential?.id ?? null,
+      outcome: "revoked",
+      reasonCode: credential ? "credential_not_active" : "unknown_token",
+    });
     return scanOutcome({
       tokenUsable: false,
       identityFound: false,
@@ -283,6 +314,12 @@ export async function resolveMemberScan(
     .limit(1);
 
   if (!roll) {
+    await noteScan({
+      churchId: church.id,
+      credentialId: credential.id,
+      outcome: "not_a_member",
+      reasonCode: "no_membership_here",
+    });
     return scanOutcome({
       tokenUsable: true,
       identityFound: true,
@@ -290,6 +327,8 @@ export async function resolveMemberScan(
       churchName,
     });
   }
+
+  await noteScan({ churchId: church.id, credentialId: credential.id, outcome: "matched" });
 
   return {
     kind: "matched",
