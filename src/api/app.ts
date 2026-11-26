@@ -128,10 +128,12 @@ apiApp.get("/turso-status", async (c) => {
 
 // No API route ever leaks an HTML crash page: the client always gets JSON,
 // so a failed call shows a readable message instead of a parse error.
-apiApp.onError((err, c) => {
+apiApp.onError(async (err, c) => {
   console.error("API error:", err);
-  // Fire and forget: a report must never delay or change the reply.
-  void reportError(err, { path: new URL(c.req.url).pathname, method: c.req.method });
+  // Awaited, not fire-and-forget: a Cloudflare worker's isolate is torn down when
+  // the reply goes out, so a report still in flight would be lost. The report is
+  // bounded by its own flush timeout, so the reply is never held for long.
+  await reportError(err, { path: new URL(c.req.url).pathname, method: c.req.method });
   return c.json({ error: err instanceof Error ? err.message : "Internal server error." }, 500);
 });
 apiApp.notFound((c) => c.json({ error: "Endpoint not found." }, 404));

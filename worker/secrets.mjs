@@ -13,6 +13,8 @@ const names = [
   "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "R2_ENDPOINT", "R2_PUBLIC_URL",
   "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ZONE_ID", "CLOUDFLARE_EDGE_TARGET",
   "PLATFORM_DOMAIN",
+  // Monitoring: without a DSN the SDK stays switched off and errors are only logged.
+  "SENTRY_DSN",
 ];
 const fallback = { URL_DATABASE: "TURSO_DATABASE_URL", TORSO_DATABASE_TOKEN: "TURSO_AUTH_TOKEN" };
 

@@ -10,9 +10,26 @@
 
 const DSN = () => (process.env["SENTRY_DSN"] ?? "").trim();
 
+/**
+ * A reporter installed by a host that brings its own SDK.
+ *
+ * The worker entry wraps every request in the Sentry Cloudflare SDK, which already
+ * knows the request's scope. When it has registered a reporter, this module hands
+ * the error to it; otherwise the envelope POST below is still the whole story, so
+ * the website bundle stays free of the SDK.
+ */
+type Reporter = (error: unknown, context: ErrorContext) => Promise<boolean>;
+
+let registered: Reporter | null = null;
+
+/** Called once by the worker entry. */
+export function registerSentryReporter(reporter: Reporter): void {
+  registered = reporter;
+}
+
 /** Whether an error would actually be reported somewhere. */
 export function monitoringConfigured(): boolean {
-  return DSN() !== "";
+  return registered !== null || DSN() !== "";
 }
 
 type ParsedDsn = { url: string; key: string; projectId: string };
@@ -38,6 +55,9 @@ export type ErrorContext = Record<string, string | number | boolean | undefined 
  * make the request that failed slower.
  */
 export async function reportError(error: unknown, context: ErrorContext = {}): Promise<boolean> {
+  // The SDK reporter is asked first and needs no DSN check of its own: with no
+  // DSN the SDK was never initialised, so it has nothing to send.
+  if (registered) return registered(error, context);
   const dsn = DSN();
   if (!dsn) return false;
   const parsed = parseDsn(dsn);

@@ -4,6 +4,7 @@ import { bindQueue } from "../src/lib/queue.server";
 import { runScheduled } from "../src/lib/scheduler.server";
 import { runWithRequest } from "@tanstack/react-start/server";
 import { handleQueue, type MessageBatch } from "./queue";
+import { instrumentWorker } from "./sentry";
 
 // Cloudflare Worker entry for `ccos-api`.
 //
@@ -86,7 +87,7 @@ async function fetchApp(
   return fetch(target, init);
 }
 
-export default {
+export default instrumentWorker({
   async fetch(request: Request, env: Record<string, unknown>, ctx: ExecutionContext) {
     const url = new URL(request.url);
 
@@ -189,4 +190,4 @@ export default {
       console.error("Scheduled run failed:", error);
     }
   },
-};
+});

@@ -12,7 +12,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "worker:build": "esbuild worker/api-entry.ts --bundle --format=esm --platform=node --target=es2022 --conditions=browser --alias:@libsql/client=@libsql/client/web --alias:@tanstack/react-start/server=./worker/runtime-shim.ts --external:node:* --outfile=worker/dist/api.js",
+    "worker:build": "node worker/build.mjs",
     "worker:deploy": "node worker/deploy.mjs"
   },
   "overrides": {
@@ -47,6 +47,7 @@
     "@radix-ui/react-toggle": "^1.1.10",
     "@radix-ui/react-toggle-group": "^1.1.11",
     "@radix-ui/react-tooltip": "^1.2.8",
+    "@sentry/cloudflare": "11.17.0",
     "@tailwindcss/vite": "^4.2.1",
     "@tanstack/react-query": "^5.101.1",
     "@tanstack/react-router": "1.170.41",
