@@ -1744,6 +1744,39 @@ export const jobRuns = sqliteTable(
   (table) => [index("job_runs_job_idx").on(table.job, table.startedAt)],
 );
 
+/**
+ * A member's second tie to a church.
+ *
+ * The member stays one row in `church_members`; this table says the same person
+ * also belongs to another church in the same organization, and what their role
+ * there is. Ending a tie keeps the row, so the history survives.
+ */
+export const memberAffiliations = sqliteTable(
+  "member_affiliations",
+  {
+    id: text("id").primaryKey(), // aff_<uuid>
+    memberId: text("member_id")
+      .notNull()
+      .references(() => churchMembers.id, { onDelete: "cascade" }),
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    // 'primary' | 'participating'
+    role: text("role").notNull().default("participating"),
+    status: text("status").notNull().default("active"), // active | ended
+    startedOn: text("started_on"),
+    endedOn: text("ended_on"),
+    notes: text("notes"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("member_affiliations_unique_idx").on(table.memberId, table.churchId, table.role),
+    index("member_affiliations_church_idx").on(table.churchId, table.status),
+    index("member_affiliations_member_idx").on(table.memberId, table.status),
+  ],
+);
+
+export type MemberAffiliationRow = typeof memberAffiliations.$inferSelect;
 export type NotificationJobRow = typeof notificationJobs.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;
 export type JobRunRow = typeof jobRuns.$inferSelect;

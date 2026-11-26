@@ -22,6 +22,7 @@ import { platformBrandingApi } from "./platform-branding.server";
 import { tenantApi } from "./tenant-lifecycle.server";
 import { platformRequestsApi, publicRequestsApi } from "./portal-requests.server";
 import { platformOrganizationApi } from "./organization.server";
+import { platformMembershipApi } from "./platform-membership.server";
 import { prayerApi, publicPrayerApi } from "./prayer.server";
 import { privacyApi } from "./privacy.server";
 import { platformHealthApi } from "./platform-health.server";
@@ -84,6 +85,8 @@ apiApp.route("/platform/tenants", tenantApi);
 apiApp.route("/platform/portal-requests", platformRequestsApi);
 // Region → District → Church and the relationships between churches.
 apiApp.route("/platform/organization", platformOrganizationApi);
+// The central membership registry: one person, several church affiliations.
+apiApp.route("/platform/membership", platformMembershipApi);
 // Service health for the console. Mounted before `/platform` so it is matched first.
 apiApp.route("/platform/health", platformHealthApi);
 apiApp.route("/docs", docsApi);
