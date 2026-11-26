@@ -13,8 +13,9 @@ import {
 import {
   ensureMemberIdentity,
   issueMemberQr,
-  revokeMemberQr,
   resolveMemberScan,
+  resolvePublicPass,
+  revokeMemberQr,
 } from "@/features/membership/member-identity.server";
 
 // The collision this file exists for: Church A, Church B and Church C may each
@@ -170,6 +171,38 @@ describe("a permanent pass resolves inside the scanning church", () => {
     const scan = await resolveMemberScan("CCOS-2026-00001", CHURCHES[0]!.id);
     expect(scan.kind).toBe("unknown");
     expect(scan.match).toBeUndefined();
+  });
+});
+
+describe("what the card holder sees", () => {
+  // The page a phone opens shows a name and the printed number. Not a phone
+  // number, not an address, and never the list of churches the person belongs to.
+  it("shows the name and the number, and nothing else", async () => {
+    const issued = await issueMemberQr("mem_grace_001");
+    const pass = await resolvePublicPass(issued!.payload);
+
+    expect(pass).toEqual({
+      status: "valid",
+      displayName: "Juan Dela Cruz",
+      memberNo: "CCOS-2026-00001",
+    });
+    // No contact detail and no church list can be read off the answer.
+    expect(Object.keys(pass).sort()).toEqual(["displayName", "memberNo", "status"]);
+  });
+
+  it("answers a withdrawn card and an invented one the same way", async () => {
+    const issued = await issueMemberQr("mem_grace_001");
+    await revokeMemberQr(issued!.tokenId, "Lost.");
+
+    const withdrawn = await resolvePublicPass(issued!.payload);
+    const invented = await resolvePublicPass(qrPayloadFor("y".repeat(32)));
+    expect(withdrawn.status).not.toBe("valid");
+    expect(invented.status).not.toBe("valid");
+  });
+
+  it("refuses a member number, which is not a credential", async () => {
+    const pass = await resolvePublicPass("CCOS-2026-00001");
+    expect(pass.status).toBe("unknown");
   });
 });
 

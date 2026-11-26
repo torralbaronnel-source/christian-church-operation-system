@@ -49,5 +49,9 @@ export function isPlatformLevelPath(pathname: string, onConsoleHost = false): bo
   // prefix, and so is the old /dev address that now only forwards there.
   if (path === "/dev" || path.startsWith("/dev/")) return true;
   if (path === "/console" || path.startsWith("/console/")) return true;
+  // A permanent member pass opens a page of its own: the person holding the card
+  // has no account, so dropping them into a church's sidebar would ask them to
+  // sign in to see the card in their hand.
+  if (path === "/q" || path.startsWith("/q/")) return true;
   return PLATFORM_LEVEL_PATHS.includes(path);
 }

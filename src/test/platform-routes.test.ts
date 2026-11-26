@@ -44,6 +44,15 @@ describe("isPlatformLevelPath", () => {
     expect(isPlatformLevelPath("/members", false)).toBe(false);
   });
 
+  it("gives a permanent member pass its own frame", () => {
+    // The holder of the card has no account, so the church sidebar must not ask
+    // them to sign in before they can see the card in their hand.
+    expect(isPlatformLevelPath("/q")).toBe(true);
+    expect(isPlatformLevelPath("/q/abc123")).toBe(true);
+    // A church page whose name merely begins with q keeps its sidebar.
+    expect(isPlatformLevelPath("/quotations")).toBe(false);
+  });
+
   it("leaves every church page inside the church shell", () => {
     for (const path of [
       "/",

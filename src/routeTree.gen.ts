@@ -31,6 +31,7 @@ import { Route as SupportRouteImport } from './routes/support'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as UsersRolesRouteImport } from './routes/users-roles'
 import { Route as MinistriesMinistryIdRouteImport } from './routes/ministries_.$ministryId'
+import { Route as QTokenRouteImport } from './routes/q.$token'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -142,6 +143,11 @@ const MinistriesMinistryIdRoute = MinistriesMinistryIdRouteImport.update({
   path: '/ministries/$ministryId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const QTokenRoute = QTokenRouteImport.update({
+  id: '/q/$token',
+  path: '/q/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -166,6 +172,7 @@ export interface FileRoutesByFullPath {
   '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
   '/ministries/$ministryId': typeof MinistriesMinistryIdRoute
+  '/q/$token': typeof QTokenRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -190,6 +197,7 @@ export interface FileRoutesByTo {
   '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
   '/ministries/$ministryId': typeof MinistriesMinistryIdRoute
+  '/q/$token': typeof QTokenRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -215,6 +223,7 @@ export interface FileRoutesById {
   '/terms': typeof TermsRoute
   '/users-roles': typeof UsersRolesRoute
   '/ministries_/$ministryId': typeof MinistriesMinistryIdRoute
+  '/q/$token': typeof QTokenRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -241,6 +250,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/users-roles'
     | '/ministries/$ministryId'
+    | '/q/$token'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -265,6 +275,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/users-roles'
     | '/ministries/$ministryId'
+    | '/q/$token'
   id:
     | '__root__'
     | '/'
@@ -289,6 +300,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/users-roles'
     | '/ministries_/$ministryId'
+    | '/q/$token'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -314,6 +326,7 @@ export interface RootRouteChildren {
   TermsRoute: typeof TermsRoute
   UsersRolesRoute: typeof UsersRolesRoute
   MinistriesMinistryIdRoute: typeof MinistriesMinistryIdRoute
+  QTokenRoute: typeof QTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -472,6 +485,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MinistriesMinistryIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/q/$token': {
+      id: '/q/$token'
+      path: '/q/$token'
+      fullPath: '/q/$token'
+      preLoaderRoute: typeof QTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -498,6 +518,7 @@ const rootRouteChildren: RootRouteChildren = {
   TermsRoute: TermsRoute,
   UsersRolesRoute: UsersRolesRoute,
   MinistriesMinistryIdRoute: MinistriesMinistryIdRoute,
+  QTokenRoute: QTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

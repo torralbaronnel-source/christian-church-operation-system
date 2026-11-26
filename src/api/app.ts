@@ -25,6 +25,7 @@ import { platformOrganizationApi } from "./organization.server";
 import { platformMembershipApi } from "./platform-membership.server";
 import { prayerApi, publicPrayerApi } from "./prayer.server";
 import { publicEventsApi } from "./public-events.server";
+import { publicPassApi } from "./public-pass.server";
 import { privacyApi } from "./privacy.server";
 import { platformHealthApi } from "./platform-health.server";
 import { docsApi } from "./docs.server";
@@ -70,6 +71,10 @@ apiApp.route("/public/churches", publicPrayerApi);
 // never who attended. Mounted before the prayer routes' siblings so the two
 // public lists stay separately mounted.
 apiApp.route("/public/churches", publicEventsApi);
+// What a permanent pass opens: a public page that says whose pass it is, and
+// nothing more. It is here rather than under `/membership` because the person
+// holding the card has no account, and it reveals no contact details.
+apiApp.route("/public/pass", publicPassApi);
 apiApp.route("/membership", membershipApi);
 apiApp.route("/households", householdsApi);
 apiApp.route("/people", peopleApi);

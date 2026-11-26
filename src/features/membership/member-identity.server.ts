@@ -342,5 +342,57 @@ export async function resolveMemberScan(
   };
 }
 
+export type PublicPassResult =
+  | { status: "valid"; displayName: string; memberNo: string }
+  | { status: "revoked" | "unknown" };
+
+/**
+ * What the holder of a card sees when they open it.
+ *
+ * A name and the number printed on the card, and nothing else: no phone, no
+ * email, no address, and deliberately not which churches the person belongs to.
+ * The card is an identifier, so a copied link reveals no more than the card in
+ * somebody's hand already does.
+ */
+export async function resolvePublicPass(raw: string): Promise<PublicPassResult> {
+  const token = tokenFromScan(raw);
+  if (!token) return { status: "unknown" };
+
+  const db = await getDb();
+  const tokenHash = await digest(token);
+  const [credential] = await db
+    .select({ status: memberQrTokens.status, identityId: memberQrTokens.identityId })
+    .from(memberQrTokens)
+    .where(eq(memberQrTokens.tokenHash, tokenHash))
+    .limit(1);
+  if (!credential) return { status: "unknown" };
+  if (credential.status !== "active") return { status: "revoked" };
+
+  const identity = await loadIdentity(credential.identityId);
+  if (!identity || identity.status === "erased") return { status: "unknown" };
+
+  // The name comes from the roster that holds this identity. Any one will do:
+  // it is the same human being, and the card shows a name, not a directory.
+  const [roll] = await db
+    .select({
+      memberNo: churchMembers.permanentMemberNo,
+      title: churchMembers.title,
+      firstName: churchMembers.firstName,
+      lastName: churchMembers.lastName,
+    })
+    .from(churchMembers)
+    .where(eq(churchMembers.globalPersonId, identity.id))
+    .limit(1);
+  if (!roll) return { status: "unknown" };
+
+  return {
+    status: "valid",
+    displayName: [roll.title, roll.firstName, roll.lastName]
+      .filter((part) => part && part.trim())
+      .join(" "),
+    memberNo: roll.memberNo,
+  };
+}
+
 /** The path a QR opens, for the page that reads a permanent identity. */
 export const memberQrPath = qrPathPrefix;
