@@ -17,6 +17,10 @@ import {
   resolvePublicPass,
   revokeMemberQr,
 } from "@/features/membership/member-identity.server";
+import {
+  linkIdentities,
+  undoIdentityLink,
+} from "@/features/membership/identity-directory.server";
 
 // The collision this file exists for: Church A, Church B and Church C may each
 // hand "CCOS-2026-00001" to a different person. Before the identity registry,
@@ -38,6 +42,9 @@ const { CHURCHES } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/db.server", () => ({ getDb: vi.fn() }));
+// The link records an audit entry, and the audit helper reaches the signed-in
+// staff session only to name the actor. This file names the actor itself.
+vi.mock("@/features/audit-log/audit.server", () => ({ writeAudit: vi.fn(async () => {}) }));
 // The real tenant module reaches the session stack only to answer "who is
 // signed in", and this file answers that itself. The request-access helpers it
 // pulls in are stubbed here so nothing from TanStack Start is loaded at all.
@@ -57,6 +64,7 @@ const TABLES: Array<[string, unknown]> = [
   ["member_identities", schema.memberIdentities],
   ["member_qr_tokens", schema.memberQrTokens],
   ["qr_scan_logs", schema.qrScanLogs],
+  ["identity_link_requests", schema.identityLinkRequests],
 ];
 
 let client: Client;
@@ -103,6 +111,89 @@ async function seed() {
   await insert(`INSERT INTO member_identities (id, status) VALUES (?, ?)`, ["per_mem_grace_001", "active"]);
   await insert(`INSERT INTO member_identities (id, status) VALUES (?, ?)`, ["per_mem_hope_001", "active"]);
 }
+
+/** A second person on Grace's own roll, added only by the linking test. */
+async function addSecondGraceMember() {
+  await insert(
+    `INSERT INTO church_members (id, church_id, permanent_member_no, global_person_id,
+       first_name, last_name, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ["mem_grace_002", CHURCHES[0]!.id, "CCOS-2026-00002", "per_mem_grace_002", "Maria", "Reyes", "active"],
+  );
+  await insert(`INSERT INTO member_identities (id, status) VALUES (?, ?)`, ["per_mem_grace_002", "active"]);
+}
+
+describe("a card holder who belongs to two churches", () => {
+  // The whole reason the registry exists: the same human being on two rolls, two
+  // churches' own numbers, one card. Linking must add a fact, not rewrite one.
+  it("joins two identities without moving a membership or a number", async () => {
+    const numbersBefore = (
+      await client.execute(`SELECT permanent_member_no FROM church_members ORDER BY id`)
+    ).rows.map((row) => row["permanent_member_no"]);
+
+    const verdict = await linkIdentities({
+      sourceId: "per_mem_hope_001",
+      targetId: "per_mem_grace_001",
+      reason: "Same person, confirmed by the office.",
+      actor: "owner@coss.life",
+    });
+    expect(verdict.ok).toBe(true);
+
+    const numbersAfter = (
+      await client.execute(`SELECT permanent_member_no FROM church_members ORDER BY id`)
+    ).rows.map((row) => row["permanent_member_no"]);
+    expect(numbersAfter).toEqual(numbersBefore);
+
+    // The losing identity keeps its row and points at the survivor.
+    const [linked] = (
+      await client.execute(
+        `SELECT status, merged_into_id FROM member_identities WHERE id = 'per_mem_hope_001'`,
+      )
+    ).rows;
+    expect(linked?.["status"]).toBe("merged");
+    expect(linked?.["merged_into_id"]).toBe("per_mem_grace_001");
+
+    const links = await client.execute(`SELECT linked_by, status FROM identity_link_requests`);
+    expect(links.rows).toHaveLength(1);
+    expect(links.rows[0]?.["linked_by"]).toBe("owner@coss.life");
+  });
+
+  it("refuses to join two identities that sit in one church", async () => {
+    await addSecondGraceMember();
+    const result = await linkIdentities({
+      sourceId: "per_mem_grace_001",
+      targetId: "per_mem_grace_002",
+      reason: "",
+      actor: "owner@coss.life",
+    });
+    expect(result.ok).toBe(false);
+    // Rows in one church are not proof of one person, and joining them would
+    // make a scan ambiguous again.
+  });
+
+  it("undoes a link and leaves both people standing", async () => {
+    await linkIdentities({
+      sourceId: "per_mem_hope_001",
+      targetId: "per_mem_grace_001",
+      reason: "Same person.",
+      actor: "owner@coss.life",
+    });
+    const undone = await undoIdentityLink("per_mem_hope_001", "owner@coss.life");
+    expect(undone.ok).toBe(true);
+
+    const [row] = (
+      await client.execute(
+        `SELECT status, merged_into_id FROM member_identities WHERE id = 'per_mem_hope_001'`,
+      )
+    ).rows;
+    expect(row?.["merged_into_id"]).toBeNull();
+    expect(row?.["status"]).toBe("active");
+
+    // The record of the attempt survives, so an office can see what was decided.
+    const links = await client.execute(`SELECT status FROM identity_link_requests`);
+    expect(links.rows[0]?.["status"]).toBe("undone");
+  });
+});
 
 beforeEach(async () => {
   client = createClient({ url: ":memory:" });
