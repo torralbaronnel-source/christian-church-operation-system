@@ -1864,6 +1864,36 @@ export const qrScanLogs = sqliteTable(
 
 export type QrScanLogRow = typeof qrScanLogs.$inferSelect;
 
+// Verified identity links (identity architecture, phase 5).
+//
+// Two churches can each register the same human being, and neither may see the
+// other's roll. When the office is satisfied they are one person, the losing
+// identity keeps its row and points at the survivor - so an old card, a scan log
+// and a past export all still resolve instead of becoming dangling text.
+// Acceptance is recorded here, with who decided it.
+export const identityLinkRequests = sqliteTable(
+  "identity_link_requests",
+  {
+    id: text("id").primaryKey(), // lnk_<random>
+    sourceIdentityId: text("source_identity_id")
+      .notNull()
+      .references(() => memberIdentities.id, { onDelete: "cascade" }),
+    targetIdentityId: text("target_identity_id")
+      .notNull()
+      .references(() => memberIdentities.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("approved"), // approved | undone
+    reason: text("reason"),
+    linkedBy: text("linked_by"),
+    decidedAt: text("decided_at"),
+    ...timestamps,
+  },
+  (table) => [
+    index("identity_link_requests_pair_idx").on(table.sourceIdentityId, table.targetIdentityId),
+  ],
+);
+
+export type IdentityLinkRequestRow = typeof identityLinkRequests.$inferSelect;
+
 // Governance policies (governance architecture, phase 6).
 //
 // `churchId` empty means the row is the organization's own rule for every unit

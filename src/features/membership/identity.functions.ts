@@ -22,3 +22,17 @@ export const identityDetailFn = (input: { data: { identityId: string } }) =>
     method: "POST",
     body: input.data,
   });
+
+export const linkIdentitiesFn = (input: {
+  data: { sourceId: string; targetId: string; reason: string };
+}) =>
+  apiRequest<{ ok: boolean; reason?: string }>("/api/platform/identities/link", {
+    method: "POST",
+    body: input.data,
+  });
+
+export const unlinkIdentityFn = (input: { data: { sourceId: string } }) =>
+  apiRequest<{ ok: boolean; reason?: string }>("/api/platform/identities/unlink", {
+    method: "POST",
+    body: input.data,
+  });

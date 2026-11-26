@@ -33,6 +33,36 @@ platformIdentitiesApi.post("/detail", async (c) => {
   return c.json(detail);
 });
 
+// Joining two identities that are one person, and undoing it. A write, so it
+// needs write access, and the actor's own name is recorded rather than the JSON.
+platformIdentitiesApi.post("/link", async (c) => {
+  const staff = await requireDevAccess("write");
+  const body = ((await readBody(c)) ?? {}) as {
+    sourceId?: string;
+    targetId?: string;
+    reason?: string;
+  };
+  if (!body.sourceId?.trim() || !body.targetId?.trim())
+    return c.json({ error: "Choose both people." }, 400);
+  const { linkIdentities } = await import("@/features/membership/identity-directory.server");
+  const result = await linkIdentities({
+    sourceId: body.sourceId.trim(),
+    targetId: body.targetId.trim(),
+    reason: (body.reason ?? "").trim(),
+    actor: `${staff.fullName} (${staff.id})`,
+  });
+  return c.json(result, result.ok ? 200 : 409);
+});
+
+platformIdentitiesApi.post("/unlink", async (c) => {
+  const staff = await requireDevAccess("write");
+  const { sourceId } = ((await readBody(c)) ?? {}) as { sourceId?: string };
+  if (!sourceId?.trim()) return c.json({ error: "Choose a person." }, 400);
+  const { undoIdentityLink } = await import("@/features/membership/identity-directory.server");
+  const result = await undoIdentityLink(sourceId.trim(), `${staff.fullName} (${staff.id})`);
+  return c.json(result, result.ok ? 200 : 409);
+});
+
 platformIdentitiesApi.onError((error, c) => {
   const message = messageFor(error);
   return c.json({ error: message }, refusalStatus(message));

@@ -88,3 +88,55 @@ export type IdentityRow = {
   status: string;
   livePass: boolean;
 };
+
+/* ── Rolling two identities into one ──────────────────────────────────────── */
+
+/**
+ * May these two identities be called one person?
+ *
+ * Pure on purpose: the caller has already looked both up, this decides whether
+ * the link is allowed and what the office should be told. Deliberately strict,
+ * because a wrong link silently hands one church's member another church's
+ * history, and that is the mistake nobody notices until it matters.
+ */
+export function linkVerdict(input: {
+  sourceId: string;
+  targetId: string;
+  sourceChurches: string[];
+  targetChurches: string[];
+  sourceAlreadyLinked: boolean;
+}): { ok: true } | { ok: false; reason: string } {
+  const source = input.sourceId.trim();
+  const target = input.targetId.trim();
+  if (!source || !target) return { ok: false, reason: "Choose both people." };
+
+  // A person rolled into themselves is not a merge, it is a bug.
+  if (source === target) {
+    return { ok: false, reason: "Those are the same person. Nothing to join." };
+  }
+  if (input.sourceAlreadyLinked) {
+    return {
+      ok: false,
+      reason: "That person has already been joined to another identity. Undo that link first.",
+    };
+  }
+
+  // The same human being cannot be twice on one church's roll: that would put
+  // two rows in front of the same church and make a scan ambiguous again.
+  const shared = input.sourceChurches.filter((church) =>
+    input.targetChurches.includes(church),
+  );
+  if (shared.length > 0) {
+    return {
+      ok: false,
+      reason: `Both identities already belong to ${shared[0]}. Two rows for one person in one church is never right.`,
+    };
+  }
+
+  return { ok: true };
+}
+
+/** How the sheet describes a person who was joined to another. */
+export function linkedIntoLabel(mergedIntoId: string): string {
+  return `Joined to ${mergedIntoId}`;
+}

@@ -3,7 +3,9 @@ import { Button } from "@/components/ui/button";
 import type { IdentityRow } from "./identity-directory";
 import {
   identityDetailFn,
+  linkIdentitiesFn,
   listIdentitiesFn,
+  unlinkIdentityFn,
   type IdentityDetailResult,
 } from "./identity.functions";
 
@@ -34,6 +36,52 @@ export function IdentityRegistrySection() {
   const [filter, setFilter] = useState<string>("all");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
+  const [joinTarget, setJoinTarget] = useState("");
+  const [notice, setNotice] = useState("");
+
+  /** Join the open person to the identity the office typed in. */
+  const join = async () => {
+    if (!detail) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const result = await linkIdentitiesFn({
+        data: {
+          sourceId: detail.identityId,
+          targetId: joinTarget.trim(),
+          reason: "Joined from the identity registry.",
+        },
+      });
+      setNotice(
+        result.ok
+          ? "Joined. This identity now points at the one that survives."
+          : (result.reason ?? "That link was refused."),
+      );
+      if (result.ok) {
+        await load(query, filter);
+        setJoinTarget("");
+      }
+    } catch (failure) {
+      setNotice(failure instanceof Error ? failure.message : "That link was refused.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unjoin = async () => {
+    if (!detail) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const result = await unlinkIdentityFn({ data: { sourceId: detail.identityId } });
+      setNotice(result.ok ? "Link undone. That person stands on their own again." : (result.reason ?? "There was no link to undo."));
+      if (result.ok) await load(query, filter);
+    } catch (failure) {
+      setNotice(failure instanceof Error ? failure.message : "There was no link to undo.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const load = async (nextQuery = query, nextFilter = filter) => {
     setBusy(true);
@@ -177,8 +225,37 @@ export function IdentityRegistrySection() {
             Each church here keeps its own number and its own records. Sharing an identity never
             shares a membership, a contact detail or a pastoral note.
           </p>
+
+          <div className="mt-4 border-t border-[#EEF0F6] pt-3">
+            <h3 className="text-sm font-semibold text-[#172B4D]">Join to another identity</h3>
+            <p className="mt-1 text-xs text-[#5B6474]">
+              Use this only when you are certain these two records are one person. The identity you
+              enter is kept as a pointer — nothing is deleted, and the link can be undone.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <input
+                value={joinTarget}
+                onChange={(event) => setJoinTarget(event.target.value)}
+                placeholder="Identity to join them to, e.g. per_mem_yesteam_003"
+                className="min-w-0 flex-1 rounded-lg border border-[#E3E6EF] px-3 py-2 font-mono text-xs"
+              />
+              <Button
+                variant="outline"
+                disabled={busy || !joinTarget.trim()}
+                onClick={() => void join()}
+              >
+                Join
+              </Button>
+              <Button variant="outline" disabled={busy} onClick={() => void unjoin()}>
+                Undo link
+              </Button>
+            </div>
+            {notice ? <p className="mt-2 text-xs text-[#5B6474]">{notice}</p> : null}
+          </div>
         </section>
       ) : null}
+
+
     </div>
   );
 }
