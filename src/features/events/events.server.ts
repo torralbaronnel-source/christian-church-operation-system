@@ -1,9 +1,10 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lt } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churchEvents, eventCheckins } from "@/lib/schema";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
-import { attendanceDeniedMessage,
+import { archiveAfterDays,
+  attendanceDeniedMessage,
   attendanceMethodLabels,
   canCreateEvent,
   canMarkAttendance,
@@ -16,6 +17,7 @@ import { attendanceDeniedMessage,
   parseMemberScan,
   roleLabel,
   scheduleDeniedMessage,
+  shiftDays,
   type AttendanceMethod,
   type AttendanceSnapshot,
   type CheckinInput,
@@ -81,6 +83,9 @@ function toEvent(row: EventRow, checkinCount: number): EventRecord {
     endsAt: row.endsAt ?? undefined,
     ministry: row.ministry ?? undefined,
     capacity: row.capacity ?? undefined,
+    coverImageUrl: row.coverImageUrl ?? undefined,
+    body: row.body ?? undefined,
+    archivedAt: row.archivedAt ?? undefined,
     status: row.status === "completed" ? "completed" : "open",
     checkinCount,
     createdAt: row.createdAt,
@@ -109,11 +114,15 @@ export async function loadEvents(churchId?: string | null): Promise<EventsSnapsh
   const church = await resolveChurch(churchId);
   if (!church) return { churchId: undefined, events: [] };
 
+  // No sweep here on purpose. The schedule shows what is not yet retired, and
+  // the retiring itself belongs to the nightly pass — a page load that issued an
+  // UPDATE every time would be exactly the unnecessary write this rule exists to
+  // remove. A retired event is hidden, never deleted, so attendance stays audited.
   const db = await getDb();
   const rows = await db
     .select()
     .from(churchEvents)
-    .where(eq(churchEvents.churchId, church.id))
+    .where(and(eq(churchEvents.churchId, church.id), isNull(churchEvents.archivedAt)))
     .orderBy(asc(churchEvents.eventDate), asc(churchEvents.startsAt));
 
   const checkins = await db
@@ -162,6 +171,8 @@ export async function createEvent(input: EventInput): Promise<EventsResult<Event
       endsAt: input.endsAt || null,
       ministry: input.ministry?.trim() || null,
       capacity: input.capacity && input.capacity > 0 ? input.capacity : null,
+      coverImageUrl: input.coverImageUrl?.trim() || null,
+      body: input.body?.trim() || null,
       createdByRole: input.createdByRole,
       status: "open",
     });
@@ -224,6 +235,8 @@ export async function updateEvent(
     if (changes.endsAt !== undefined) set.endsAt = changes.endsAt || null;
     if (changes.ministry !== undefined) set.ministry = changes.ministry.trim() || null;
     if (changes.capacity !== undefined) set.capacity = changes.capacity && changes.capacity > 0 ? changes.capacity : null;
+    if (changes.coverImageUrl !== undefined) set.coverImageUrl = changes.coverImageUrl.trim() || null;
+    if (changes.body !== undefined) set.body = changes.body.trim() || null;
 
     if (Object.keys(set).length === 0) {
       const count = await checkinCountOf(id);
@@ -268,6 +281,43 @@ async function checkinCountOf(eventId: string): Promise<number> {
     .from(eventCheckins)
     .where(eq(eventCheckins.eventId, eventId));
   return rows.length;
+}
+
+/**
+ * Retire the events whose day is more than a month behind us.
+ *
+ * The schedule only needs what is still worth planning for. Marking is chosen
+ * over deleting on purpose: the check-ins recorded against an event are evidence
+ * a church may need later, and a row that vanishes takes its present list with
+ * it. The sweep is idempotent — it only touches rows with no archive stamp — so
+ * running it nightly matches nothing on the usual night.
+ *
+ * Called with no church id, it sweeps every church at once, which is what the
+ * nightly job does so a schedule nobody opens is still kept short.
+ */
+export async function archiveOldEvents(
+  churchId?: string | null,
+  today: string = localDateIso(),
+): Promise<number> {
+  try {
+    const cutoff = shiftDays(today, -archiveAfterDays);
+    const db = await getDb();
+    const rows = await db
+      .update(churchEvents)
+      .set({ archivedAt: new Date().toISOString() })
+      .where(
+        and(
+          ...(churchId ? [eq(churchEvents.churchId, churchId)] : []),
+          isNull(churchEvents.archivedAt),
+          lt(churchEvents.eventDate, cutoff),
+        ),
+      )
+      .returning({ id: churchEvents.id });
+    return rows.length;
+  } catch {
+    // A sweep that fails must never stop the schedule from opening.
+    return 0;
+  }
 }
 
 /** One event plus its present list, newest check-in first. */

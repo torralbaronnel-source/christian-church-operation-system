@@ -80,7 +80,13 @@ async function cleanup(): Promise<string> {
     .delete(notificationJobs)
     .where(and(eq(notificationJobs.status, "sent"), lt(notificationJobs.sentAt, ninetyDaysAgo)));
 
-  return `${churchSessions.rowsAffected ?? 0} expired church session(s), ${platformSessions.rowsAffected ?? 0} platform session(s), ${oldJobs.rowsAffected ?? 0} old message(s) cleared.`;
+  // A month after its own day an event leaves the schedule. Done here as well as
+  // on load, so a church that never opens the events page is still kept short.
+  // The rows are retired, never deleted: their attendance is evidence.
+  const { archiveOldEvents } = await import("@/features/events/events.server");
+  const archived = await archiveOldEvents();
+
+  return `${churchSessions.rowsAffected ?? 0} expired church session(s), ${platformSessions.rowsAffected ?? 0} platform session(s), ${oldJobs.rowsAffected ?? 0} old message(s) cleared, ${archived} event(s) archived.`;
 }
 
 /** Tell the pastors about services and events in three days. */

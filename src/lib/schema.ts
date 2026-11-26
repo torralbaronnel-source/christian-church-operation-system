@@ -240,11 +240,26 @@ export const churchEvents = sqliteTable(
     createdByRole: text("created_by_role").notNull().default("church-admin"),
     /** open (check-in allowed until the date passes) | completed */
     status: text("status").notNull().default("open"),
+    /**
+     * The picture printed on the public calendar, stored in R2 under the
+     * church's own folder. Null means the page draws a plain card instead, so
+     * an event scheduled before photos existed still renders.
+     */
+    coverImageUrl: text("cover_image_url"),
+    /** The long story told on the landing page. `description` is the one-liner. */
+    body: text("body"),
+    /**
+     * When the schedule stopped showing this event. Never deleted: the check-ins
+     * recorded against it are evidence, and a church looking back a year should
+     * still find its own history.
+     */
+    archivedAt: text("archived_at"),
     ...timestamps,
   },
   (table) => [
     index("church_events_church_date_idx").on(table.churchId, table.eventDate),
     index("church_events_church_status_idx").on(table.churchId, table.status),
+    index("church_events_church_archived_idx").on(table.churchId, table.archivedAt),
   ],
 );
 

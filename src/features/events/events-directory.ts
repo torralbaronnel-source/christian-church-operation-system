@@ -30,6 +30,12 @@ export type EventRecord = {
   capacity?: number | undefined;
   status: "open" | "completed";
   checkinCount: number;
+  /** A stored picture of the event, printed at the top of its card. */
+  coverImageUrl?: string | undefined;
+  /** The long story shown on the public calendar. */
+  body?: string | undefined;
+  /** Set once the event has retired from the schedule. */
+  archivedAt?: string | undefined;
   createdAt?: string | undefined;
 };
 
@@ -55,6 +61,10 @@ export type EventInput = {
   endsAt?: string | undefined;
   ministry?: string | undefined;
   capacity?: number | null | undefined;
+  /** A picture already uploaded to the church's storage, or blank. */
+  coverImageUrl?: string | undefined;
+  /** The long story for the landing page; `description` is the one-liner. */
+  body?: string | undefined;
   createdByRole: string;
 };
 
@@ -85,6 +95,8 @@ export type EventChange = {
   endsAt?: string | undefined;
   ministry?: string | undefined;
   capacity?: number | null;
+  coverImageUrl?: string | undefined;
+  body?: string | undefined;
 };
 
 export function formatEventId(slug: string, seq: number): string {
@@ -270,9 +282,43 @@ export function formatCheckinTime(iso: string): string {
   return date.toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit" });
 }
 
+/** Move a YYYY-MM-DD date by a number of whole days. */
+export function shiftDays(iso: string, days: number): string {
+  const date = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return iso;
+  date.setDate(date.getDate() + days);
+  return localDateIso(date);
+}
+
 /** Days until the event; negative means it is already past. */
 export function daysUntil(eventDate: string, today: string = localDateIso()): number {
   const one = new Date(`${eventDate}T00:00:00`).getTime();
   const other = new Date(`${today}T00:00:00`).getTime();
   return Math.round((one - other) / 86_400_000);
 }
+
+/**
+ * How long an event stays on the schedule after its own day.
+ *
+ * Thirty days, on the church's own clock: a Sunday service that happened last
+ * month stops cluttering the list, and its row is retired rather than rewritten
+ * — the attendance recorded against it is evidence and is never deleted.
+ */
+export const archiveAfterDays = 30;
+
+/**
+ * Whether an event has earned its place in the archive.
+ *
+ * Compared on calendar days, not hours, so an event on the 1st is archived on
+ * the 31st whatever time of day the sweep happens to run.
+ */
+export function archivedAfter(
+  event: Pick<EventRecord, "eventDate">,
+  today: string = localDateIso(),
+): boolean {
+  return daysUntil(event.eventDate, today) < -archiveAfterDays;
+}
+
+/** The sentence the calendar shows about retired events. */
+export const archiveNotice =
+  "Events older than 30 days leave the schedule. Their attendance stays on record.";

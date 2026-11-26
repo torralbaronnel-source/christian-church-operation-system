@@ -8,6 +8,7 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 import {
   churchRefSchema,
   eventCheckinInputSchema,
+  eventCoverUploadInputSchema,
   eventCreateInputSchema,
   eventUpdateInputSchema,
 } from "@/schemas/events.schema";
@@ -45,6 +46,8 @@ eventsApi.post("/create", async (c) => {
       churchId: access.churchId,
       title: data.title,
       description: data.description,
+      body: data.body,
+      coverImageUrl: data.coverImageUrl,
       location: data.location,
       eventDate: data.eventDate,
       startsAt: data.startsAt || undefined,
@@ -114,6 +117,34 @@ eventsApi.post("/checkin", async (c) => {
 eventsApi.post("/undo-checkin", (c) =>
   c.json({ ok: false, error: "Recorded attendance cannot be removed." }),
 );
+
+// A church uploads the picture printed on an event's card.
+//
+// The bytes go into the church's own folder in the bucket, and the caller gets
+// back the address to save on the event. The key carries the church id, so one
+// church's photo can never land on another's card.
+eventsApi.post("/cover", async (c) => {
+  const data = eventCoverUploadInputSchema.parse(await readBody(c));
+  const access = await requirePortalAccess(data.churchId, "events", "write");
+  const { churchObjectKey, uploadProblem } = await import("@/lib/storage-rules");
+  const { putObject, publicObjectUrl } = await import("@/lib/storage.server");
+
+  const bytes = Uint8Array.from(atob(data.dataBase64), (char) => char.charCodeAt(0));
+  const problem = uploadProblem({
+    category: "events",
+    contentType: data.contentType,
+    byteLength: bytes.length,
+  });
+  if (problem) return c.json({ error: problem }, 400);
+
+  const key = churchObjectKey({
+    churchId: access.churchId,
+    category: "events",
+    fileName: data.fileName,
+  });
+  await putObject(key, bytes, data.contentType);
+  return c.json({ ok: true, url: publicObjectUrl(key), key });
+});
 
 eventsApi.onError((error, c) => {
   const message = messageFor(error);

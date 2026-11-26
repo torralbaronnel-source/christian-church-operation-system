@@ -529,6 +529,26 @@
   color: var(--yt-ink);
 }
 
+/* The church's own write-up under the title. Clamped on the card so one long
+   story cannot make the calendar uneven; the whole text stays in the page for
+   anyone who wants to read it. */
+.yt-event-story {
+  margin-top: 0.6rem;
+  display: grid;
+  gap: 0.45rem;
+  color: var(--yt-ink-soft);
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+
+.yt-event-story p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+
 .yt-event-detail {
   margin-top: 0.35rem;
   font-size: 0.9rem;

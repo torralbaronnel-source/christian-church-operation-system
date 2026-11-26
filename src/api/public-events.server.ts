@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churches, churchEvents } from "@/lib/schema";
 import { splitEvents } from "@/features/yesteam/yesteam-directory";
@@ -8,8 +8,9 @@ import { splitEvents } from "@/features/yesteam/yesteam-directory";
 //
 // This is the public side of the church calendar: a visitor on the youth page
 // has no account, so the route reads the church by its address and returns only
-// the fields the page already draws — title, date, time, place, description. It
-// never returns who checked in, how many did, or any other record of the church.
+// the fields the page already draws — title, date, time, place, the picture, the
+// story and the one-line description. It never returns who checked in, how many
+// did, or any other record of the church.
 //
 // The portal's own `loadEvents()` cannot be used here: it resolves the tenant
 // through the signed-in session, so a stranger calling it is told to sign in. This
@@ -45,13 +46,17 @@ publicEventsApi.get("/:slug/events", async (c) => {
       id: churchEvents.id,
       title: churchEvents.title,
       description: churchEvents.description,
+      body: churchEvents.body,
+      coverImageUrl: churchEvents.coverImageUrl,
       location: churchEvents.location,
       eventDate: churchEvents.eventDate,
       startsAt: churchEvents.startsAt,
       endsAt: churchEvents.endsAt,
     })
     .from(churchEvents)
-    .where(eq(churchEvents.churchId, church.id));
+    // A retired event is off the public calendar but still in the church's own
+    // records, with its attendance intact.
+    .where(and(eq(churchEvents.churchId, church.id), isNull(churchEvents.archivedAt)));
 
   // Today is the visitor's own day, not the worker's: the worker runs in UTC, so
   // a page read at 7 a.m. in Manila would otherwise call today's event past.
@@ -61,6 +66,8 @@ publicEventsApi.get("/:slug/events", async (c) => {
     id: row.id,
     title: row.title,
     description: row.description ?? "",
+    body: row.body ?? "",
+    coverImageUrl: row.coverImageUrl ?? "",
     location: row.location,
     eventDate: row.eventDate,
     startsAt: row.startsAt ?? "",

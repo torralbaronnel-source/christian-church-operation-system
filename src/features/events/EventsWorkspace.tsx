@@ -4,18 +4,20 @@ import {
   CalendarClock,
   CalendarDays,
   CheckCircle2,
+  ImagePlus,
   MapPin,
   Pencil,
   Plus,
   ScanLine,
   Search,
+  Trash2,
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { actingRoles, canCreateEvent, eventCounts, eventFilterLabels, eventFilters, eventStatusOf, filterEvents, formatEventDate, formatTimeRange, localDateIso, roleLabel, scheduleDeniedMessage, type EventFilter, type EventRecord } from "./events-directory";
-import { completeEventFn, createEventFn, loadEventsFn, updateEventFn } from "./events.functions";
+import { archiveNotice, actingRoles, canCreateEvent, eventCounts, eventFilterLabels, eventFilters, eventStatusOf, filterEvents, formatEventDate, formatTimeRange, localDateIso, roleLabel, scheduleDeniedMessage, type EventFilter, type EventRecord } from "./events-directory";
+import { completeEventFn, createEventFn, loadEventsFn, updateEventFn, uploadEventCoverFn } from "./events.functions";
 import { useActiveChurch } from "@/lib/active-church";
 import { useAuth } from "@/lib/auth-query";
 import { Empty, Field, Notice, Panel, Pill, SubmitButton, Modal } from "./events-ui";
@@ -125,6 +127,7 @@ export function EventsWorkspace({ role }: { role: string }) {
           {notice}
         </Notice>
       )}
+      <p className="text-[10px] text-muted-foreground">{archiveNotice}</p>
 
       {loading ? (
         <p className="rounded-lg border border-border bg-card px-4 py-10 text-center text-xs text-muted-foreground">
@@ -155,6 +158,13 @@ export function EventsWorkspace({ role }: { role: string }) {
             const status = eventStatusOf(event, today);
             return (
               <article key={event.id} className="flex flex-col overflow-hidden rounded-lg border border-border bg-card">
+                {event.coverImageUrl && (
+                  <img
+                    src={event.coverImageUrl}
+                    alt=""
+                    className="aspect-[16/9] w-full object-cover"
+                  />
+                )}
                 <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border px-3 py-2.5">
                   <div className="min-w-0">
                     <h3 className="truncate text-xs font-semibold">{event.title}</h3>
@@ -171,6 +181,7 @@ export function EventsWorkspace({ role }: { role: string }) {
                     <span className="min-w-0">{event.location}</span>
                   </p>
                   {event.description && <p className="line-clamp-2 text-[11px] text-muted-foreground">{event.description}</p>}
+                  {event.body && <p className="line-clamp-3 text-[11px] text-muted-foreground">{event.body}</p>}
                   {event.ministry && <p className="text-[10px] text-muted-foreground">{event.ministry}</p>}
                   <p className="flex items-center gap-1.5 text-[11px] font-medium">
                     <Users className="h-3 w-3 text-muted-foreground" />
@@ -242,6 +253,20 @@ export function EventsWorkspace({ role }: { role: string }) {
   );
 }
 
+/** Read a picked file as base64, which is what the upload call carries. */
+function readAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read that file. Try another image."));
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function EventDialog({
   mode,
   role,
@@ -265,8 +290,33 @@ function EventDialog({
   const [ministry, setMinistry] = useState(event?.ministry ?? "");
   const [capacity, setCapacity] = useState(event?.capacity ? String(event.capacity) : "");
   const [description, setDescription] = useState(event?.description ?? "");
+  const [body, setBody] = useState(event?.body ?? "");
+  const [coverImageUrl, setCoverImageUrl] = useState(event?.coverImageUrl ?? "");
+  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+
+  /** Put the chosen picture in the church's storage and keep its address. */
+  async function chooseCover(file: File) {
+    setUploading(true);
+    setError(undefined);
+    try {
+      const dataBase64 = await readAsBase64(file);
+      const result = await uploadEventCoverFn({
+        data: {
+          churchId,
+          fileName: file.name,
+          contentType: file.type || "image/jpeg",
+          dataBase64,
+        },
+      });
+      setCoverImageUrl(result.url);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "That picture could not be uploaded.");
+    } finally {
+      setUploading(false);
+    }
+  }
 
   async function save(close: () => void) {
     setBusy(true);
@@ -279,6 +329,8 @@ function EventDialog({
               churchId,
               title,
               description,
+              body,
+              coverImageUrl,
               location,
               eventDate,
               startsAt,
@@ -296,6 +348,8 @@ function EventDialog({
               changes: {
                 title,
                 description,
+                body,
+                coverImageUrl,
                 location,
                 eventDate,
                 startsAt,
@@ -413,6 +467,66 @@ function EventDialog({
             />
           </Field>
         </div>
+        <Field label="Cover photo (optional)" id="event-cover">
+          <div className="space-y-2">
+            {coverImageUrl ? (
+              <div className="relative overflow-hidden rounded-lg border border-border">
+                <img
+                  src={coverImageUrl}
+                  alt="Event cover"
+                  className="aspect-[16/9] w-full object-cover"
+                />
+              </div>
+            ) : (
+              <label
+                htmlFor="event-cover"
+                className="flex aspect-[16/9] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-muted/30 text-center transition-colors hover:border-primary/40 hover:bg-muted/50"
+              >
+                <ImagePlus className="h-5 w-5 text-muted-foreground" aria-hidden />
+                <span className="text-xs font-medium">
+                  {uploading ? "Uploading…" : "Choose a photo"}
+                </span>
+                <span className="text-[10px] text-muted-foreground">
+                  PNG, JPEG or WebP, up to 2 MB. A wide landscape shot fills the card best.
+                </span>
+              </label>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 text-[11px]"
+                disabled={uploading}
+                onClick={() => document.getElementById("event-cover-file")?.click()}
+              >
+                <ImagePlus className="mr-1 h-3 w-3" />
+                {coverImageUrl ? "Replace photo" : "Upload photo"}
+              </Button>
+              {coverImageUrl && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 text-[11px]"
+                  onClick={() => setCoverImageUrl("")}
+                >
+                  <Trash2 className="mr-1 h-3 w-3" /> Remove
+                </Button>
+              )}
+            </div>
+            <input
+              id="event-cover-file"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="sr-only"
+              onChange={(change) => {
+                const file = change.target.files?.[0];
+                if (file) void chooseCover(file);
+              }}
+            />
+          </div>
+        </Field>
         <Field label="Description (optional)" id="event-description">
           <Textarea
             id="event-description"
@@ -420,6 +534,22 @@ function EventDialog({
             onChange={(change) => setDescription(change.target.value)}
             rows={2}
             className="text-xs"
+            placeholder="The one line that shows on the card."
+          />
+        </Field>
+        <Field
+          label="Story (optional)"
+          id="event-body"
+          hint="The longer write-up for the landing page. Blank lines start a new paragraph."
+        >
+          <Textarea
+            id="event-body"
+            value={body}
+            onChange={(change) => setBody(change.target.value)}
+            rows={6}
+            maxLength={4000}
+            className="text-xs"
+            placeholder="Tell people what to expect: the theme, the speaker, who it is for, what to bring."
           />
         </Field>
       </form>

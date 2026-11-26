@@ -41,3 +41,8 @@ worker/dist/
 
 # HORMACHUELOS: the AI's notes, screenshots and search results stay on this PC
 .hormachuelos/
+
+# Python bytecode from the bundled design-skill script
+__pycache__/
+*.pyc
+

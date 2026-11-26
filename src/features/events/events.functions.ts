@@ -27,6 +27,8 @@ export const createEventFn = (input: {
   data: {
     title: string;
     description?: string | undefined;
+    body?: string | undefined;
+    coverImageUrl?: string | undefined;
     location: string;
     eventDate: string;
     startsAt?: string | undefined;
@@ -48,6 +50,8 @@ export const updateEventFn = (input: {
     changes: {
       title?: string;
       description?: string;
+      body?: string;
+      coverImageUrl?: string;
       location?: string;
       eventDate?: string;
       startsAt?: string | undefined;
@@ -84,6 +88,20 @@ export const markPresentFn = (input: {
   apiRequest<EventsResult<CheckinRecord>>("/api/events/checkin", {
     method: "POST",
     body: { ...input.data, actorRole: "church-admin" },
+  });
+
+// The picture printed on an event's card. The bytes travel as base64 because
+// the endpoint takes one JSON body; the address it returns is what gets saved.
+export const uploadEventCoverFn = (input: {
+  data: {
+    fileName: string;
+    contentType: string;
+    dataBase64: string;
+  } & ChurchRef;
+}) =>
+  apiRequest<{ ok: true; url: string; key: string }>("/api/events/cover", {
+    method: "POST",
+    body: input.data,
   });
 
 // Recorded attendance is permanent; the worker answers this one itself.

@@ -17,6 +17,10 @@ export { churchRefSchema };
 export const eventCreateInputSchema = z.object({
   title: z.string().trim().min(1, "Enter an event title."),
   description: z.string().optional(),
+  /** The long story printed on the public calendar. */
+  body: z.string().max(4000, "Keep the story under 4,000 characters.").optional(),
+  /** A picture already uploaded to the church's storage. */
+  coverImageUrl: z.string().trim().max(1000).optional(),
   location: z.string().trim().min(1, "Enter the event location."),
   eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose an event date."),
   startsAt: clockSchema,
@@ -35,6 +39,8 @@ export const eventUpdateInputSchema = z.object({
   changes: z.object({
     title: z.string().trim().min(1).optional(),
     description: z.string().optional(),
+    body: z.string().max(4000, "Keep the story under 4,000 characters.").optional(),
+    coverImageUrl: z.string().trim().max(1000).optional(),
     location: z.string().trim().min(1).optional(),
     eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose an event date.").optional(),
     startsAt: clockSchema,
@@ -57,6 +63,14 @@ export const eventCheckinInputSchema = z.object({
   ministry: z.string().optional(),
   method: z.enum(attendanceMethods),
   actorRole: z.string().trim().min(1),
+  churchId: churchRefSchema,
+});
+
+/** The picture a church uploads for an event's card. */
+export const eventCoverUploadInputSchema = z.object({
+  fileName: z.string().trim().min(1, "Choose a photo to upload."),
+  contentType: z.string().trim().min(1),
+  dataBase64: z.string().min(1, "Choose a photo to upload."),
   churchId: churchRefSchema,
 });
 

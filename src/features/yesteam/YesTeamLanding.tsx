@@ -73,6 +73,10 @@ type PublicEvent = {
   id: string;
   title: string;
   description: string;
+  /** The longer write-up, shown under the title on the card. */
+  body: string;
+  /** The church's own photo for this event, or empty. */
+  coverImageUrl: string;
   location: string;
   eventDate: string;
   startsAt: string;
@@ -309,9 +313,14 @@ function UpcomingEvents({ state, portalEvents }: { state: CalendarState; portalE
             {state.upcoming.map((event, index) => (
               <article className="yt-event" key={event.id}>
                 <div className="yt-event-media">
+                  {/*
+                    The church's own photo when it uploaded one; the group's
+                    pictures only stand in when it did not, so a scheduled event
+                    never borrows a photo of a different gathering.
+                  */}
                   <img
-                    src={`/brand/yesteam/${PHOTOS[index % PHOTOS.length]}`}
-                    alt="YES TEAM youth group together after a gathering"
+                    src={event.coverImageUrl || `/brand/yesteam/${PHOTOS[index % PHOTOS.length]}`}
+                    alt={event.coverImageUrl ? event.title : "YES TEAM youth group together after a gathering"}
                     width={1600}
                     height={1200}
                     loading="lazy"
@@ -321,6 +330,17 @@ function UpcomingEvents({ state, portalEvents }: { state: CalendarState; portalE
                 <div className="yt-event-body">
                   <h3>{event.title}</h3>
                   <p className="yt-event-detail">{eventDetail(event)}</p>
+                  {event.description ? <p className="yt-event-detail">{event.description}</p> : null}
+                  {event.body ? (
+                    <div className="yt-event-story">
+                      {event.body
+                        .split(/\n\s*\n/)
+                        .filter((paragraph) => paragraph.trim())
+                        .map((paragraph, index) => (
+                          <p key={index}>{paragraph.trim()}</p>
+                        ))}
+                    </div>
+                  ) : null}
                 </div>
               </article>
             ))}
