@@ -218,9 +218,19 @@
 
 .yt-doodle {
   position: absolute;
+  top: 0.5rem;
+  right: 0.25rem;
   color: var(--yt-red);
-  opacity: 0.5;
+  opacity: 0.45;
   pointer-events: none;
+}
+
+/* On a phone the copy is stacked and the corner is tight, so the doodle is
+   dropped rather than left to sit on top of the buttons. */
+@media (max-width: 639px) {
+  .yt-doodle {
+    display: none;
+  }
 }
 
 /* ── Section frame ────────────────────────────────────────────────────── */
@@ -503,6 +513,24 @@
   margin-top: 1.1rem;
   font-size: 0.78rem;
   color: rgba(244, 244, 248, 0.5);
+}
+
+/* One real way to reach the group. The youth ministry has no mailbox of its
+   own yet, so this is the platform's support address rather than an invented
+   one. */
+.yt-footer-mail {
+  margin-top: 0.4rem;
+  font-size: 0.82rem;
+}
+
+.yt-footer-mail a {
+  color: rgba(244, 244, 248, 0.82);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(244, 244, 248, 0.35);
+}
+
+.yt-footer-mail a:hover {
+  color: #ffffff;
 }
 
 .yt-footer-links {

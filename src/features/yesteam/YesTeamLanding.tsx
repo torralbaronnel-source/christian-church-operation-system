@@ -7,6 +7,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { apiBase } from "@/lib/api-base";
+import { PLATFORM_SUPPORT_EMAIL } from "@/lib/support-contact";
 import {
   dateBadge,
   eventDetail,
@@ -262,7 +263,7 @@ function UpcomingEvents({ state, portalEvents }: { state: CalendarState; portalE
                 <div className="yt-event-media">
                   <img
                     src={`/brand/yesteam/${PHOTOS[index % PHOTOS.length]}`}
-                    alt={`YES TEAM gathering for ${event.title}`}
+                    alt="YES TEAM youth group together after a gathering"
                     width={1600}
                     height={1200}
                     loading="lazy"
@@ -328,7 +329,7 @@ function PastEvents() {
             <figure className="yt-shot" key={photo}>
               <img
                 src={`/brand/yesteam/${photo}`}
-                alt={`YES TEAM gathering ${index + 1}`}
+                alt={`YES TEAM youth group, gathering ${index + 1} of the photo set`}
                 width={1600}
                 height={1200}
                 loading="lazy"
@@ -351,6 +352,9 @@ function Footer({ churchName }: { churchName: string }) {
           {ADDRESS}
         </p>
         <p className="yt-footer-affil">A ministry of {churchName}</p>
+        <p className="yt-footer-mail">
+          <a href={`mailto:${PLATFORM_SUPPORT_EMAIL}`}>{PLATFORM_SUPPORT_EMAIL}</a>
+        </p>
         <p className="yt-footer-copy">© 2026 YES TEAM. All rights reserved.</p>
       </div>
     </footer>
