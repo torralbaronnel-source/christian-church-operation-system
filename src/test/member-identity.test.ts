@@ -171,6 +171,31 @@ describe("a card holder who belongs to two churches", () => {
     // make a scan ambiguous again.
   });
 
+  it("keeps the person's identity when their church removes their record", async () => {
+    // Archiving removes the roll row and retires the number. The human being is
+    // not deleted with it: the identity, and every pass ever issued to it, stays
+    // on file, which is what lets an old card still be traced.
+    const issued = await issueMemberQr("mem_grace_001");
+    await client.execute(`DELETE FROM church_members WHERE id = 'mem_grace_001'`);
+
+    const identity = await client.execute(
+      `SELECT id, status FROM member_identities WHERE id = 'per_mem_grace_001'`,
+    );
+    expect(identity.rows).toHaveLength(1);
+    expect(identity.rows[0]?.["status"]).toBe("active");
+
+    const credentials = await client.execute(
+      `SELECT status FROM member_qr_tokens WHERE identity_id = 'per_mem_grace_001'`,
+    );
+    expect(credentials.rows).toHaveLength(1);
+    expect(credentials.rows[0]?.["status"]).toBe("active");
+
+    // Nothing in this church's roll answers for that identity any more, so the
+    // page a card opens says so rather than naming a person who has left.
+    const pass = await resolvePublicPass(issued!.payload);
+    expect(pass.status).not.toBe("valid");
+  });
+
   it("undoes a link and leaves both people standing", async () => {
     await linkIdentities({
       sourceId: "per_mem_hope_001",
