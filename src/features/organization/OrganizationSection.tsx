@@ -13,6 +13,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Upload,
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -39,11 +40,13 @@ import {
   matchesOrganization,
   orgLevelLabels,
   orgLevels,
+  parseChurchImport,
   placeStatusLabels,
   relationshipTypeLabels,
   seatPlaceLabel,
   type ChurchRelationshipType,
   type DirectoryLevel,
+  type ImportRow,
   type OrgLevel,
   type PlaceStatus,
 } from "./organization-directory";
@@ -58,6 +61,7 @@ import {
   createRegionFn,
   createRelationshipFn,
   endRelationshipFn,
+  importChurchesFn,
   loadHierarchyFn,
   loadPlaceHistoryFn,
   loadReachFn,
@@ -88,7 +92,7 @@ import {
 // below them; reading a member's giving or a pastoral note still needs that
 // church's own role, which the rules file enforces (`hierarchyRecordAccess`).
 
-type AddMode = "region" | "district" | "register" | "move" | null;
+type AddMode = "region" | "district" | "register" | "import" | "move" | null;
 
 type Selection =
   | { level: "region"; id: string }
@@ -518,6 +522,7 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
                 busy={busy}
                 adding={adding}
                 onStartAdd={() => setAdding("register")}
+                onStartImport={() => setAdding("import")}
                 onStartMove={() => setAdding("move")}
                 onCancelAdd={() => setAdding(null)}
                 onPlace={(input) =>
@@ -545,6 +550,27 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
                   )
                 }
                 onSelectChurch={(id) => setSelection({ level: "church", id })}
+                onImport={(rows) =>
+                  run(
+                    async () => {
+                      const report = await importChurchesFn({
+                        districtId: selected.district.id,
+                        rows,
+                      });
+                      if (report.failed.length > 0) {
+                        throw new Error(
+                      `${report.created.length} registered, ${report.failed.length} refused — ` +
+                            report.failed
+                              .map((row) => `line ${row.line} (${row.name}): ${row.reason}`)
+                              .join("; "),
+                        );
+                      }
+                      return report;
+                    },
+                    (rows.length === 1 ? "1 church" : `${rows.length} churches`) +
+                      ` imported into ${selected.district.name}.`,
+                  )
+                }
                 onSelectRegion={(id) => setSelection({ level: "region", id })}
                 onToggleStatus={(next) =>
                   run(
@@ -1099,9 +1125,11 @@ function DistrictWorkspace({
   busy,
   adding,
   onStartAdd,
+  onStartImport,
   onStartMove,
   onCancelAdd,
   onPlace,
+  onImport,
   onRegister,
   onSelectChurch,
   onSelectRegion,
@@ -1116,9 +1144,11 @@ function DistrictWorkspace({
   busy: boolean;
   adding: AddMode;
   onStartAdd: () => void;
+  onStartImport: () => void;
   onStartMove: () => void;
   onCancelAdd: () => void;
   onPlace: (input: { churchId: string; districtId: string | null }) => Promise<void>;
+  onImport: (rows: ImportRow[]) => Promise<void>;
   onRegister: (input: { name: string; slug: string }) => Promise<void>;
   onSelectChurch: (id: string) => void;
   onSelectRegion: (id: string) => void;
@@ -1154,6 +1184,15 @@ function DistrictWorkspace({
                 variant="outline"
                 size="sm"
                 className="h-7 gap-1.5 text-[11px]"
+                onClick={onStartImport}
+              >
+                <Upload className="h-3 w-3" aria-hidden /> Import churches
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1.5 text-[11px]"
                 onClick={onStartMove}
               >
                 Move a church in
@@ -1171,6 +1210,16 @@ function DistrictWorkspace({
             districtName={district.name}
             siblings={churches.map((church) => church.name)}
             onCreate={onRegister}
+            onDone={onCancelAdd}
+          />
+        )}
+
+        {canWrite && adding === "import" && (
+          <ChurchImportForm
+            busy={busy}
+            districtName={district.name}
+            siblings={churches.map((church) => church.name)}
+            onImport={onImport}
             onDone={onCancelAdd}
           />
         )}
@@ -1275,6 +1324,7 @@ function ChurchWorkspace({
   onSelectDistrict: (id: string) => void;
 }) {
   const [moving, setMoving] = useState(false);
+  const [bondsOpen, setBondsOpen] = useState(true);
   const bonds = relationships.filter(
     (relationship) =>
       relationship.parentChurchId === church.churchId ||
@@ -1309,24 +1359,46 @@ function ChurchWorkspace({
 
         {bonds.length > 0 && (
           <div className="rounded-md border border-border">
-            <p className="border-b border-border px-3 py-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-              Relationships
-            </p>
-            <ul className="divide-y divide-border">
-              {bonds.map((bond) => {
-                const isParent = bond.parentChurchId === church.churchId;
-                return (
-                  <li key={bond.id} className="px-3 py-2 text-[11px]">
-                    <span className="font-medium">{bond.typeLabel}</span>
-                    <span className="mx-1.5 text-muted-foreground">
-                      {isParent ? "→" : "←"}
-                    </span>
-                    <span>{isParent ? bond.childName : bond.parentName}</span>
-                    <MetaPill>{bond.status}</MetaPill>
-                  </li>
-                );
-              })}
-            </ul>
+            <button
+              type="button"
+              className="flex w-full items-center justify-between border-b border-border px-3 py-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
+              onClick={() => setBondsOpen((current) => !current)}
+              aria-expanded={bondsOpen}
+            >
+              Relationships ({bonds.length})
+              <ChevronDown
+                className={`h-3 w-3 transition-transform ${bondsOpen ? "" : "-rotate-90"}`}
+                aria-hidden
+              />
+            </button>
+            {bondsOpen && (
+              <div className="grid gap-2 p-3">
+                <BondGraph
+                  churchId={church.churchId}
+                  churchName={church.name}
+                  bonds={bonds}
+                />
+                <ul className="divide-y divide-border rounded-md border border-border">
+                  {bonds.map((bond) => {
+                    const isParent = bond.parentChurchId === church.churchId;
+                    return (
+                      <li key={bond.id} className="px-3 py-2 text-[11px]">
+                        <span className="font-medium">{bond.typeLabel}</span>
+                        <span className="mx-1.5 text-muted-foreground">
+                          {isParent ? "→" : "←"}
+                        </span>
+                        <span>{isParent ? bond.childName : bond.parentName}</span>
+                        <MetaPill>{bond.status}</MetaPill>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="text-[10px] text-muted-foreground">
+                  A bond is recorded here, not shared data: neither church opens the other's
+                  members, giving or pastoral notes because of it.
+                </p>
+              </div>
+            )}
           </div>
         )}
 
@@ -1365,6 +1437,186 @@ function ChurchWorkspace({
         </p>
       </div>
     </>
+  );
+}
+
+/**
+ * One church's bonds, drawn.
+ *
+ * The relationship workspace is deliberately separate from the Region → District →
+ * Church tree, so it gets its own small graph rather than another list: the church
+ * sits in the middle and every recorded bond radiates from it, labelled with the
+ * kind of bond and whether it is a parent or a child of this church. That makes a
+ * mother church with several plants readable at a glance, and makes a bond across
+ * another district visible — which is the whole point of keeping these apart.
+ *
+ * Drawn in SVG with plain shapes, so it needs no charting dependency and prints
+ * the same on a phone as on a desktop.
+ */
+function BondGraph({
+  churchId,
+  churchName,
+  bonds,
+}: {
+  churchId: string;
+  churchName: string;
+  bonds: ChurchRelationshipView[];
+}) {
+  const width = 320;
+  const row = 34;
+  const height = Math.max(row, bonds.length * row);
+  const top = 8;
+
+  return (
+    <div className="overflow-x-auto rounded-md border border-border bg-muted/30 p-2">
+      <svg
+        viewBox={`0 0 ${width} ${height + 16}`}
+        width="100%"
+        role="img"
+        aria-label={`Relationship graph: ${churchName} with ${bonds.length} recorded ${
+          bonds.length === 1 ? "bond" : "bonds"
+        }`}
+        className="block"
+      >
+        {bonds.map((bond, index) => {
+          const isParent = bond.parentChurchId === churchId;
+          const y = top + index * row + row / 2;
+          const other = isParent ? bond.childName : bond.parentName;
+          return (
+            <g key={bond.id}>
+              <line
+                x1={96}
+                y1={height / 2 + 8}
+                x2={176}
+                y2={y}
+                stroke="#CBD5E1"
+                strokeWidth={1.5}
+              />
+              <rect x={0} y={top + index * row} width={96} height={row - 6} rx={4} fill="#FFFFFF" stroke="#E2E8F0" />
+              <text
+                x={48}
+                y={top + index * row + (row - 6) / 2 + 4}
+                textAnchor="middle"
+                fontSize={9}
+                fill="#475569"
+              >
+                {isParent ? "daughter" : "mother"}
+              </text>
+              <rect x={176} y={y - 12} width={144} height={row - 6} rx={4} fill="#FFFFFF" stroke="#E2E8F0" />
+              <text x={184} y={y - 2} fontSize={9.5} fill="#0F172A">
+                {other.length > 21 ? `${other.slice(0, 20)}…` : other}
+              </text>
+              <text x={184} y={y + 8} fontSize={8} fill="#64748B">
+                {bond.typeLabel}
+              </text>
+            </g>
+          );
+        })}
+        <rect
+          x={98}
+          y={height / 2 - 2}
+          width={80}
+          height={20}
+          rx={4}
+          fill="#1D4ED8"
+        />
+        <text x={138} y={height / 2 + 11} textAnchor="middle" fontSize={8.5} fill="#FFFFFF">
+          {churchName.length > 13 ? `${churchName.slice(0, 12)}…` : churchName}
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+/**
+ * Import many churches into the open district from a pasted spreadsheet.
+ *
+ * The whole file is read before anything is created, so an operator sees every
+ * row that cannot be used — a missing name, or one already in this district —
+ * and the district is inherited from this workspace rather than re-picked.
+ */
+function ChurchImportForm({
+  busy,
+  districtName,
+  siblings,
+  onImport,
+  onDone,
+}: {
+  busy: boolean;
+  districtName: string;
+  siblings: readonly string[];
+  onImport: (rows: ImportRow[]) => Promise<void>;
+  onDone: () => void;
+}) {
+  const [text, setText] = useState("");
+  const parsed = parseChurchImport({ text, existing: siblings });
+
+  return (
+    <form
+      className="grid gap-2 rounded-md border border-border p-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onImport(parsed.rows).then(() => {
+          setText("");
+          onDone();
+        });
+      }}
+    >
+      <Field
+        label="Churches to import"
+        id="import-churches"
+        hint="One church per line: name, then its address. A header row and blank lines are ignored."
+      >
+        <textarea
+          id="import-churches"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          rows={5}
+          spellCheck={false}
+          placeholder={"Church name,address\nGrace Manila,grace-manila\nSaint Mary, saint-mary"}
+          className="w-full rounded-md border border-input bg-background px-2 py-1.5 font-mono text-[11px] leading-relaxed"
+        />
+      </Field>
+
+      {text.trim() && (
+        <p className="text-[10px] text-muted-foreground">
+          <span className="font-medium text-foreground">{parsed.rows.length}</span> ready to
+          register, <span className="font-medium text-foreground">{parsed.problems.length}</span>{" "}
+          {parsed.problems.length === 1 ? "row" : "rows"} refused.
+        </p>
+      )}
+
+      {parsed.problems.length > 0 && (
+        <ul className="rounded-md border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-[10px] text-destructive">
+          {parsed.problems.slice(0, 6).map((problem) => (
+            <li key={problem.line}>
+              Line {problem.line}: {problem.reason}
+            </li>
+          ))}
+          {parsed.problems.length > 6 && <li>…and {parsed.problems.length - 6} more.</li>}
+        </ul>
+      )}
+
+      <p className="text-[10px] text-muted-foreground">
+        Each church is created inside {districtName}, so nobody picks the district again. A church
+        that already uses an address is refused by the API with its line number instead of
+        silently replacing anything.
+      </p>
+
+      <div className="flex items-center gap-1">
+        <Button
+          type="submit"
+          size="sm"
+          className="h-8 gap-1.5 text-[11px]"
+          disabled={busy || parsed.rows.length === 0}
+        >
+          <Upload className="h-3 w-3" aria-hidden /> Import {parsed.rows.length || ""}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" className="h-8 text-[11px]" onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
 

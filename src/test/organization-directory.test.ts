@@ -10,6 +10,7 @@ import {
   isArchivedStatus,
   isPlaceStatus,
   matchesOrganization,
+  parseChurchImport,
   placeStatusLabels,
   seatPlaceLabel,
   type DirectoryLevel,
@@ -240,5 +241,49 @@ describe("duplicate names inside one parent", () => {
     const verdict = duplicateVerdict({ level: "district", name: "   ", siblings: ["District 1"] });
     expect(verdict.ok).toBe(false);
     if (!verdict.ok) expect(verdict.reason).toBe("Type a name first.");
+  });
+});
+
+describe("a pasted spreadsheet of churches", () => {
+  it("reads a name and an address per line, skipping the header", () => {
+    const parsed = parseChurchImport({
+      text: "Church name,address\nGrace Manila,grace-manila\nNew Life,",
+    });
+    expect(parsed.problems).toHaveLength(0);
+    expect(parsed.rows).toEqual([
+      { line: 2, name: "Grace Manila", address: "grace-manila" },
+      // A blank address is suggested from the name, exactly as the single
+      // registration form does, so a spreadsheet may leave that column out.
+      { line: 3, name: "New Life", address: "new-life" },
+    ]);
+  });
+
+  it("ignores blank lines instead of reporting them", () => {
+    const parsed = parseChurchImport({ text: "Grace\n\n\nCrossroads" });
+    expect(parsed.rows.map((row) => row.name)).toEqual(["Grace", "Crossroads"]);
+    expect(parsed.problems).toHaveLength(0);
+  });
+
+  it("reports a repeat inside the file and a repeat already in the district", () => {
+    const parsed = parseChurchImport({
+      text: "Grace Church\nGrace Church",
+      existing: ["Grace Church"],
+    });
+    // Both rows clash: the first against the live district, the second against
+    // the file itself. Either way nothing is created twice.
+    expect(parsed.rows).toHaveLength(0);
+    expect(parsed.problems).toHaveLength(2);
+    expect(parsed.problems[0]?.reason).toContain("already in this district");
+  });
+
+  it("keeps a quoted name with a comma in one piece", () => {
+    const parsed = parseChurchImport({ text: '"Grace, Too",grace-too' });
+    expect(parsed.rows[0]).toEqual({ line: 1, name: "Grace, Too", address: "grace-too" });
+  });
+
+  it("says which line has no name rather than dropping it silently", () => {
+    const parsed = parseChurchImport({ text: "Grace\n,no-name-here" });
+    expect(parsed.rows).toHaveLength(1);
+    expect(parsed.problems[0]).toEqual({ line: 2, reason: "This row has no church name." });
   });
 });

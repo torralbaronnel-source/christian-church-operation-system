@@ -12,6 +12,8 @@
 // Both ends of every link stay independent data tenants. Nothing here copies,
 // moves or shares a single member, gift or event.
 
+import { normalizeSlug } from "@/lib/church-directory";
+
 /** The four bonds a church may record with another church. */
 export const churchRelationshipTypes = [
   "mother-daughter",
@@ -294,6 +296,96 @@ export function foldName(value: string): string {
     .toLowerCase()
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export type ImportRow = { line: number; name: string; address: string };
+export type ImportProblem = { line: number; reason: string };
+export type ChurchImport = {
+  rows: ImportRow[];
+  problems: ImportProblem[];
+};
+
+/**
+ * Read a pasted CSV of churches before anything is created.
+ *
+ * A spreadsheet is the only practical way to bring a network of churches in, but
+ * a half-applied file is worse than a refused one: the operator never learns which
+ * rows landed. So this reads the whole file first and reports every row that cannot
+ * be used, while the good rows are handed back for a single confirmed import.
+ *
+ * Two columns are enough: the church name, and its address (`slug.coss.life`).
+ * A header row is recognised and skipped. Blank lines are ignored rather than
+ * reported, because trailing newlines are normal in every spreadsheet export.
+ */
+export function parseChurchImport(input: {
+  text: string;
+  /** Names already inside the destination district, so a repeat is caught up front. */
+  existing?: readonly string[];
+}): ChurchImport {
+  const rows: ImportRow[] = [];
+  const problems: ImportProblem[] = [];
+  const seen = new Set((input.existing ?? []).map(foldName));
+
+  const lines = input.text.replace(/\r\n?/g, "\n").split("\n");
+  lines.forEach((raw, index) => {
+    const line = index + 1;
+    if (!raw.trim()) return;
+    if (index === 0 && looksLikeHeader(raw)) return;
+
+    const cells = splitCsvLine(raw);
+    const name = (cells[0] ?? "").trim();
+    const address = (cells[1] ?? "").trim();
+
+    if (!name) {
+      problems.push({ line, reason: "This row has no church name." });
+      return;
+    }
+    const folded = foldName(name);
+    if (seen.has(folded)) {
+      problems.push({
+        line,
+        reason: `"${name}" is already in this district or already appears above in this file.`,
+      });
+      return;
+    }
+    seen.add(folded);
+    rows.push({ line, name, address: normalizeSlug(address || name) });
+  });
+
+  return { rows, problems };
+}
+
+/** "Church name" / "church,address" — a first row that names the columns. */
+function looksLikeHeader(line: string): boolean {
+  const cells = splitCsvLine(line).map(foldName);
+  return cells[0] === "name" || cells[0] === "church" || cells[0] === "church name";
+}
+
+/** One CSV line into cells, honouring doubled quotes so "Grace, Too" stays whole. */
+function splitCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === '"') {
+      if (quoted && line[index + 1] === '"') {
+        cell += '"';
+        index += 1;
+      } else {
+        quoted = !quoted;
+      }
+      continue;
+    }
+    if (char === "," && !quoted) {
+      cells.push(cell);
+      cell = "";
+      continue;
+    }
+    cell += char;
+  }
+  cells.push(cell);
+  return cells;
 }
 
 /** The two states a place may be in. Nothing here is ever deleted. */

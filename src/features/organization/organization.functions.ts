@@ -89,6 +89,42 @@ export const registerChurchInDistrictFn = async (input: {
   }
 };
 
+/**
+ * Register many churches in one district from a parsed spreadsheet.
+ *
+ * Each row is created through the same call a single registration uses, so a
+ * bulk import can never bypass a rule the form enforces — a reserved address or
+ * a taken slug is refused per row and reported back with its line number. Rows
+ * that succeed stay created even when a later row fails, because the churches are
+ * already real tenants by then; the report says exactly which line and why.
+ */
+export const importChurchesFn = async (input: {
+  districtId: string;
+  rows: readonly { line: number; name: string; address: string }[];
+}): Promise<{ created: string[]; failed: { line: number; name: string; reason: string }[] }> => {
+  const created: string[] = [];
+  const failed: { line: number; name: string; reason: string }[] = [];
+  for (const row of input.rows) {
+    try {
+      const result = await registerChurchInDistrictFn({
+        districtId: input.districtId,
+        name: row.name,
+        slug: row.address,
+      });
+      // A church created but not placed is still created, so it counts; the reload
+      // after the import shows it under "In no district yet" rather than losing it.
+      created.push(result.churchId);
+    } catch (failure) {
+      failed.push({
+        line: row.line,
+        name: row.name,
+        reason: failure instanceof Error ? failure.message : "could not be created",
+      });
+    }
+  }
+  return { created, failed };
+};
+
 export const loadRelationshipsFn = () =>
   apiRequest<ChurchRelationshipView[]>("/api/platform/organization/relationships", {
     method: "POST",
