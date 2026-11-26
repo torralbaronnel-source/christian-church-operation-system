@@ -24,6 +24,38 @@ export const listMembersFn = (input: { data: ChurchRef & { role?: string } }) =>
     body: input.data ?? {},
   });
 
+/** One screenful of the directory: the rows, the total, and where they sit. */
+export type MemberPageResult = {
+  members: MemberRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  counts: { total: number; active: number; newConverts: number; baptized: number };
+  ministries: string[];
+  duplicates: number;
+};
+
+export const listMembersPageFn = (input: {
+  data: ChurchRef & {
+    page?: number;
+    pageSize?: number;
+    query?: string;
+    ministry?: string;
+    view?: string;
+    household?: string;
+  };
+}) =>
+  apiRequest<MembershipResult<MemberPageResult>>("/api/membership/page", {
+    method: "POST",
+    body: input.data ?? {},
+  });
+
+export const renumberRollFn = (input: { data: ChurchRef }) =>
+  apiRequest<MembershipResult<{ moved: { from: string; to: string }[] }>>(
+    "/api/membership/renumber",
+    { method: "POST", body: input.data ?? {} },
+  );
+
 export const memberAttendanceFn = (input: { data: ChurchRef }) =>
   apiRequest<MembershipResult<AttendanceRecency>>("/api/membership/attendance-recency", {
     method: "POST",

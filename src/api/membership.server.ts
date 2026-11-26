@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requirePortalAccess } from "@/lib/auth-session.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
-import { memberStatuses } from "@/features/membership/membership-directory";
+import { memberStatuses, inactivityWindowStart } from "@/features/membership/membership-directory";
 import {
   mayReadUnmaskedContacts,
   platformCapabilities,
@@ -22,6 +22,8 @@ import {
   findMemberByNo,
   getMember,
   listMembers,
+  listMembersPage,
+  renumberRoll,
   memberAttendanceRecency,
   nextMemberNo,
   searchMembers,
@@ -33,6 +35,7 @@ import { messageFor, readBody, refusalStatus } from "./route-helpers";
 import {
   memberCreateInputSchema,
   memberIdInputSchema,
+  memberPageInputSchema,
   memberQrIssueInputSchema,
   memberScanInputSchema,
   memberUpdateInputSchema,
@@ -164,6 +167,50 @@ membershipApi.post("/list", async (c) => {
       wireHeaders(c),
     );
   return c.json(result);
+});
+
+membershipApi.post("/page", async (c) => {
+  const data = memberPageInputSchema.parse((await readBody(c)) || {});
+  const access = await requirePortalAccess(data.churchId, "membership", "read");
+  const capabilities = await redactCapabilities(access.churchId);
+  // The list picked in the sidebar decides what the WHERE clause holds: a
+  // membership status, a baptism test, or attendance recency. The demo device
+  // church never reaches here with an attendance filter, because it keeps its
+  // own roll locally.
+  const view = data.view ?? "all";
+  const result = await listMembersPage(access.churchId, "church-admin", {
+    page: data.page,
+    pageSize: data.pageSize,
+    query: data.query,
+    ministry: data.ministry,
+    statuses: view === "active" || view === "new_convert" || view === "under_care" ? [view] : undefined,
+    baptized: view === "baptized" ? true : undefined,
+    inactiveBefore: view === "inactive_attendance" ? inactivityWindowStart() : undefined,
+    householdId: data.household && data.household !== "none" ? data.household : undefined,
+    noHousehold: data.household === "none",
+  });
+  if (!result.ok) return c.json(result);
+  const redacted = {
+    ...result,
+    data: {
+      ...result.data,
+      members: result.data.members.map(
+        (member) =>
+          redactMemberForViewer(member as MemberRecord & RedactableMember, capabilities) as MemberRecord,
+      ),
+    },
+  };
+  // One row per visit to the directory, not one per member: the record that
+  // matters is that this person opened a whole page of contact details.
+  if (capabilities.contacts)
+    await logUnmaskedRead(access.churchId, { count: redacted.data.members.length }, wireHeaders(c));
+  return c.json(redacted);
+});
+
+membershipApi.post("/renumber", async (c) => {
+  const data = membershipActorInputSchema.parse((await readBody(c)) || {});
+  const access = await requirePortalAccess(data.churchId, "membership", "write");
+  return c.json(await renumberRoll(access.churchId, "church-admin"));
 });
 
 membershipApi.post("/attendance-recency", async (c) => {

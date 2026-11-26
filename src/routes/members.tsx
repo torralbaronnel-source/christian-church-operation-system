@@ -10,6 +10,11 @@ import { MembershipWorkspace } from "@/features/membership/MembershipWorkspace";
 const searchSchema = z.object({
   household: z.string().optional().catch(undefined),
   view: z.enum(lifecycleTabs).optional().catch(undefined),
+  // The page, the search text and the ministry filter live in the URL too, so
+  // a shared link opens the same page with the same search applied.
+  page: z.coerce.number().int().positive().optional().catch(undefined),
+  q: z.string().optional().catch(undefined),
+  ministry: z.string().optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/members")({

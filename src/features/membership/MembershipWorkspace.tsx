@@ -10,9 +10,12 @@ import {
   createMemberFn,
   currentChurchNameFn,
   listMembersFn,
+  listMembersPageFn,
   memberAttendanceFn,
   nextMemberNoFn,
+  renumberRollFn,
   updateMemberFn,
+  type MemberPageResult,
 } from "./membership.functions";
 import { useActiveChurch } from "@/lib/active-church";
 import { demoBadge, demoChurch, isDemoChurch } from "@/lib/demo-church";
@@ -29,6 +32,7 @@ import {
   memberMetrics,
   ministryOptions,
   normalizeMinistry,
+  pageSummary,
   type LifecycleTab,
   type MemberDraft,
   type MemberRecord,
@@ -90,6 +94,11 @@ function toDraft(member: MemberRecord): MemberDraft {
 export function MembershipWorkspace({ role }: { role: string }) {
   const auth = useAuth();
   const { churchId } = useActiveChurch();
+  // The household filter, the list being shown, the page and the search text all
+  // live in the URL, so a shared link and the back button both bring the same
+  // list back. "all" means no family filter.
+  const search = useSearch({ from: "/members" });
+  const navigate = useNavigate({ from: "/members" });
   const [members, setMembers] = useState<MemberRecord[]>([]);
   const [churchName, setChurchName] = useState("Your Church");
   const [previewNo, setPreviewNo] = useState("CCOS-2026-00001");
@@ -97,19 +106,39 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [query, setQuery] = useState("");
-  const [ministry, setMinistry] = useState<string>("all");
+  const [query, setQuery] = useState<string>(search.q ?? "");
+  const [ministry, setMinistry] = useState<string>(search.ministry ?? "all");
+  // The page the directory is showing. Held in the URL with the search text,
+  // so a shared link opens the same page and the back button returns to it.
+  const page = search.page ?? 1;
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalMembers, setTotalMembers] = useState(0);
+  // Only the paged rows come from the server now; the tiles are counted over
+  // the whole roll server-side, so they never describe just one page.
+  const [counts, setCounts] = useState<MemberPageResult["counts"]>({
+    total: 0,
+    active: 0,
+    newConverts: 0,
+    baptized: 0,
+  });
+  // Every ministry the church uses, sent with each page so the filter is whole.
+  const [serverMinistries, setServerMinistries] = useState<string[]>([]);
+  // How many numbers two members share. Non-zero only after two rolls were
+  // joined, and the button beside the notice settles it.
+  const [duplicateNumbers, setDuplicateNumbers] = useState(0);
   // The household filter lives in the URL, so a shared link and the back button
   // both bring the same list back. "all" means no family filter.
-  const search = useSearch({ from: "/members" });
-  const navigate = useNavigate({ from: "/members" });
   const householdFilter = search.household ?? "all";
   // Which list is open. The sidebar under Church Membership sets this, so the
   // choice survives a reload and a shared link opens the same list.
   const tab: LifecycleTab = search.view ?? "all";
   const setHouseholdFilter = (value: string) => {
     void navigate({
-      search: (previous) => ({ ...previous, household: value === "all" ? undefined : value }),
+      search: (previous) => ({
+        ...previous,
+        household: value === "all" ? undefined : value,
+        page: undefined,
+      }),
       replace: true,
     });
   };
@@ -121,6 +150,10 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const [pane, setPane] = useState<Pane>({ kind: "none" });
   const [linkedHousehold, setLinkedHousehold] = useState<HouseholdRecord | null>(null);
   const demo = isDemoChurch(churchId);
+  // A church that has not switched Pastoral Care on cannot open that list, even
+  // from an old link: the picked list falls back to the full roll.
+  const pastoralModuleOn = auth.authenticated ? isModuleActive(auth.user.church, "pastoral-care") : true;
+  const activeTab: LifecycleTab = tab === "under_care" && !pastoralModuleOn ? "all" : tab;
 
   // The family a member belongs to, loaded when their profile opens.
   useEffect(() => {
@@ -138,7 +171,17 @@ export function MembershipWorkspace({ role }: { role: string }) {
   }, [pane, churchId, demo]);
 
   const load = useCallback(
-    async (actorRole: string, churchId?: string) => {
+    async (
+      actorRole: string,
+      churchId?: string,
+      filters: { page: number; query: string; ministry: string; view: LifecycleTab; household: string } = {
+        page: 1,
+        query: "",
+        ministry: "all",
+        view: "all",
+        household: "all",
+      },
+    ) => {
       setLoading(true);
       // Before the acting church is known there is nobody to ask about: calling
       // the server now is what the demo visitor saw as "Sign in required."
@@ -154,31 +197,57 @@ export function MembershipWorkspace({ role }: { role: string }) {
         setChurchName(demoChurch.name);
         setPreviewNo(demoNextMemberNo());
         setError(undefined);
+        setTotalPages(1);
+        setTotalMembers(demoMemberRecords().length);
         setLoading(false);
         return;
       }
       const [result, church, nextNo] = await Promise.all([
-        listMembersFn({ data: { role: actorRole, churchId } }),
+        listMembersPageFn({
+          data: {
+            churchId,
+            page: filters.page,
+            ...(filters.query ? { query: filters.query } : {}),
+            ...(filters.ministry !== "all" ? { ministry: filters.ministry } : {}),
+            ...(filters.view !== "all" ? { view: filters.view } : {}),
+            ...(filters.household !== "all" ? { household: filters.household } : {}),
+          },
+        }),
         currentChurchNameFn({ data: { churchId } }),
         nextMemberNoFn({ data: { churchId } }),
       ]);
       if (result.ok) {
-        setMembers(result.data);
+        setMembers(result.data.members);
+        setCounts(result.data.counts);
+        setServerMinistries(result.data.ministries);
+        setDuplicateNumbers(result.data.duplicates);
+        setTotalMembers(result.data.total);
+        setTotalPages(Math.max(1, Math.ceil(result.data.total / result.data.pageSize)));
         setError(undefined);
+        // The server clamps a page it cannot serve, so the URL is corrected to
+        // the page actually shown rather than left claiming page 9 of 3.
+        if (result.data.page !== filters.page) {
+          void navigate({ search: (previous) => ({ ...previous, page: result.data.page }), replace: true });
+        }
       } else {
         setMembers([]);
+        setCounts({ total: 0, active: 0, newConverts: 0, baptized: 0 });
+        setTotalMembers(0);
+        setTotalPages(1);
         setError(result.error);
       }
       if (church) setChurchName(church);
       if (nextNo) setPreviewNo(nextNo);
       setLoading(false);
     },
-    [],
+    [navigate],
   );
 
   useEffect(() => {
-    void load(role, churchId);
-  }, [load, role, churchId]);
+    void load(role, churchId, { page, query, ministry, view: activeTab, household: householdFilter });
+    // The search text is debounced by the browser's own keystroke pacing: each
+    // change here starts one request, and the newest answer wins in the state.
+  }, [load, role, churchId, page, query, ministry, activeTab, householdFilter]);
 
   // Families of the acting church, used by the family filter and by the check-in
   // desk's guardian-to-children pairing.
@@ -215,31 +284,45 @@ export function MembershipWorkspace({ role }: { role: string }) {
       active = false;
     };
   }, [churchId]);
-  // A church that has not switched Pastoral Care on cannot open that list, even
-  // from an old link: the picked list falls back to the full roll.
-  const pastoralModuleOn = auth.authenticated ? isModuleActive(auth.user.church, "pastoral-care") : true;
-  const activeTab: LifecycleTab = tab === "under_care" && !pastoralModuleOn ? "all" : tab;
-
+  // The demo church keeps its whole roll on this device, so it is still filtered
+  // and searched here. A real church's filtering happens in the database, which
+  // is what makes a search reach members who are not on the open page.
   const rows = useMemo(
     () =>
-      filterMembers(members, {
-        query,
-        tab: activeTab,
-        ministry: ministry === "all" ? null : ministry,
-        lastCheckinByMember: lastCheckins,
-      }).filter(
-        (member) => matchesHouseholdSelection(member.id, householdLinks, householdFilter),
-      ),
-    [members, query, activeTab, ministry, householdLinks, householdFilter, lastCheckins],
+      demo
+        ? filterMembers(members, {
+            query,
+            tab: activeTab,
+            ministry: ministry === "all" ? null : ministry,
+            lastCheckinByMember: lastCheckins,
+          }).filter((member) => matchesHouseholdSelection(member.id, householdLinks, householdFilter))
+        : members,
+    [demo, members, query, activeTab, ministry, lastCheckins, householdLinks, householdFilter],
   );
-  const metrics = useMemo(() => memberMetrics(members), [members]);
+  // The tiles describe the whole roll, not the page on screen: for a real church
+  // the server counts them, and the demo church counts its own device roll.
+  const metrics = useMemo(
+    () =>
+      demo
+        ? memberMetrics(members)
+        : {
+            total: counts.total,
+            active: counts.active,
+            activePercent: counts.total > 0 ? Math.round((counts.active / counts.total) * 100) : 0,
+            newConverts: counts.newConverts,
+            baptized: counts.baptized,
+            baptizedPercent: counts.total > 0 ? Math.round((counts.baptized / counts.total) * 100) : 0,
+          },
+    [demo, members, counts],
+  );
   const ministries = useMemo(
-    () => ministryOptions(members).concat(
-      ministryDirectory
-        .map((entry) => entry.name)
-        .filter((name) => !ministryOptions(members).includes(name)),
-    ),
-    [members],
+    () =>
+      (demo ? ministryOptions(members) : serverMinistries).concat(
+        ministryDirectory
+          .map((entry) => entry.name)
+          .filter((name) => !(demo ? ministryOptions(members) : serverMinistries).includes(name)),
+      ),
+    [demo, members, serverMinistries],
   );
 
   const canEdit = auth.authenticated
@@ -256,7 +339,24 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const refreshAfterSave = async (message: string) => {
     setPane({ kind: "none" });
     setNotice(message);
-    await load(role, churchId);
+    await load(role, churchId, { page, query, ministry, view: activeTab, household: householdFilter });
+  };
+
+  const renumber = async () => {
+    setBusy(true);
+    setError(undefined);
+    const result = await renumberRollFn({ data: { churchId } });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    const moved = result.data.moved;
+    setNotice(
+      result.warning ??
+        `Renumbered ${moved.length} member${moved.length === 1 ? "" : "s"}. Every number on the roll is now its own.`,
+    );
+    await load(role, churchId, { page, query, ministry, view: activeTab, household: householdFilter });
   };
 
   const submitCreate = async (draft: MemberDraft) => {
@@ -342,6 +442,25 @@ export function MembershipWorkspace({ role }: { role: string }) {
           {notice}
         </Notice>
       )}
+      {duplicateNumbers > 0 && (
+        <Notice tone="amber">
+          {duplicateNumbers === 1
+            ? "Two members on this roll print the same member number."
+            : `${duplicateNumbers} member numbers are shared by more than one member.`}{" "}
+          This happens when two churches are joined into one. Renumbering gives the later
+          holders a number nobody else has — no member is removed and no number is reused.
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="ml-2 h-7 text-[11px]"
+            disabled={busy || !canEdit}
+            onClick={() => void renumber()}
+          >
+            {busy ? "Renumbering…" : "Renumber the roll"}
+          </Button>
+        </Notice>
+      )}
       {error && (
         <Notice onDismiss={() => setError(undefined)}>
           {error}
@@ -356,7 +475,14 @@ export function MembershipWorkspace({ role }: { role: string }) {
             <Search className="absolute left-2 top-2 h-3.5 w-3.5 text-muted-foreground" />
             <input
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                const value = event.target.value;
+                setQuery(value);
+                void navigate({
+                  search: (previous) => ({ ...previous, q: value.trim() ? value : undefined, page: undefined }),
+                  replace: true,
+                });
+              }}
               placeholder="Search name, member no, phone or ministry…"
               className="h-8 w-full rounded-md border border-input bg-background pl-7 pr-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
             />
@@ -379,7 +505,18 @@ export function MembershipWorkspace({ role }: { role: string }) {
 
           <select
             value={ministry}
-            onChange={(event) => setMinistry(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value;
+              setMinistry(value);
+              void navigate({
+                search: (previous) => ({
+                  ...previous,
+                  ministry: value === "all" ? undefined : value,
+                  page: undefined,
+                }),
+                replace: true,
+              });
+            }}
             aria-label="Filter by ministry"
             className="h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
@@ -573,8 +710,35 @@ export function MembershipWorkspace({ role }: { role: string }) {
             </table>
           </div>
         )}
-        <div className="flex items-center justify-between border-t border-border px-3 py-2 text-[10px] text-muted-foreground">
-          <span>{rows.length} of {members.length} members</span>
+        {/* The pager. A church of a thousand members reads one page at a time,
+            and the search box above still reaches everyone on the roll. */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-[10px] text-muted-foreground">
+          <span>{demo ? `${rows.length} of ${members.length} members on this device` : pageSummary(page, totalMembers)}</span>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-[10px]"
+              disabled={loading || page <= 1}
+              onClick={() =>
+                void navigate({ search: (previous) => ({ ...previous, page: page - 1 > 1 ? page - 1 : undefined }), replace: true })
+              }
+            >
+              Previous
+            </Button>
+            <span className="px-1">Page {page} of {demo ? 1 : totalPages}</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-[10px]"
+              disabled={loading || page >= (demo ? 1 : totalPages)}
+              onClick={() => void navigate({ search: (previous) => ({ ...previous, page: page + 1 }), replace: true })}
+            >
+              Next
+            </Button>
+          </div>
           <Pill tone="blue">{churchName}</Pill>
           {demo && <Pill tone="green">{demoBadge}</Pill>}
         </div>

@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churchMembers, eventCheckins, memberIdentities, memberNumberCounters } from "@/lib/schema";
 import { identityIdForMember } from "@/features/membership/member-identity.server";
@@ -15,14 +15,18 @@ import {
   canEditNotesOnly,
   canReadDirectory,
   canViewPastoralNotes,
+  clampPage,
   directoryDeniedMessage,
   editDeniedMessage,
   firstDraftError,
   formatMemberId,
   formatPermanentMemberNo,
   localDateIso,
+  memberPageSize,
   nextSequenceFrom,
   normalizeMinistry,
+  pageWindow,
+  renumberPlan,
   validateMemberDraft,
   type MemberChange,
   type MemberDraft,
@@ -160,6 +164,261 @@ export async function listMembers(
       .orderBy(asc(churchMembers.createdAt));
 
     return { ok: true, data: rows.map(toRecord).map((record) => redactForRole(record, roleSlug)) };
+  } catch (error) {
+    return fail(error, "Could not load the member directory. Try again.");
+  }
+}
+
+/**
+ * Renumber this church's roll, when two churches have been joined as one.
+ *
+ * Two churches under one organization each start their own count, so both may
+ * hold `CCOS-2026-00001` and still be perfectly valid — numbers are per church.
+ * When their rolls become one roll those numbers collide. This gives every
+ * holder after the first a number nobody else has, and moves the church's
+ * counter past the new highest number so the next registration cannot collide
+ * either.
+ *
+ * Nothing is deleted and no number is reused: a member who keeps their number
+ * keeps it, and a member who moves keeps their year. The moves are written to
+ * the audit log, one entry naming what changed.
+ */
+export async function renumberRoll(
+  churchId?: string | null,
+  roleSlug = "church-admin",
+): Promise<MembershipResult<{ moved: { from: string; to: string }[] }>> {
+  try {
+    if (!canEditMember(roleSlug)) return { ok: false, error: editDeniedMessage };
+    const church = await resolveChurch(churchId);
+    if (!church) return { ok: false, error: "Create a church in the platform portal first." };
+
+    const db = await getDb();
+    const rows = await db
+      .select({
+        id: churchMembers.id,
+        permanentMemberNo: churchMembers.permanentMemberNo,
+        createdAt: churchMembers.createdAt,
+      })
+      .from(churchMembers)
+      .where(eq(churchMembers.churchId, church.id))
+      .orderBy(asc(churchMembers.createdAt));
+
+    const plan = renumberPlan(rows);
+    if (!plan.length) {
+      return {
+        ok: true,
+        data: { moved: [] },
+        warning: "Every member number on this roll is already its own.",
+      };
+    }
+
+    // Two steps, so swapping two numbers can never collide halfway through:
+    // every moving row is parked on a temporary number, then given its own.
+    const now = new Date().toISOString();
+    for (const [index, move] of plan.entries()) {
+      await db
+        .update(churchMembers)
+        .set({ permanentMemberNo: `TMP-${church.id}-${index}`, updatedAt: now })
+        .where(and(eq(churchMembers.id, move.id), eq(churchMembers.churchId, church.id)));
+    }
+    for (const move of plan) {
+      await db
+        .update(churchMembers)
+        .set({ permanentMemberNo: move.to, updatedAt: now })
+        .where(and(eq(churchMembers.id, move.id), eq(churchMembers.churchId, church.id)));
+    }
+
+    // The counter must clear the highest number now on the roll, or the next
+    // registration would hand out a number a moved member already prints.
+    const highest = nextSequenceFrom(plan.map((move) => move.to)) - 1;
+    const [counter] = await db
+      .select({ lastIssued: memberNumberCounters.lastIssued })
+      .from(memberNumberCounters)
+      .where(eq(memberNumberCounters.churchId, church.id))
+      .limit(1);
+    const onRoll = nextSequenceFrom(rows.map((row) => row.permanentMemberNo)) - 1;
+    const lastIssued = Math.max(counter?.lastIssued ?? 0, highest, onRoll);
+    if (counter) {
+      await db
+        .update(memberNumberCounters)
+        .set({ lastIssued, updatedAt: now })
+        .where(eq(memberNumberCounters.churchId, church.id));
+    } else {
+      await db.insert(memberNumberCounters).values({ churchId: church.id, lastIssued, updatedAt: now });
+    }
+
+    let warning: string | undefined;
+    try {
+      await writeAudit({
+        action: "update",
+        entity: "church_members",
+        entityId: church.id,
+        churchId: church.id,
+        summary: `Renumbered ${plan.length} member${plan.length === 1 ? "" : "s"} after two rolls were joined`,
+        before: Object.fromEntries(plan.map((move) => [move.id, move.from])),
+        after: Object.fromEntries(plan.map((move) => [move.id, move.to])),
+      });
+    } catch {
+      warning = "Renumbered, but the audit entry could not be written.";
+    }
+
+    return {
+      ok: true,
+      data: { moved: plan.map((move) => ({ from: move.from, to: move.to })) },
+      ...(warning ? { warning } : {}),
+    };
+  } catch (error) {
+    return fail(error, "Could not renumber this roll. Try again.");
+  }
+}
+
+/** What one screenful of the directory needs, plus the size of the whole roll. */
+export type MemberPage = {
+  members: MemberRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** The tiles above the list, counted over the whole roll, not this page. */
+  counts: MemberCounts;
+  /** Every ministry this church uses, so the filter lists them all. */
+  ministries: string[];
+  /** How many member numbers are shared by more than one row on this roll. */
+  duplicates: number;
+};
+
+export type MemberCounts = {
+  total: number;
+  active: number;
+  newConverts: number;
+  baptized: number;
+};
+
+/**
+ * One page of the directory, filtered in the database.
+ *
+ * The list used to read every row on every visit. Now the search text, the
+ * ministry and the list being shown are all part of the WHERE clause, so a
+ * church with a thousand members reads twenty-five rows and one count — and a
+ * search still finds somebody who is not on the page that is open.
+ */
+export async function listMembersPage(
+  churchId: string | null | undefined,
+  roleSlug: string,
+  options: {
+    page?: number | undefined;
+    pageSize?: number | undefined;
+    query?: string | undefined;
+    ministry?: string | null | undefined;
+    statuses?: readonly MemberStatus[] | undefined;
+    householdId?: string | undefined;
+    noHousehold?: boolean | undefined;
+    inactiveBefore?: string | undefined;
+    baptized?: boolean | undefined;
+  } = {},
+): Promise<MembershipResult<MemberPage>> {
+  try {
+    if (!canReadDirectory(roleSlug)) return { ok: false, error: directoryDeniedMessage };
+    const church = await resolveChurch(churchId);
+    if (!church) return { ok: false, error: "Create a church in the platform portal first." };
+
+    const db = await getDb();
+    const pageSize = options.pageSize ?? memberPageSize;
+    const where: SQL[] = [eq(churchMembers.churchId, church.id)];
+
+    // Search runs over the whole roll, not the open page: a name typed here
+    // finds its person wherever they sit in the count.
+    const needle = options.query?.trim().toLowerCase();
+    if (needle) {
+      const like = `%${needle.replace(/[%_]/g, "")}%`;
+      const fields = [
+        churchMembers.permanentMemberNo,
+        churchMembers.title,
+        churchMembers.firstName,
+        churchMembers.lastName,
+        churchMembers.email,
+        churchMembers.phone,
+        churchMembers.ministry,
+        churchMembers.servingTitle,
+      ];
+      const anyMatch = or(...fields.map((column) => sql`lower(coalesce(${column}, '')) like ${like}`));
+      if (anyMatch) where.push(anyMatch);
+    }
+
+    const ministry = normalizeMinistry(options.ministry ?? null);
+    if (ministry) where.push(eq(churchMembers.ministry, ministry));
+    if (options.statuses?.length) where.push(inArray(churchMembers.status, [...options.statuses]));
+    if (options.householdId) where.push(eq(churchMembers.householdId, options.householdId));
+    if (options.noHousehold) where.push(isNull(churchMembers.householdId));
+    if (options.baptized) where.push(sql`nullif(trim(coalesce(${churchMembers.waterBaptismDate}, '')), '') is not null`);
+    if (options.inactiveBefore) {
+      // Nobody seen in church since the window opened, or never seen at all.
+      where.push(
+        sql`not exists (select 1 from event_checkins ec where ec.member_no = ${churchMembers.permanentMemberNo} and ec.church_id = ${churchMembers.churchId} and ec.checked_in_at >= ${options.inactiveBefore})`,
+      );
+    }
+
+    const condition = where.length === 1 ? where[0] : and(...where);
+    const counted = await db
+      .select({
+        total: sql<number>`count(*)`,
+        active: sql<number>`sum(case when ${churchMembers.status} = 'active' then 1 else 0 end)`,
+        newConverts: sql<number>`sum(case when ${churchMembers.status} = 'new_convert' then 1 else 0 end)`,
+        baptized: sql<number>`sum(case when nullif(trim(coalesce(${churchMembers.waterBaptismDate}, '')), '') is not null then 1 else 0 end)`,
+      })
+      .from(churchMembers)
+      .where(eq(churchMembers.churchId, church.id));
+    const total = Number(counted[0]?.total ?? 0);
+    const counts: MemberCounts = {
+      total,
+      active: Number(counted[0]?.active ?? 0),
+      newConverts: Number(counted[0]?.newConverts ?? 0),
+      baptized: Number(counted[0]?.baptized ?? 0),
+    };
+
+    // The count for the open list decides how many pages there are; it is a
+    // second cheap count so the tiles keep describing the whole roll.
+    const filtered = await db
+      .select({ total: sql<number>`count(*)` })
+      .from(churchMembers)
+      .where(condition);
+    const filteredTotal = Number(filtered[0]?.total ?? 0);
+
+    const page = clampPage(options.page, filteredTotal, pageSize);
+    const { limit, offset } = pageWindow(page, pageSize);
+    const ministryRows = await db
+      .select({ ministry: churchMembers.ministry })
+      .from(churchMembers)
+      .where(eq(churchMembers.churchId, church.id));
+    // Two rolls joined into one can leave two members printing the same number.
+    // Counting them here is what lets the screen say so and offer the fix.
+    const duplicated = await db
+      .select({ permanentMemberNo: churchMembers.permanentMemberNo })
+      .from(churchMembers)
+      .where(eq(churchMembers.churchId, church.id))
+      .groupBy(churchMembers.permanentMemberNo)
+      .having(sql`count(*) > 1`);
+    const ministries = [...new Set(ministryRows.map((row) => normalizeMinistry(row.ministry)).filter((name): name is string => Boolean(name)))]
+      .sort((a, b) => a.localeCompare(b));
+    const rows = await db
+      .select()
+      .from(churchMembers)
+      .where(condition)
+      .orderBy(asc(churchMembers.createdAt))
+      .limit(limit)
+      .offset(offset);
+
+    return {
+      ok: true,
+      data: {
+        members: rows.map(toRecord).map((record) => redactForRole(record, roleSlug)),
+        total: filteredTotal,
+        page,
+        pageSize,
+        counts,
+        ministries,
+        duplicates: duplicated.length,
+      },
+    };
   } catch (error) {
     return fail(error, "Could not load the member directory. Try again.");
   }

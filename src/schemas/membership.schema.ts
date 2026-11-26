@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { memberStatuses } from "@/features/membership/membership-directory";
+import { memberPageSize, lifecycleTabs, memberStatuses } from "@/features/membership/membership-directory";
 import { churchActorInputSchema, churchOnlyInputSchema } from "./common.schema";
 
 // The member record: one person as the church keeps them.
@@ -59,6 +59,24 @@ export const memberIdInputSchema = z.object({
   role: z.string().default("church-admin"),
   churchId: z.string().optional(),
 });
+
+/**
+ * One page of the directory.
+ *
+ * The search text and the filters travel with the page, because they are part
+ * of the database query: a search finds a member who is not on the open page.
+ * The cap matches the shared paging rule, so no screen can ask for a whole roll.
+ */
+export const memberPageInputSchema = churchActorInputSchema.extend({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(memberPageSize),
+  query: z.string().trim().max(80).optional(),
+  ministry: z.string().trim().optional(),
+  view: z.enum(lifecycleTabs).optional(),
+  household: z.string().trim().optional(),
+});
+
+export type MemberPagePayload = z.infer<typeof memberPageInputSchema>;
 
 /** Reading this church's records, with nothing else named. */
 export const membershipScopeInputSchema = churchOnlyInputSchema;

@@ -344,6 +344,110 @@ export function matchesQuery(member: MemberRecord, query: string): boolean {
     .includes(needle);
 }
 
+/* ── Paging ──────────────────────────────────────────────────────────────── */
+
+/**
+ * How many members one page of the directory holds.
+ *
+ * The list used to read the whole roll on every visit, so a church with a
+ * thousand members paid for a thousand rows to show one screenful. One page at
+ * a time keeps that read small, and the total is fetched separately as a count.
+ */
+export const memberPageSize = 25;
+
+/** A page number from a URL or a button, clamped to what the roll can hold. */
+export function clampPage(page: number | undefined, total: number, pageSize = memberPageSize): number {
+  const last = Math.max(1, Math.ceil(total / pageSize));
+  const wanted = Math.floor(Number.isFinite(page ?? NaN) ? (page as number) : 1);
+  return Math.min(Math.max(1, wanted), last);
+}
+
+/** The row window a page covers, written for a SQL LIMIT/OFFSET. */
+export function pageWindow(page: number, pageSize = memberPageSize): { limit: number; offset: number } {
+  const safePage = Math.max(1, Math.floor(page));
+  return { limit: pageSize, offset: (safePage - 1) * pageSize };
+}
+
+/**
+ * "Showing 26–50 of 312" — the sentence under the list.
+ *
+ * An empty roll says 0–0 so the line never claims rows that are not there.
+ */
+export function pageSummary(page: number, total: number, pageSize = memberPageSize): string {
+  if (total <= 0) return "No members yet";
+  const first = (Math.max(1, page) - 1) * pageSize + 1;
+  const last = Math.min(Math.max(1, page) * pageSize, total);
+  return `Showing ${first}–${last} of ${total}`;
+}
+
+/* ── Merging two rolls ───────────────────────────────────────────────────── */
+
+/**
+ * Give every member of a merged roll a number nobody else holds.
+ *
+ * Two churches under one organization each start their own count, so both may
+ * hold `CCOS-2026-00001`. When their rolls are joined into one church the
+ * numbers collide, and the database refuses the second row. This works out the
+ * survivors and the new numbers before anything is written:
+ *
+ * - the first holder of a number keeps it, oldest row first;
+ * - every later holder is moved past the highest number already in use, taking
+ *   the lowest free ones in turn, so no number is ever handed out twice;
+ * - a number is never moved to a value that already sits further down the roll,
+ *   because that would only create the next collision;
+ * - the year of the record being changed is kept, so an old member keeps their
+ *   year and gains a new count.
+ *
+ * Returns [] when the roll is already clean, so the caller can skip the write.
+ */
+export function renumberPlan(
+  rows: { id: string; permanentMemberNo: string; createdAt?: string | undefined }[],
+  format: (sequence: number, year: number) => string = formatPermanentMemberNo,
+): { id: string; from: string; to: string }[] {
+  const ordered = [...rows].sort((a, b) => {
+    const left = a.createdAt ?? "";
+    const right = b.createdAt ?? "";
+    if (left !== right) return left.localeCompare(right);
+    return a.id.localeCompare(b.id);
+  });
+
+  const number = (row: { permanentMemberNo: string }) => row.permanentMemberNo.trim().toUpperCase();
+
+  // Pass one: whoever arrives first keeps the number they already print.
+  const keeper = new Map<string, string>();
+  for (const row of ordered) {
+    const value = number(row);
+    if (value && !keeper.has(value)) keeper.set(value, row.id);
+  }
+
+  // Every number on the roll stays reserved, so a moved member can never be
+  // given one that another row is still holding.
+  const taken = new Set(keeper.keys());
+  let next = nextSequenceFrom([...taken]);
+
+  const plan: { id: string; from: string; to: string }[] = [];
+  for (const row of ordered) {
+    const value = number(row);
+    if (value && keeper.get(value) === row.id) continue;
+
+    let candidate = format(next, yearOf(row.permanentMemberNo)).toUpperCase();
+    while (taken.has(candidate)) {
+      next += 1;
+      candidate = format(next, yearOf(row.permanentMemberNo)).toUpperCase();
+    }
+    next += 1;
+    taken.add(candidate);
+    plan.push({ id: row.id, from: row.permanentMemberNo, to: candidate });
+  }
+
+  return plan;
+}
+
+function yearOf(memberNo: string): number {
+  const match = memberNo.match(/CCOS-(\d{4})/);
+  return match?.[1] ? Number(match[1]) : 2026;
+}
+
 export function filterMembers(
   members: MemberRecord[],
   options: {
