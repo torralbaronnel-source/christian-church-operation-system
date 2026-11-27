@@ -91,6 +91,27 @@ financeApi.post("/load", async (c) => {
   });
 });
 
+/**
+ * One entry's history, for the drawer.
+ *
+ * Read-only, and asked for only when a drawer is actually opened, so the page
+ * itself pays nothing for it. The guard accepts any finance read the caller
+ * already holds, because the drawer is reachable from the dashboard as well as
+ * from the ledger list.
+ */
+financeApi.post("/ledger/history", async (c) => {
+  const data = z
+    .object({ churchId: churchRef, reference: z.string().trim().min(1).max(120) })
+    .parse(await readBody(c));
+  const access = await requireAnyFinanceRead(data.churchId, [
+    "finance.transactions",
+    "finance.overview",
+    "finance.reports",
+  ]);
+  const { readLedgerHistory } = await import("@/features/finance/ledger.server");
+  return c.json({ entries: await readLedgerHistory(data.reference, access.churchId) });
+});
+
 financeApi.post("/batch/create", async (c) => {
   const data = sundayBatchInputSchema.parse(await readBody(c));
   const access = await requirePortalAccess(data.churchId, "finance.tithes", "write");
@@ -197,6 +218,44 @@ financeApi.post("/expense/void", async (c) => {
   const access = await requirePortalAccess(data.churchId, "finance.expenses", "delete");
   const { voidExpense } = await import("@/features/finance/finance.server");
   return c.json(await voidExpense(data.id, data.reason, access.churchId));
+});
+
+// A church files the paper behind an expense: a receipt, a quotation, a bill.
+//
+// The bytes go into the church's own `financial-documents` folder, so one
+// church's receipt can never be reached from another church's books. The file
+// rules are the ones the bucket already enforces (PDF, CSV, PNG, JPEG, WebP at
+// 8 MB), decided in `storage-rules` so this route cannot decide them differently.
+financeApi.post("/receipt", async (c) => {
+  const data = z
+    .object({
+      fileName: z.string().trim().min(1, "Choose a file to attach."),
+      contentType: z.string().trim().min(1, "Choose a file to attach."),
+      dataBase64: z.string().min(1, "Choose a file to attach."),
+      churchId: churchRef,
+    })
+    .parse(await readBody(c));
+  // Writing the paper behind an expense is an expense duty, not a fund or a
+  // report one: filing a receipt must not need the power to move money.
+  const access = await requirePortalAccess(data.churchId, "finance.expenses", "write");
+  const { churchObjectKey, uploadProblem } = await import("@/lib/storage-rules");
+  const { putObject, publicObjectUrl } = await import("@/lib/storage.server");
+
+  const bytes = Uint8Array.from(atob(data.dataBase64), (char) => char.charCodeAt(0));
+  const problem = uploadProblem({
+    category: "financial-documents",
+    contentType: data.contentType,
+    byteLength: bytes.length,
+  });
+  if (problem) return c.json({ error: problem }, 400);
+
+  const key = churchObjectKey({
+    churchId: access.churchId,
+    category: "financial-documents",
+    fileName: data.fileName,
+  });
+  await putObject(key, bytes, data.contentType);
+  return c.json({ ok: true, url: publicObjectUrl(key), key });
 });
 
 financeApi.post("/account/create", async (c) => {
@@ -466,6 +525,16 @@ financeApi.post("/bir/filing", async (c) => {
       status: z.enum(["open", "filed", "paid", "not-required"]),
       amountMinor: z.number().int().min(0).default(0),
       reference: z.string().optional(),
+      // A generated form is not a filed return. These carry the evidence, and
+      // `filingEvidenceError` in the ledger refuses to mark one filed without them.
+      filedDate: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter the date it was filed as 2026-03-15.")
+        .optional(),
+      confirmationNo: z.string().trim().optional(),
+      paymentReference: z.string().trim().optional(),
+      reviewedBy: z.string().trim().optional(),
+      approvedBy: z.string().trim().optional(),
       churchId: churchRef,
     })
     .parse(await readBody(c));

@@ -310,6 +310,14 @@ export function MembershipWorkspace({ role }: { role: string }) {
         : members,
     [demo, members, query, activeTab, ministry, lastCheckins, householdLinks, householdFilter],
   );
+  // A masked number is the honest sign that this viewer does not hold the
+  // Confidential permission. Only the server decides that, so the note is read
+  // off what came back rather than guessed from a role name. An empty value is
+  // not counted: nobody having a phone is not the same as a phone being hidden.
+  const contactsMasked = rows.some((member) => {
+    const phone = (member.phone ?? "").trim();
+    return phone.length > 0 && isMaskedContact(phone);
+  });
   // The tiles describe the whole roll, not the page on screen: for a real church
   // the server counts them, and the demo church counts its own device roll.
   const metrics = useMemo(
@@ -476,6 +484,14 @@ export function MembershipWorkspace({ role }: { role: string }) {
         <Notice onDismiss={() => setError(undefined)}>
           {error}
           {!canEdit && " Only roles with membership write access can change records."}
+        </Notice>
+      )}
+
+      {contactsMasked && (
+        <Notice>
+          Phone numbers and emails are masked on this roll. The{" "}
+          <span className="font-medium text-foreground">Confidential</span> permission in
+          Access unlocks them, and every unmasked read is written to the data-access log.
         </Notice>
       )}
 

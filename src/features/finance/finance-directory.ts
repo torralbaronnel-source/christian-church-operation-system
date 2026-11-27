@@ -46,6 +46,13 @@ export function formatMoney(minor: number): string {
   return `${sign}₱${pesos.toLocaleString("en-PH")}.${cents}`;
 }
 
+/**
+ * The one currency these books are kept in. Nothing in this app converts money:
+ * a peso is a peso, and the QuickBooks export declares the same code so a
+ * downloaded payload cannot land in a dollar company file.
+ */
+export const currencyCode = "PHP" as const;
+
 export function formatMoneyInput(minor: number): string {
   return (minor / 100).toFixed(2);
 }
@@ -810,6 +817,133 @@ export function inPeriod(day: string, range: PeriodRange): boolean {
   return key >= range.start && key <= range.end;
 }
 
+// ---------------------------------------------------------------------------
+// Date range for a list
+// ---------------------------------------------------------------------------
+//
+// The cockpit picks one stretch of time for the whole screen; a list needs the
+// other shape — "show me March", or "show me the 3rd to the 14th, because that
+// is the period the auditor asked about". Both ends are inclusive and compared
+// as YYYY-MM-DD strings, which is exact for an ISO date and needs no Date
+// object, so a row can never drift a day across a timezone.
+//
+// The four month presets are resolved by periodRange above on purpose: one
+// definition of "this month" in the codebase means the figures on the cockpit
+// and the rows in the list can never disagree about which month it is.
+
+export const tableDatePresets = ["all", "month", "last-month", "quarter", "year", "custom"] as const;
+export type TableDatePreset = (typeof tableDatePresets)[number];
+
+export const tableDateLabels: Record<TableDatePreset, string> = {
+  all: "All dates",
+  month: "This month",
+  "last-month": "Last month",
+  quarter: "This quarter",
+  year: "Year to date",
+  custom: "Custom range",
+};
+
+/** What the reader picked. `from`/`to` are read only for the custom preset. */
+export type TableDateRange = {
+  preset: TableDatePreset;
+  from?: string | undefined;
+  to?: string | undefined;
+};
+
+/** The default: no date filter at all, which is what a list opens on. */
+export const allTableDates: TableDateRange = { preset: "all" };
+
+/** A range after resolution. A null end means that side is unbounded. */
+export type ResolvedTableDateRange = { start: string | null; end: string | null; label: string };
+
+const monthShort = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+/**
+ * `2026-03-04` read back as `4 Mar 2026`. Returns the input when it is not a
+ * plain date, so a malformed value is shown rather than hidden.
+ */
+export function dayLabel(day: string): string {
+  const key = day.slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!match) return day;
+  const [, year, month, date] = match;
+  const name = monthShort[Number(month) - 1];
+  if (!name) return day;
+  return `${Number(date)} ${name} ${year}`;
+}
+
+/** A date input's value, or undefined when it is blank or not a plain date. */
+function normaliseDay(value: string | undefined): string | undefined {
+  const key = value?.slice(0, 10) ?? "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(key) ? key : undefined;
+}
+
+/**
+ * Turn the reader's choice into the two bounds a list compares against.
+ *
+ * A custom range with the ends the wrong way round is swapped rather than
+ * emptied, and the label reports the bounds actually applied — so what the
+ * screen says it is showing is always what it is showing.
+ */
+export function resolveTableDateRange(
+  range: TableDateRange,
+  today = new Date(),
+): ResolvedTableDateRange {
+  if (range.preset === "all") return { start: null, end: null, label: tableDateLabels.all };
+
+  if (range.preset === "custom") {
+    const from = normaliseDay(range.from) ?? null;
+    const to = normaliseDay(range.to) ?? null;
+    // One typed end stays open on the other side: "on or after 1 Jan" must not
+    // quietly become a single day.
+    const [low, high] = from !== null && to !== null && from > to ? [to, from] : [from, to];
+    const label =
+      low !== null && high !== null
+        ? `${dayLabel(low)} – ${dayLabel(high)}`
+        : low !== null
+          ? `On or after ${dayLabel(low)}`
+          : high !== null
+            ? `On or before ${dayLabel(high)}`
+            : tableDateLabels.custom;
+    return { start: low, end: high, label };
+  }
+
+  const built = periodRange(range.preset, today);
+  return { start: built.start, end: built.end, label: built.label };
+}
+
+/**
+ * True when a row's date falls in the range, both ends included.
+ *
+ * A row with no date is NOT inside a bounded range: it cannot be said to belong
+ * to March, and quietly including it would overstate the month's rows. With no
+ * range chosen, every row shows, dated or not.
+ */
+export function withinTableDateRange(
+  day: string | undefined,
+  range: ResolvedTableDateRange,
+): boolean {
+  if (range.start === null && range.end === null) return true;
+  const key = day?.slice(0, 10) ?? "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+  if (range.start !== null && key < range.start) return false;
+  if (range.end !== null && key > range.end) return false;
+  return true;
+}
+
 /** Everything the overview cockpit needs for the chosen stretch of time. */
 export type PeriodSummary = {
   range: PeriodRange;
@@ -890,7 +1024,77 @@ export function monthlyFlow(
   }));
 }
 
+/**
+ * Where the money came from, and where it went, for one period.
+ *
+ * The ledger already records a source on every posted movement, so the dashboard
+ * groups those instead of asking the treasurer to tag anything twice. Shares are
+ * rounded to whole percent for the bar widths; the amounts stay exact in cents.
+ */
+const sourceLabels: Record<string, string> = {
+  offering: "Offerings",
+  "offering-deposit": "Offerings banked",
+  donation: "Donations",
+  expense: "Expenses",
+  "bank-fee": "Bank charges",
+  adjustment: "Adjustments",
+  transfer: "Transfers",
+};
+
+export function sourceBreakdown(
+  snapshot: FinanceSnapshot,
+  range: PeriodRange,
+  kind: "inflow" | "outflow",
+): { key: string; label: string; minor: number; share: number }[] {
+  const posted = snapshot.transactions.filter(
+    (t) =>
+      t.status === "posted" &&
+      t.kind === kind &&
+      t.sourceType !== "adjustment" &&
+      t.sourceType !== "transfer" &&
+      inPeriod(t.occurredAt, range),
+  );
+  const byKey = new Map<string, number>();
+  for (const txn of posted) {
+    const key = txn.sourceType ?? "other";
+    byKey.set(key, (byKey.get(key) ?? 0) + txn.amountMinor);
+  }
+  const total = [...byKey.values()].reduce((sum, minor) => sum + minor, 0);
+  return [...byKey.entries()]
+    .map(([key, minor]) => ({
+      key,
+      label: sourceLabels[key] ?? key.charAt(0).toUpperCase() + key.slice(1).replace(/-/g, " "),
+      minor,
+      share: total > 0 ? Math.round((minor / total) * 100) : 0,
+    }))
+    .sort((a, b) => b.minor - a.minor);
+}
+
 /* ----------------------------------------------------------------- filters */
+
+/**
+ * How one finance row reads on a phone.
+ *
+ * A six-column money table on a 390 px screen hides what the reader came for:
+ * the amount sits off to the right behind a sideways scroll, and the row loses
+ * the label that says what it is. So below the `md` breakpoint each row is drawn
+ * as a card instead — the label it is known by leads, the first amount sits
+ * beside it, and every other column follows as a label/value pair underneath.
+ *
+ * The lead is the first readable column rather than a named one, so a screen that
+ * reorders its columns keeps working without touching this rule. When a table has
+ * only amounts to show, the lead is that amount and there is no second copy of it.
+ */
+export function phoneCardParts<T extends { id: string; numeric?: boolean | undefined }>(
+  columns: T[],
+): { lead: T | undefined; amount: T | undefined; rest: T[] } {
+  const lead = columns.find((column) => !column.numeric) ?? columns[0];
+  // A lead that is itself an amount already fills that slot, so asking for the
+  // first numeric column would put a second figure on the same line.
+  const amount = lead && !lead.numeric ? columns.find((column) => column.numeric) : undefined;
+  const rest = columns.filter((column) => column !== lead && column !== amount);
+  return { lead, amount, rest };
+}
 
 export const expenseFilters = ["all", ...expenseStatuses] as const;
 export type ExpenseFilter = (typeof expenseFilters)[number];
@@ -925,3 +1129,79 @@ export const financePeriods: string[] = (() => {
   for (let i = 0; i < 3; i += 1) years.push(String(now.getFullYear() - i));
   return years;
 })();
+
+// ---------------------------------------------------------------------------
+// Who recorded an entry, and what happened to it since
+// ---------------------------------------------------------------------------
+/**
+ * One row of an entry's history, as the drawer shows it.
+ *
+ * It is read from the audit trail, never stored on the entry itself: the trail
+ * is append-only evidence, so a later edit can never rewrite who did what.
+ */
+export type LedgerHistoryEntry = {
+  id: string;
+  action: "create" | "update" | "delete";
+  actor: string;
+  summary: string;
+  at: string;
+};
+
+/** A step of that history, in the shape the drawer's timeline already draws. */
+export type LedgerHistoryStep = { label: string; note: string; at: string; done: boolean };
+
+/** The actor recorded when nobody was signed in - a scheduled job, not a person. */
+export const automaticActor = "system";
+
+/**
+ * How the drawer names an actor.
+ *
+ * A job and a person must not read the same: "system" is not somebody a
+ * treasurer can go and ask, so it is spelled out as the automatic one.
+ */
+export function actorLabel(actor: string | null | undefined): string {
+  const name = (actor ?? "").trim();
+  if (!name || name === automaticActor) return "Recorded automatically by COSS";
+  return name;
+}
+
+/**
+ * Who recorded the entry: the person on its earliest "create" row.
+ *
+ * Returns `undefined` when the trail holds nothing for the entry, so the screen
+ * can say the history is unavailable instead of inventing a name. Rows arrive
+ * newest-first from the read, so the oldest one is found by date and not by
+ * position.
+ */
+export function recordedByOf(entries: LedgerHistoryEntry[]): string | undefined {
+  const creates = entries
+    .filter((entry) => entry.action === "create")
+    .sort((a, b) => a.at.localeCompare(b.at));
+  const earliest = creates[0];
+  if (earliest) return actorLabel(earliest.actor);
+  const oldest = [...entries].sort((a, b) => a.at.localeCompare(b.at))[0];
+  return oldest ? actorLabel(oldest.actor) : undefined;
+}
+
+/**
+ * The entry's history, newest first, in plain sentences.
+ *
+ * The label says what kind of change it was in everyday words - a treasurer
+ * reading "Recorded" and "Changed" needs no glossary, and "Removed" is only
+ * ever a reversal, because a posted entry is never deleted.
+ */
+export function ledgerHistorySteps(entries: LedgerHistoryEntry[]): LedgerHistoryStep[] {
+  const label: Record<LedgerHistoryEntry["action"], string> = {
+    create: "Recorded",
+    update: "Changed",
+    delete: "Reversed",
+  };
+  return [...entries]
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .map((entry) => ({
+      label: label[entry.action] ?? "Changed",
+      note: `${entry.summary} - ${actorLabel(entry.actor)}`,
+      at: entry.at,
+      done: true,
+    }));
+}

@@ -5,7 +5,7 @@ import { daughterChurchesOf } from "@/lib/church-scope.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
 import { memberStatuses, inactivityWindowStart } from "@/features/membership/membership-directory";
 import {
-  mayReadUnmaskedContacts,
+  capabilitiesFromPermissions,
   platformCapabilities,
   redactMemberForViewer,
   type RedactCapabilities,
@@ -58,25 +58,26 @@ import {
  *
  * Three separate answers, because the law separates them: a reader may hold the
  * contact details yet not the birthdays, and the confidential pastoral log is a
- * third permission again. All three are asked at once — waiting for them in turn
- * would triple the latency of every member list.
+ * third permission again. All the grants are asked at once — waiting for them in
+ * turn would triple the latency of every member list.
+ *
+ * Masking is decided by the **Confidential** permission (`membership` ×
+ * `view-confidential`), never by the seat's name: the seat list only decides what
+ * the seeder grants by default, so a church can give Confidential to its own
+ * secretariat, or take it off a seat that should never have held it, and the
+ * register follows without a code change.
  */
 async function redactCapabilities(churchId: string): Promise<RedactCapabilities> {
   const identity = await import("@/lib/auth-session.server").then((m) => m.requestIdentity());
   if (identity.developer) return { contacts: true, demographics: true, pastoral: true };
   const person = identity.session?.person;
-  if (!person) return { contacts: false, demographics: false, pastoral: false };
+  if (!person) return capabilitiesFromPermissions({ confidential: false, pastoral: false });
   // A platform session is the console's own sign-in. `developer` is false while a
   // session exists, and its role slug is a platform tier (`platform-owner`) rather
   // than a church seat, so it has to be answered by tier here — otherwise it fell
   // through to church permissions a platform operator was never granted, and the
   // owner saw masked numbers in the churches they own.
   if (identity.session?.isPlatform) return platformCapabilities(person.platformRole);
-  // A pastoral seat already holds all three tiers, so asking for the two
-  // permissions cannot change the answer — it only adds queries that can fail.
-  // A failed permission read used to take the whole member record down with it.
-  if (mayReadUnmaskedContacts(person.roleSlug))
-    return { contacts: true, demographics: true, pastoral: true };
   const held = async (resource: string, action: "read" | "view-confidential") => {
     try {
       return (await effectivePersonAccess(churchId, person.id, resource, action)).allowed;
@@ -85,11 +86,13 @@ async function redactCapabilities(churchId: string): Promise<RedactCapabilities>
       return false;
     }
   };
-  const [demographics, pastoral] = await Promise.all([
+  const [confidential, pastoral] = await Promise.all([
     held("membership", "view-confidential"),
-    held("membership.pastoral-notes", "read"),
+    // The same action the pastoral log itself is guarded with, so the two can
+    // never drift into disagreeing about who may read a care note.
+    held("membership.pastoral-notes", "view-confidential"),
   ]);
-  return { contacts: false, demographics, pastoral };
+  return capabilitiesFromPermissions({ confidential, pastoral });
 }
 
 /**

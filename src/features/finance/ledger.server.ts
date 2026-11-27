@@ -1,6 +1,7 @@
-import { and, asc, eq, gte, lte } from "drizzle-orm";
-import { getDb } from "@/lib/db.server";
+import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
+import { getActivityDb, getDb } from "@/lib/db.server";
 import {
+  auditLogs,
   birDocumentSeries,
   birFilings,
   churches,
@@ -11,11 +12,13 @@ import {
   journalEntries,
   journalLines,
   ledgerAccounts,
+  organizations,
   qbExportBatches,
   taxCodes,
 } from "@/lib/schema";
 import { chooseChurchMessage, missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { writeAudit, type AuditWrite } from "@/features/audit-log/audit.server";
+import type { LedgerHistoryEntry } from "./finance-directory";
 import {
   accountClassOfQbType,
   balanceSheet,
@@ -26,8 +29,10 @@ import {
   birForms,
   daysUntilDue,
   defaultChartOfAccounts,
+  effectiveRegistration,
   exportBatchError,
   exportPeriodKey,
+  filingEvidenceError,
   incomeStatement,
   journalEntryError,
   normalSideOf,
@@ -58,7 +63,7 @@ import {
 // The important property this file protects: the church's existing finance
 // modules are the source of truth for what happened. Nothing here changes an
 // offering, a donation or an expense. It reads them and posts the double-entry
-// consequence, once, keyed by the record it came from â€” so running it twice
+// consequence, once, keyed by the record it came from — so running it twice
 // posts nothing twice.
 
 export type LedgerResult<T> =
@@ -93,7 +98,7 @@ async function audit(input: AuditWrite): Promise<string | undefined> {
   }
 }
 
-/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ seed setup â”€â”€â”€â”€ */
+/* ───────────────────────────────────────────────────────── seed setup ──── */
 
 /**
  * Give a church its chart of accounts and its starting tax codes.
@@ -175,7 +180,7 @@ export async function ensureLedgerSetup(churchId: string): Promise<void> {
     .onConflictDoNothing();
 }
 
-/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ reads â”€â”€â”€ */
+/* ────────────────────────────────────────────────────────────── reads ─── */
 
 function toAccountRecord(row: typeof ledgerAccounts.$inferSelect, fundKind?: string): LedgerAccountRecord {
   return {
@@ -214,6 +219,7 @@ export async function loadLedger(
     const [church] = await db
       .select({
         name: churches.name,
+        organizationId: churches.organizationId,
         birRegisteredName: churches.birRegisteredName,
         birTin: churches.birTin,
         birRdoCode: churches.birRdoCode,
@@ -223,6 +229,33 @@ export async function loadLedger(
       .where(eq(churches.id, id))
       .limit(1);
     if (!church) return { ok: false, error: otherChurchMessage };
+
+    // The taxpayer need not be the local church: a congregation under a mother
+    // organization is registered under the mother's TIN. `effectiveRegistration`
+    // decides which level governs and never mixes the two.
+    const organization = church.organizationId
+      ? (
+          await db
+            .select({
+              registeredName: organizations.birRegisteredName,
+              tin: organizations.birTin,
+              rdoCode: organizations.birRdoCode,
+              exemptionBasis: organizations.birExemptionBasis,
+            })
+            .from(organizations)
+            .where(eq(organizations.id, church.organizationId))
+            .limit(1)
+        )[0]
+      : undefined;
+    const registration = effectiveRegistration(
+      {
+        registeredName: church.birRegisteredName,
+        tin: church.birTin,
+        rdoCode: church.birRdoCode,
+        exemptionBasis: church.birExemptionBasis,
+      },
+      organization,
+    );
 
     const year = options?.year ?? new Date().getUTCFullYear();
     const month = options?.throughMonth ?? new Date().getUTCMonth() + 1;
@@ -330,10 +363,10 @@ export async function loadLedger(
     const overdue = calendar.filter((row) => row.status === "open" && row.daysUntilDue < 0).length;
     const open = calendar.filter((row) => row.status === "open").length;
     const readiness = birReadiness({
-      registeredName: church.birRegisteredName,
-      tin: church.birTin,
-      rdoCode: church.birRdoCode,
-      exemptionBasis: church.birExemptionBasis,
+      registeredName: registration.registeredName,
+      tin: registration.tin,
+      rdoCode: registration.rdoCode,
+      exemptionBasis: registration.exemptionBasis,
       taxCodeCount: taxRows.length,
       taxCodesWithSource: taxRows.filter((row) => Boolean(row.source?.trim())).length,
       officialSeriesReady: seriesRows.some((row) => Boolean(row.atpNo?.trim()) && Boolean(row.isActive)),
@@ -349,6 +382,7 @@ export async function loadLedger(
       data: {
         churchId: id,
         churchName: church.name,
+        registration,
         fiscalYear: year,
         accounts,
         entries,
@@ -411,7 +445,7 @@ export async function loadLedger(
   }
 }
 
-/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ posting the books â”€â”€ */
+/* ─────────────────────────────────────────────────── posting the books ── */
 
 export type PostingSummary = {
   posted: number;
@@ -426,7 +460,7 @@ export type PostingSummary = {
  * rewriting the cash modules: the offering batch, the donation and the expense
  * stay exactly where they are, and this step books their double-entry
  * consequence once. Idempotent by `sourceId`, so running it on every visit is
- * safe â€” the second run finds everything already posted and writes nothing.
+ * safe — the second run finds everything already posted and writes nothing.
  */
 export async function postFinanceDocuments(
   churchId?: string | null,
@@ -599,7 +633,7 @@ export async function postFinanceDocuments(
   }
 }
 
-/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ QuickBooks hand-off â”€â”€â”€â”€â”€â”€ */
+/* ───────────────────────────────────────────── QuickBooks hand-off ────── */
 
 export type ExportResult = {
   batchId: string;
@@ -752,7 +786,7 @@ export async function exportQuickBooksPeriod(
       entity: "qb_export_batches",
       entityId: batchId,
       churchId: id,
-      summary: `Exported ${periodKey} to QuickBooks â€” ${payload.length} entries`,
+      summary: `Exported ${periodKey} to QuickBooks — ${payload.length} entries`,
       after: { period: periodKey, entries: String(payload.length), debit: String(totalDebitMinor) },
     });
 
@@ -766,7 +800,7 @@ export async function exportQuickBooksPeriod(
   }
 }
 
-/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ BIR configuration â”€â”€â”€â”€â”€â”€â”€ */
+/* ───────────────────────────────────────────── BIR configuration ─────── */
 
 export async function saveBirIdentity(
   churchId: string | null | undefined,
@@ -861,7 +895,7 @@ export async function saveTaxCode(
     if (!input.code.trim()) return { ok: false, error: "Give the tax code a short code, for example VAT12." };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.effectiveFrom)) return { ok: false, error: "Choose the date the rate takes effect." };
     if (!Number.isInteger(input.rateBp) || input.rateBp < 0 || input.rateBp > 10_000) {
-      return { ok: false, error: "A rate is basis points between 0 and 10000 â€” 1200 means 12%." };
+      return { ok: false, error: "A rate is basis points between 0 and 10000 — 1200 means 12%." };
     }
     if (!input.source.trim()) {
       return { ok: false, error: "Say where this rate came from, so nobody has to guess later." };
@@ -900,7 +934,19 @@ export async function saveTaxCode(
 
 export async function saveFiling(
   churchId: string | null | undefined,
-  input: { formCode: string; periodLabel: string; status: "open" | "filed" | "paid" | "not-required"; amountMinor: number; reference?: string | undefined },
+  input: {
+    formCode: string;
+    periodLabel: string;
+    status: "open" | "filed" | "paid" | "not-required";
+    amountMinor: number;
+    reference?: string | undefined;
+    /** The day the BIR actually received it, YYYY-MM-DD. Required once filed. */
+    filedDate?: string | undefined;
+    confirmationNo?: string | undefined;
+    paymentReference?: string | undefined;
+    reviewedBy?: string | undefined;
+    approvedBy?: string | undefined;
+  },
 ): Promise<LedgerResult<{ id: string }>> {
   try {
     const gate = await requireChurchId(churchId);
@@ -908,6 +954,18 @@ export async function saveFiling(
     const id = gate.id;
     const form = birFormByCode(input.formCode);
     if (!form) return { ok: false, error: `BIR Form ${input.formCode} is not in the calendar.` };
+
+    // A generated form is not a filed return. Nothing may be marked filed
+    // without the date, the confirmation reference and two named people.
+    const evidenceError = filingEvidenceError({
+      status: input.status,
+      filedAt: input.filedDate,
+      confirmationNo: input.confirmationNo,
+      paymentReference: input.paymentReference,
+      reviewedBy: input.reviewedBy,
+      approvedBy: input.approvedBy,
+    });
+    if (evidenceError) return { ok: false, error: evidenceError };
 
     const [yearPart, quarterPart] = input.periodLabel.split("-");
     const year = Number(yearPart);
@@ -918,7 +976,10 @@ export async function saveFiling(
 
     const db = await getDb();
     const filingId = `bif_${id.slice(-6)}_${input.formCode}_${input.periodLabel.replace(/-/g, "")}`;
-    const filedAt = input.status === "filed" || input.status === "paid" ? new Date().toISOString() : null;
+    const now = new Date().toISOString();
+    const isFiled = input.status === "filed" || input.status === "paid";
+    const reviewer = input.reviewedBy?.trim() || null;
+    const approver = input.approvedBy?.trim() || null;
     const values = {
       periodStart: period.start,
       periodEnd: period.end,
@@ -926,8 +987,15 @@ export async function saveFiling(
       status: input.status,
       amountMinor: Math.max(0, Math.trunc(input.amountMinor)),
       reference: input.reference?.trim() || null,
-      filedAt,
-      updatedAt: new Date().toISOString(),
+      confirmationNo: input.confirmationNo?.trim() || null,
+      paymentReference: input.paymentReference?.trim() || null,
+      reviewedBy: reviewer,
+      approvedBy: approver,
+      reviewedAt: reviewer ? now : null,
+      approvedAt: approver ? now : null,
+      // The day the BIR received it, never the moment this row was saved.
+      filedAt: isFiled ? input.filedDate?.trim() || null : null,
+      updatedAt: now,
     };
 
     const [existing] = await db.select({ id: birFilings.id }).from(birFilings).where(eq(birFilings.id, filingId)).limit(1);
@@ -949,7 +1017,13 @@ export async function saveFiling(
       entityId: filingId,
       churchId: id,
       summary: `Marked BIR Form ${input.formCode} for ${input.periodLabel} as ${input.status}`,
-      after: { due: period.dueDate, amount: String(values.amountMinor) },
+      after: {
+        due: period.dueDate,
+        amount: String(values.amountMinor),
+        confirmation: values.confirmationNo ?? "",
+        reviewedBy: values.reviewedBy ?? "",
+        approvedBy: values.approvedBy ?? "",
+      },
     });
     return { ok: true, data: { id: filingId }, ...(warning ? { warning } : {}) };
   } catch (error) {
@@ -960,4 +1034,55 @@ export async function saveFiling(
 /** The helper the screen uses to know which month an entry belongs to. */
 export function periodKeyOf(entryDate: string): string {
   return exportPeriodKey(entryDate);
+}
+
+/**
+ * One ledger entry's history, newest first, as the drawer shows it.
+ *
+ * It comes from the audit trail on the activity store, which is append-only -
+ * so this can tell a treasurer who recorded an entry and what happened to it
+ * afterwards, and no later edit can rewrite that.
+ *
+ * Two rules keep it honest:
+ *
+ * - The church is matched on the trail rows, not only on the entry, so a
+ *   reference belonging to another tenant cannot be read through this door.
+ * - A missing trail returns an empty history. The screen then says so instead of
+ *   showing a name nobody can be sure of.
+ *
+ * Finance stays per church on purpose (a shared view must never restate the
+ * books), so this deliberately does not widen to a sister church.
+ */
+export async function readLedgerHistory(
+  reference: string,
+  churchId: string,
+): Promise<LedgerHistoryEntry[]> {
+  const trimmed = reference.trim();
+  if (!trimmed || !churchId) return [];
+  const db = await getActivityDb();
+  const rows = await db
+    .select({
+      id: auditLogs.id,
+      action: auditLogs.action,
+      actor: auditLogs.actor,
+      summary: auditLogs.summary,
+      createdAt: auditLogs.createdAt,
+    })
+    .from(auditLogs)
+    .where(
+      and(
+        eq(auditLogs.entity, "finance_transactions"),
+        eq(auditLogs.entityId, trimmed),
+        eq(auditLogs.churchId, churchId),
+      ),
+    )
+    .orderBy(desc(auditLogs.createdAt))
+    .limit(50);
+  return rows.map((row) => ({
+    id: row.id,
+    action: row.action === "create" || row.action === "delete" ? row.action : "update",
+    actor: row.actor,
+    summary: row.summary,
+    at: row.createdAt,
+  }));
 }

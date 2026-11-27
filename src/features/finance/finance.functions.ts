@@ -1,6 +1,6 @@
 import { apiRequest } from "@/lib/api-client";
 import type { LedgerView } from "./ledger-directory";
-import type { FinanceSnapshot, GivingStatement } from "./finance-directory";
+import type { FinanceSnapshot, GivingStatement, LedgerHistoryEntry } from "./finance-directory";
 
 // Client-callable finance functions.
 //
@@ -38,6 +38,21 @@ export const createDonationFn = (input: Wrapped<ChurchRef> & { data: unknown }) 
 
 export const createExpenseFn = (input: Wrapped<ChurchRef> & { data: unknown }) =>
   apiRequest<{ ok: boolean; error?: string }>("/api/finance/expense/create", {
+    method: "POST",
+    body: input.data,
+  });
+
+/**
+ * File the paper behind an expense and get back its stored address.
+ *
+ * The bytes travel as base64 inside the JSON body, the same way an event cover
+ * and a church brand asset already do, because the worker has no multipart
+ * parser. The address it returns is what the expense form saves.
+ */
+export const uploadReceiptFn = (input: {
+  data: { fileName: string; contentType: string; dataBase64: string; churchId?: string | null };
+}) =>
+  apiRequest<{ ok: boolean; url: string; key: string }>("/api/finance/receipt", {
     method: "POST",
     body: input.data,
   });
@@ -181,9 +196,34 @@ export const saveTaxCodeFn = (
   });
 
 export const saveFilingFn = (
-  input: Wrapped<{ formCode: string; periodLabel: string; status: string; amountMinor: number; reference?: string } & ChurchRef>,
+  input: Wrapped<
+    {
+      formCode: string;
+      periodLabel: string;
+      status: string;
+      amountMinor: number;
+      reference?: string;
+      filedDate?: string;
+      confirmationNo?: string;
+      paymentReference?: string;
+      reviewedBy?: string;
+      approvedBy?: string;
+    } & ChurchRef
+  >,
 ) =>
   apiRequest<{ ok: boolean; error?: string; warning?: string }>("/api/finance/bir/filing", {
+    method: "POST",
+    body: input.data,
+  });
+
+/**
+ * One entry's history, for the drawer.
+ *
+ * Asked for only when a drawer is opened, so the finance page itself pays
+ * nothing for it.
+ */
+export const loadLedgerHistoryFn = (input: Wrapped<{ churchId?: string | null; reference: string }>) =>
+  apiRequest<{ entries: LedgerHistoryEntry[] }>("/api/finance/ledger/history", {
     method: "POST",
     body: input.data,
   });

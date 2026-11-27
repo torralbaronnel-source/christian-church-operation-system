@@ -1,7 +1,17 @@
 import { ArrowLeftRight, FileText, HandCoins, Receipt, ShieldCheck, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { formatMoney, type AccountRecord, type BatchRecord, type ExpenseRecord, type FundRecord, type TransactionRecord } from "./finance-directory";
+import {
+  formatMoney,
+  ledgerHistorySteps,
+  recordedByOf,
+  type AccountRecord,
+  type BatchRecord,
+  type ExpenseRecord,
+  type FundRecord,
+  type LedgerHistoryEntry,
+  type TransactionRecord,
+} from "./finance-directory";
 import { Money, Pill, type Tone } from "./finance-ui";
 
 // A slide-over drawer, not a page. Clicking a row in the ledger or an expense
@@ -125,16 +135,25 @@ export function FinancialDrawer({
   target,
   accounts,
   funds,
+  history,
+  historyState,
   onClose,
   onVoid,
 }: {
   target: DrawerTarget;
   accounts: AccountRecord[];
   funds: FundRecord[];
+  /** The entry's trail, once read. `undefined` means it is not loaded. */
+  history?: LedgerHistoryEntry[] | undefined;
+  historyState?: "loading" | "ready" | "unavailable" | undefined;
   onClose: () => void;
   onVoid?: (expense: ExpenseRecord) => void;
 }) {
   const open = target.kind !== "none";
+  // Who recorded it, and what happened since. Both come from the trail, so an
+  // entry with no trail shows neither rather than a guessed name.
+  const recordedBy = target.kind === "transaction" && history ? recordedByOf(history) : undefined;
+  const trail = target.kind === "transaction" && history && history.length ? ledgerHistorySteps(history) : undefined;
   const accountName = (id?: string | undefined) =>
     id ? (accounts.find((a) => a.id === id)?.name ?? id) : "Unassigned";
   const fundName = (id?: string | undefined) => (id ? (funds.find((f) => f.id === id)?.name ?? "—") : "—");
@@ -166,10 +185,25 @@ export function FinancialDrawer({
                   { label: "Fund", value: fundName(target.transaction.fundId) },
                   { label: "Memo", value: target.transaction.memo ?? "—" },
                   { label: "Source", value: target.transaction.sourceType ?? "—" },
+                  { label: "Recorded by", value: recordedBy ?? "Not in the trail" },
                 ]}
               />
               <Section title="Audit trail">
-                <StepList steps={transactionTimeline(target.transaction)} />
+                {historyState === "loading" && (
+                  <p className="text-[11px] text-muted-foreground">Reading the trail...</p>
+                )}
+                {historyState === "unavailable" && (
+                  <p className="text-[11px] text-muted-foreground">
+                    The trail for this entry could not be read, so who recorded it is unknown.
+                  </p>
+                )}
+                <StepList steps={trail ?? transactionTimeline(target.transaction)} />
+                {trail && (
+                  <p className="mt-2 text-[11px] text-muted-foreground">
+                    {trail.length} change{trail.length === 1 ? "" : "s"} on record. A posted entry is
+                    only ever reversed, never deleted.
+                  </p>
+                )}
               </Section>
             </div>
           </>

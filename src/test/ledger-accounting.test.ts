@@ -498,7 +498,7 @@ describe("QuickBooks export", () => {
 let client: Client;
 
 const ddl = [
-  `CREATE TABLE churches (id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', bir_registered_name TEXT, bir_tin TEXT, bir_rdo_code TEXT, bir_exemption_basis TEXT, updated_at TEXT)`,
+  `CREATE TABLE churches (id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', organization_id TEXT, bir_registered_name TEXT, bir_tin TEXT, bir_rdo_code TEXT, bir_exemption_basis TEXT, updated_at TEXT)`,
   `CREATE TABLE funds (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, restriction TEXT NOT NULL DEFAULT 'unrestricted', created_at TEXT, updated_at TEXT)`,
   `CREATE TABLE finance_accounts (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, fund_id TEXT, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'bank', opening_balance INTEGER NOT NULL DEFAULT 0, created_at TEXT, updated_at TEXT)`,
   `CREATE TABLE expenses (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, payee TEXT NOT NULL DEFAULT '', purpose TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'Other', amount_minor INTEGER NOT NULL DEFAULT 0, requested_by TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'paid', created_at TEXT, updated_at TEXT)`,
@@ -508,7 +508,7 @@ const ddl = [
   `CREATE TABLE journal_lines (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, entry_id TEXT NOT NULL, account_id TEXT NOT NULL, fund_id TEXT, debit_minor INTEGER NOT NULL DEFAULT 0, credit_minor INTEGER NOT NULL DEFAULT 0, memo TEXT, created_at TEXT, updated_at TEXT)`,
   `CREATE TABLE tax_codes (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, rate_bp INTEGER NOT NULL DEFAULT 0, bir_form TEXT, effective_from TEXT NOT NULL, effective_to TEXT, source TEXT, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT, updated_at TEXT)`,
   `CREATE TABLE bir_document_series (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, document_kind TEXT NOT NULL, atp_no TEXT, prefix TEXT NOT NULL DEFAULT '', next_number INTEGER NOT NULL DEFAULT 1, padding INTEGER NOT NULL DEFAULT 6, effective_from TEXT, effective_to TEXT, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT, updated_at TEXT)`,
-  `CREATE TABLE bir_filings (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, form_code TEXT NOT NULL, period_label TEXT NOT NULL, period_start TEXT NOT NULL, period_end TEXT NOT NULL, due_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', amount_minor INTEGER NOT NULL DEFAULT 0, reference TEXT, filed_at TEXT, notes TEXT, created_at TEXT, updated_at TEXT)`,
+  `CREATE TABLE bir_filings (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, form_code TEXT NOT NULL, period_label TEXT NOT NULL, period_start TEXT NOT NULL, period_end TEXT NOT NULL, due_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', amount_minor INTEGER NOT NULL DEFAULT 0, reference TEXT, filed_at TEXT, notes TEXT, confirmation_no TEXT, payment_reference TEXT, reviewed_by TEXT, approved_by TEXT, reviewed_at TEXT, approved_at TEXT, created_at TEXT, updated_at TEXT)`,
   `CREATE TABLE qb_export_batches (id TEXT PRIMARY KEY, church_id TEXT NOT NULL, period_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft', entry_count INTEGER NOT NULL DEFAULT 0, total_debit_minor INTEGER NOT NULL DEFAULT 0, total_credit_minor INTEGER NOT NULL DEFAULT 0, payload_json TEXT, reference TEXT, exported_at TEXT, pushed_at TEXT, created_at TEXT, updated_at TEXT)`,
 ];
 

@@ -107,17 +107,49 @@ export function isMaskedContact(value: string | null | undefined): boolean {
 }
 
 /**
- * The seats allowed to read a member's phone and email unmasked.
+ * The seats whose **default** grant holds the Confidential permission on the
+ * member register, so they read a phone number unmasked.
  *
- * RA 10173 draws this line by role, not by "can open the member list": a
+ * This is the seed, not the authority. The live decision is the Confidential
+ * permission (`membership` × `view-confidential`) resolved per person and per
+ * church, which is why a church can hand it to its own secretariat or take it
+ * away from a seat that should not hold it. Keep this list in step with
+ * `defaultRoleDefinitions`: `privacy-compliance.test.ts` pins the answers so a
+ * silent drift between the two shows up as a failure rather than a leak.
+ *
+ * RA 10173 draws the line here rather than at "can open the member list": a
  * department head needs the roster, but not fifty phone numbers they could carry
- * home in their pocket. These three are the seats that answer a pastoral
- * emergency at eleven at night. Anyone else gets the masked form.
+ * home in a pocket.
  */
-const unmaskedContactRoles = new Set(["church-admin", "senior-pastor", "associate-pastor"]);
+const defaultUnmaskedContactRoles = new Set(["church-admin", "senior-pastor", "associate-pastor"]);
 
 export function mayReadUnmaskedContacts(roleSlug: string | null | undefined): boolean {
-  return unmaskedContactRoles.has((roleSlug ?? "").trim().toLowerCase());
+  return defaultUnmaskedContactRoles.has((roleSlug ?? "").trim().toLowerCase());
+}
+
+/**
+ * The three visibility tiers, decided by the Confidential permission.
+ *
+ * Contact details and demographics both hang on `membership` ×
+ * `view-confidential` — the column Access labels **Confidential** — so masking
+ * follows a grant an admin can change, never a job title spelled out in code.
+ * The pastoral log stays a separate, narrower grant: holding Confidential over
+ * the register is not the same as being trusted with what a person told a pastor.
+ *
+ * Both callers pass what the permission engine answered, so this stays a pure
+ * mapping and no branch here can grant more than it was told.
+ */
+export function capabilitiesFromPermissions(input: {
+  /** `membership` × `view-confidential`. */
+  confidential: boolean;
+  /** `membership.pastoral-notes` × `view-confidential`, never implied by the above. */
+  pastoral: boolean;
+}): RedactCapabilities {
+  return {
+    contacts: input.confidential,
+    demographics: input.confidential,
+    pastoral: input.pastoral,
+  };
 }
 
 /**

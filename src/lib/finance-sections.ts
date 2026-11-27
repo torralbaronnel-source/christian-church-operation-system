@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, BarChart3, Gift, HandCoins, Landmark, LayoutGrid, PiggyBank, Receipt,
+  ArrowLeftRight, BarChart3, Gift, HandCoins, Landmark, LayoutGrid, PiggyBank, Receipt, ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 
@@ -36,6 +36,75 @@ export const financeSections: FinanceSection[] = [
 ];
 
 export const financeSectionIds = financeSections.map((s) => s.id) as [FinanceSectionId, ...FinanceSectionId[]];
+
+/**
+ * The five doors a treasurer actually walks through.
+ *
+ * The eight sub-modules above are how the books are organised; they are not how a
+ * church treasurer thinks. They think: money came in, money went out, look after
+ * the church's money, read the reports, keep up with the BIR. These five groups are
+ * that list, and every screen stays one click away inside them.
+ *
+ * A group is a lens and never a new permission. Every area inside it keeps the
+ * grant it already had (`finance.tithes`, `finance.reports`, …), so sitting a
+ * screen next to one a person may open does not open it for them.
+ */
+export type FinanceNavId = "received" | "spent" | "money" | "reports" | "tax";
+
+export interface FinanceNavGroup {
+  id: FinanceNavId;
+  label: string;
+  /** The same door, shortened for a collapsed side bar. */
+  shortLabel: string;
+  icon: LucideIcon;
+  description: string;
+  /** The areas this door opens, in the order they are shown inside it. */
+  sections: FinanceSectionId[];
+  /** The area the door opens on. */
+  entry: FinanceSectionId;
+  /** A part of the entry area to open straight on, when the door is a lens on it. */
+  focus?: "tax";
+}
+
+export const financeNav: FinanceNavGroup[] = [
+  { id: "received", label: "Record Money Received", shortLabel: "Money received", icon: HandCoins, description: "Tithes, offerings, donations, contributions and other income.", sections: ["tithes", "donations"], entry: "tithes" },
+  { id: "spent", label: "Record Money Spent", shortLabel: "Money spent", icon: Receipt, description: "Utilities, salaries, transportation, supplies and ministry expenses.", sections: ["expenses"], entry: "expenses" },
+  { id: "money", label: "Manage Church Money", shortLabel: "Church money", icon: Landmark, description: "Cash, bank accounts, funds, transfers and balances.", sections: ["funds", "transactions"], entry: "funds" },
+  { id: "reports", label: "View Financial Reports", shortLabel: "Reports", icon: BarChart3, description: "Income, expenses, balances, budgets and financial statements.", sections: ["reports", "budgets"], entry: "reports" },
+  { id: "tax", label: "Tax & Compliance", shortLabel: "Tax", icon: ShieldCheck, description: "BIR forms, tax calculations, filing preparation and deadlines.", sections: ["reports"], entry: "reports", focus: "tax" },
+];
+
+/** The door an area is shown under. Reports are reachable from two doors, so the first wins. */
+export function financeNavGroupFor(section: FinanceSectionId): FinanceNavGroup | undefined {
+  return financeNav.find((group) => group.sections.includes(section));
+}
+
+/**
+ * The doors one person may open. A door shows when at least one area inside it is
+ * readable, and the areas inside it are then filtered by their own grants.
+ */
+export function readableFinanceNav(permissions: PermissionMap | null): FinanceNavGroup[] {
+  if (!permissions) return [...financeNav];
+  return financeNav.filter((group) =>
+    group.sections.some((id) => Boolean(permissions[financeResource(id)]?.["read"])),
+  );
+}
+
+/** The areas of one door this person may open, in the order the door lists them. */
+export function readableSectionsIn(
+  group: FinanceNavGroup,
+  permissions: PermissionMap | null,
+): FinanceSection[] {
+  return group.sections
+    .filter((id) => canReadFinanceSection(id, permissions))
+    .map((id) => financeSections.find((section) => section.id === id))
+    .filter((section): section is FinanceSection => Boolean(section));
+}
+
+/** The address that opens a door, for the side bar and the launchpad. */
+export function financeNavSearch(group: FinanceNavGroup): { section: FinanceSectionId; focus?: "tax" } {
+  return group.focus ? { section: group.entry, focus: group.focus } : { section: group.entry };
+}
 
 /** Grants are held per sub-module, e.g. `finance.budgets`. */
 export function financeResource(id: FinanceSectionId): string {

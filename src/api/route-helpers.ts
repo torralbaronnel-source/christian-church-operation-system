@@ -5,7 +5,7 @@ import { ZodError } from "zod";
 //
 // They exist so every module answers a refusal the same way: with a readable
 // sentence and a status that matches the reason, instead of a generic 500 or a
-// raw schema dump. No message is ever swallowed â€” it is classified here and
+// raw schema dump. No message is ever swallowed — it is classified here and
 // still travels to the browser untouched.
 
 /** The request body as JSON, or `{}` when it is not JSON at all. */
@@ -21,7 +21,7 @@ export async function readBody(c: Context): Promise<unknown> {
  * The sentence to show a caller for a thrown error.
  *
  * A schema refusal is turned into plain words instead of Zod's JSON report:
- * `[{ "code": "invalid_type", â€¦ }]` tells a church secretary nothing, while
+ * `[{ "code": "invalid_type", … }]` tells a church secretary nothing, while
  * "First name is required." says exactly what to fix. Every other error keeps
  * its own message.
  */
@@ -44,10 +44,10 @@ export function messageFor(error: unknown): string {
  *
  * The guards in `auth-session.server.ts` and `dev-access.server.ts` throw plain
  * errors with these sentences, so the wording is the contract:
- *   - no session            â†’ 401
- *   - wrong tenant or role  â†’ 403
- *   - a bad field or value  â†’ 400
- *   - anything else         â†’ 500, still with the real message
+ *   - no session            → 401
+ *   - wrong tenant or role  → 403
+ *   - a bad field or value  → 400
+ *   - anything else         → 500, still with the real message
  */
 export function refusalStatus(message: string): 400 | 401 | 403 | 429 | 500 {
   // The rate limiter has its own status, so a caller can tell "slow down" from
@@ -72,7 +72,7 @@ export function refusalStatus(message: string): 400 | 401 | 403 | 429 | 500 {
   return 500;
 }
 
-/** `firstName` â†’ `First name`, so a message names a field the way a screen does. */
+/** `firstName` → `First name`, so a message names a field the way a screen does. */
 const labelOverrides: Record<string, string> = {
   // A usher does not know what a "member ref" is; the screen says it plainly.
   memberRef: "A member number or QR code",

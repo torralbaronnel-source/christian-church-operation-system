@@ -774,6 +774,15 @@ export const birFilings = sqliteTable(
     reference: text("reference"),
     filedAt: text("filed_at"),
     notes: text("notes"),
+    // Evidence. A generated form is not a filed return: these are what a real
+    // submission carries, and `filingEvidenceError` refuses to mark a return
+    // filed without them.
+    confirmationNo: text("confirmation_no"),
+    paymentReference: text("payment_reference"),
+    reviewedBy: text("reviewed_by"),
+    approvedBy: text("approved_by"),
+    reviewedAt: text("reviewed_at"),
+    approvedAt: text("approved_at"),
     ...timestamps,
   },
   (table) => [
@@ -1757,6 +1766,13 @@ export const organizations = sqliteTable(
       { onDelete: "set null" },
     ),
     description: text("description"),
+    // A mother organization may itself be the taxpayer, with the local churches
+    // holding no registration of their own. Nullable: an organization that is
+    // not the taxpayer leaves these empty and each church keeps its own.
+    birRegisteredName: text("bir_registered_name"),
+    birTin: text("bir_tin"),
+    birRdoCode: text("bir_rdo_code"),
+    birExemptionBasis: text("bir_exemption_basis"),
     countryCode: text("country_code"),
     status: text("status").notNull().default("active"), // active | archived
     ...timestamps,

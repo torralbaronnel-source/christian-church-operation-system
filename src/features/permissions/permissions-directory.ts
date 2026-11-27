@@ -49,7 +49,7 @@ export const permissionActionLabels: Record<PermissionAction, string> = {
 /** A one-line reminder of what each guarded action protects, shown on both screens. */
 export const permissionActionHints: Record<PermissionAction, string> = {
   read: "Open the page and see its records",
-  "view-confidential": "Pastoral notes and individual giving",
+  "view-confidential": "Unmasked member phone numbers, emails and addresses, plus pastoral notes and individual giving",
   create: "Add new records to the page",
   edit: "Change records that already exist",
   write: "Legacy name for Edit, kept so old grants still work",

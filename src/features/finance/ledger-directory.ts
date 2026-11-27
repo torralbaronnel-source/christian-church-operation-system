@@ -15,6 +15,8 @@
 //
 // Money is always an integer number of centavos.
 
+import { currencyCode } from "./finance-directory";
+
 /* ─────────────────────────────────────────────── chart of accounts ─────── */
 
 export const accountClasses = ["asset", "liability", "equity", "income", "expense"] as const;
@@ -812,6 +814,132 @@ export function readinessScore(items: ReadinessItem[]): { ok: number; total: num
   return { ok, total: items.length, percent: items.length === 0 ? 0 : Math.round((ok / items.length) * 100) };
 }
 
+/* ──────────────────────────────────────────── who the taxpayer is ───── */
+
+/**
+ * The registration a church is judged by.
+ *
+ * Two arrangements are real and both must work: a church registered in its own
+ * right, and a congregation under a mother organization whose TIN, RDO and
+ * filing obligations are the mother's. A church keeps its own when its own TIN is
+ * recorded; otherwise it inherits the organization's. The two are never mixed —
+ * taking one level's name with the other's TIN would invent a taxpayer.
+ *
+ * When neither level holds a TIN the answer is `none`, and the form stops. A TIN
+ * is never guessed.
+ */
+export type RegistrationFields = {
+  registeredName?: string | null | undefined;
+  tin?: string | null | undefined;
+  rdoCode?: string | null | undefined;
+  exemptionBasis?: string | null | undefined;
+};
+
+export type RegistrationSource = "church" | "organization" | "none";
+
+export type EffectiveRegistration = {
+  registeredName: string | null;
+  tin: string | null;
+  rdoCode: string | null;
+  exemptionBasis: string | null;
+  source: RegistrationSource;
+  /** One plain sentence telling the treasurer whose registration this is. */
+  note: string;
+};
+
+const blankToNull = (value: string | null | undefined): string | null => {
+  const trimmed = String(value ?? "").trim();
+  return trimmed === "" ? null : trimmed;
+};
+
+export function effectiveRegistration(
+  church: RegistrationFields,
+  organization?: RegistrationFields | null,
+): EffectiveRegistration {
+  const own: Omit<EffectiveRegistration, "source" | "note"> = {
+    registeredName: blankToNull(church.registeredName),
+    tin: blankToNull(church.tin),
+    rdoCode: blankToNull(church.rdoCode),
+    exemptionBasis: blankToNull(church.exemptionBasis),
+  };
+
+  // Its own TIN settles it: a church registered in its own right keeps its own
+  // books, even when its organization is registered as well.
+  if (own.tin) {
+    return { ...own, source: "church", note: "Registered in its own right." };
+  }
+
+  const mother: Omit<EffectiveRegistration, "source" | "note"> = {
+    registeredName: blankToNull(organization?.registeredName),
+    tin: blankToNull(organization?.tin),
+    rdoCode: blankToNull(organization?.rdoCode),
+    exemptionBasis: blankToNull(organization?.exemptionBasis),
+  };
+
+  if (mother.tin) {
+    return {
+      ...mother,
+      source: "organization",
+      note: "Registered under its mother organization — that organization's TIN and filing obligations apply.",
+    };
+  }
+
+  // No TIN at either level. Show whatever was typed, but say plainly that the
+  // registration is incomplete rather than implying the church is covered.
+  return {
+    ...own,
+    source: "none",
+    note: "No BIR registration is on file for this church or its organization. Record the registered name, TIN and RDO before preparing any form.",
+  };
+}
+
+/* ─────────────────────────────────────── a filed return needs evidence ───── */
+
+export type FilingStatus = "open" | "filed" | "paid" | "not-required";
+
+export type FilingEvidenceInput = {
+  status: FilingStatus;
+  /** The day the return was actually submitted, YYYY-MM-DD. */
+  filedAt?: string | null | undefined;
+  /** The BIR confirmation number the submission returned. */
+  confirmationNo?: string | null | undefined;
+  paymentReference?: string | null | undefined;
+  reviewedBy?: string | null | undefined;
+  approvedBy?: string | null | undefined;
+};
+
+/**
+ * Why a return may not be marked filed, or `undefined` when it may.
+ *
+ * A generated form is not a filed return. Marking one filed is a claim that the
+ * BIR received it, so it needs the date, the confirmation reference, and two
+ * named people — the reviewer and the approver, who must not be the same person.
+ * A paid return additionally needs the payment reference.
+ */
+export function filingEvidenceError(input: FilingEvidenceInput): string | undefined {
+  if (input.status === "open" || input.status === "not-required") return undefined;
+
+  const filedAt = String(input.filedAt ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(filedAt)) {
+    return "Say the date the return was actually filed. Preparing a form is not filing it.";
+  }
+  const confirmationNo = String(input.confirmationNo ?? "").trim();
+  if (!confirmationNo) {
+    return "Enter the BIR confirmation number the submission returned, so the filing can be checked later.";
+  }
+  const reviewedBy = String(input.reviewedBy ?? "").trim();
+  if (!reviewedBy) return "Name the person who reviewed this return before it was filed.";
+  const approvedBy = String(input.approvedBy ?? "").trim();
+  if (!approvedBy) return "Name the person who approved this return for filing.";
+  if (reviewedBy.toLowerCase() === approvedBy.toLowerCase()) {
+    return "The person who reviewed the return cannot also approve it. Name two different people.";
+  }
+  if (input.status === "paid" && !String(input.paymentReference ?? "").trim()) {
+    return "Enter the payment reference for a return marked paid.";
+  }
+  return undefined;
+}
+
 /* ───────────────────────────────────────────────── QuickBooks export ───── */
 
 export type QbJournalLine = {
@@ -829,6 +957,9 @@ export type QbJournalEntry = {
   DocNumber: string;
   TxnDate: string;
   PrivateNote?: string | undefined;
+  // The currency the amounts are in. Without it a payload can land in a company
+  // file kept in another currency and the figures are silently reinterpreted.
+  CurrencyRef: { value: string };
   Line: QbJournalLine[];
 };
 
@@ -864,6 +995,7 @@ export function qbJournalEntryPayload(entry: {
   return {
     DocNumber: entry.entryNo,
     TxnDate: entry.entryDate,
+    CurrencyRef: { value: currencyCode },
     ...(entry.memo ? { PrivateNote: entry.memo } : {}),
     Line,
   };
@@ -912,6 +1044,8 @@ export function exportBatchError(input: {
 export type LedgerView = {
   churchId: string;
   churchName: string;
+  /** Whose registration governs: this church's own, or its mother's. */
+  registration: EffectiveRegistration;
   fiscalYear: number;
   accounts: LedgerAccountRecord[];
   entries: (JournalEntryRecord & { lines: JournalLineRecord[] })[];

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, Notice, Panel, Pill, type Tone } from "@/components/ui-parts";
 import { Money } from "./finance-ui";
 import { formatRateBp, statementTabLabels, type LedgerView, type ReadinessItem } from "./ledger-directory";
+import { balanceSummary, plainTerm } from "./finance-plain-language";
 import {
   exportQuickBooksFn,
   loadLedgerFn,
@@ -33,21 +34,36 @@ type Tab = (typeof tabs)[number];
 
 const tabLabels: Record<Tab, string> = {
   statements: "Statements",
-  accounts: "Chart of accounts",
-  journal: "Journal",
+  accounts: plainTerm("Chart of accounts"),
+  journal: "Advanced entries",
   bir: "BIR & QuickBooks",
 };
 
 const statementTabsToShow = ["trial-balance", "income-statement", "balance-sheet"] as const;
 
-export function AccountingPanel({ churchId }: { churchId: string | null | undefined }) {
+export function AccountingPanel({
+  churchId,
+  initialTab = "statements",
+}: {
+  churchId: string | null | undefined;
+  /** The Tax & Compliance module opens straight on BIR; Reports opens on statements. */
+  initialTab?: "statements" | "accounts" | "journal" | "bir";
+}) {
   const [ledger, setLedger] = useState<LedgerView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("statements");
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [statement, setStatement] = useState<(typeof statementTabsToShow)[number]>("trial-balance");
   const [periodKey, setPeriodKey] = useState(() => new Date().toISOString().slice(0, 7));
+  // A return is not filed because a form was generated. The person recording it
+  // says when the BIR received it, under which confirmation number, and who
+  // reviewed and approved it — two different people.
+  const [filingFor, setFilingFor] = useState<{ formCode: string; periodLabel: string; amountMinor: number } | null>(null);
+  const [filingDate, setFilingDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [confirmationNo, setConfirmationNo] = useState("");
+  const [reviewedBy, setReviewedBy] = useState("");
+  const [approvedBy, setApprovedBy] = useState("");
 
   const refresh = useCallback(async () => {
     const reply = await loadLedgerFn({ data: { churchId } });
@@ -161,8 +177,8 @@ export function AccountingPanel({ churchId }: { churchId: string | null | undefi
 
       {tab === "statements" && statements && (
         <Panel
-          title={statementTabLabels[statement]}
-          description={`Fiscal year ${ledger.fiscalYear}, year to date. Amounts in pesos.`}
+          title={plainTerm(statementTabLabels[statement])}
+          description={`Fiscal year ${ledger.fiscalYear}, year to date. Amounts in Philippine pesos (PHP).`}
           actions={
             <div className="flex flex-wrap gap-1.5">
               {statementTabsToShow.map((item) => (
@@ -174,7 +190,7 @@ export function AccountingPanel({ churchId }: { churchId: string | null | undefi
                     statement === item ? "border-sky-300 bg-sky-50 text-sky-800" : "border-border text-muted-foreground"
                   }`}
                 >
-                  {statementTabLabels[item]}
+                  {plainTerm(statementTabLabels[item])}
                 </button>
               ))}
             </div>
@@ -184,7 +200,7 @@ export function AccountingPanel({ churchId }: { churchId: string | null | undefi
           {statement === "trial-balance" &&
             (trialRows.length === 0 ? (
               <div className="p-4">
-                <Empty icon={BookOpen} title="No entries yet" text="Post the offering, donation and expense records into the ledger to see a trial balance." />
+                <Empty icon={BookOpen} title="No entries yet" text="Post the offering, donation and expense records into the books and this balance check fills in." />
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -208,7 +224,7 @@ export function AccountingPanel({ churchId }: { churchId: string | null | undefi
                     ))}
                     <tr className="border-t-2 border-border bg-muted/30 font-semibold">
                       <td className="px-3 py-2" colSpan={2}>
-                        Totals {totalDebit === totalCredit ? "— balanced" : "— DOES NOT BALANCE"}
+                        {balanceSummary(totalDebit, totalCredit)}
                       </td>
                       <td className="px-3 py-2 text-right">
                         <Money minor={totalDebit} />
@@ -248,7 +264,7 @@ export function AccountingPanel({ churchId }: { churchId: string | null | undefi
       )}
 
       {tab === "accounts" && (
-        <Panel title="Chart of accounts" description="Each account carries the QuickBooks account type it maps to, so an export needs no translation." padded={false}>
+        <Panel title={plainTerm("Chart of accounts")} description="Every account the church keeps, and the QuickBooks account type each one maps to, so an export needs no translation." padded={false}>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
@@ -277,10 +293,10 @@ export function AccountingPanel({ churchId }: { churchId: string | null | undefi
       )}
 
       {tab === "journal" && (
-        <Panel title="General journal" description="One balanced entry per money movement. Debits and credits live on the lines." padded={false}>
+        <Panel title={plainTerm("General journal")} description="One balanced entry behind every money movement. Open an entry to see the accounting details." padded={false}>
           {ledger.entries.length === 0 ? (
             <div className="p-4">
-              <Empty icon={BookOpen} title="No journal entries yet" text="Post the records the church already keeps, and their double-entry consequence appears here." />
+              <Empty icon={BookOpen} title="Nothing posted yet" text="Post the records the church already keeps, and the entry behind each one appears here." />
             </div>
           ) : (
             <div className="divide-y divide-border">
@@ -339,6 +355,7 @@ export function AccountingPanel({ churchId }: { churchId: string | null | undefi
 
           <BirIdentityForm
             identity={ledger.identity}
+            registration={ledger.registration}
             busy={busy !== null}
             onSave={(values) => void run("identity", () => saveBirIdentityFn({ data: { ...values, churchId } }))}
           />
@@ -379,6 +396,83 @@ export function AccountingPanel({ churchId }: { churchId: string | null | undefi
               </table>
             </div>
           </Panel>
+
+          {filingFor && (
+            <Panel
+              title={`Record the filing — ${filingFor.formCode} ${filingFor.periodLabel}`}
+              description="A generated form is not a filed return. Record what the BIR actually sent back."
+            >
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="text-[11px]">
+                  <span className="mb-0.5 block font-medium">Date filed</span>
+                  <input
+                    type="date"
+                    value={filingDate}
+                    onChange={(event) => setFilingDate(event.target.value)}
+                    className="w-full rounded-md border border-border bg-card px-2 py-1 text-xs"
+                  />
+                </label>
+                <label className="text-[11px] sm:col-span-1">
+                  <span className="mb-0.5 block font-medium">BIR confirmation number</span>
+                  <input
+                    value={confirmationNo}
+                    onChange={(event) => setConfirmationNo(event.target.value)}
+                    className="w-full rounded-md border border-border bg-card px-2 py-1 text-xs"
+                    placeholder="From the eBIRForms or eFPS acknowledgement"
+                  />
+                </label>
+                <label className="text-[11px]">
+                  <span className="mb-0.5 block font-medium">Reviewed by</span>
+                  <input
+                    value={reviewedBy}
+                    onChange={(event) => setReviewedBy(event.target.value)}
+                    className="w-full rounded-md border border-border bg-card px-2 py-1 text-xs"
+                    placeholder="Who checked the figures"
+                  />
+                </label>
+                <label className="text-[11px]">
+                  <span className="mb-0.5 block font-medium">Approved by</span>
+                  <input
+                    value={approvedBy}
+                    onChange={(event) => setApprovedBy(event.target.value)}
+                    className="w-full rounded-md border border-border bg-card px-2 py-1 text-xs"
+                    placeholder="Who authorised filing — must be someone else"
+                  />
+                </label>
+              </div>
+              <div className="mt-2 flex gap-1">
+                <Button
+                  size="sm"
+                  className="text-xs"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    void run("filing", async () => {
+                      const reply = await saveFilingFn({
+                        data: {
+                          formCode: filingFor.formCode,
+                          periodLabel: filingFor.periodLabel,
+                          status: "filed",
+                          amountMinor: filingFor.amountMinor,
+                          filedDate: filingDate,
+                          confirmationNo,
+                          reviewedBy,
+                          approvedBy,
+                          churchId,
+                        },
+                      });
+                      if (reply.ok) setFilingFor(null);
+                      return reply;
+                    })
+                  }
+                >
+                  Save filing
+                </Button>
+                <Button size="sm" variant="outline" className="text-xs" onClick={() => setFilingFor(null)}>
+                  Cancel
+                </Button>
+              </div>
+            </Panel>
+          )}
 
           <Panel title="Deadline calendar" description="Returns for this fiscal year, with the day each is due." padded={false}>
             <div className="max-h-72 overflow-auto">
@@ -427,21 +521,19 @@ export function AccountingPanel({ churchId }: { churchId: string | null | undefi
                             size="sm"
                             variant="ghost"
                             disabled={busy !== null || filing.status === "filed" || filing.status === "paid"}
-                            onClick={() =>
-                              void run("filing", () =>
-                                saveFilingFn({
-                                  data: {
-                                    formCode: filing.formCode,
-                                    periodLabel: filing.periodLabel,
-                                    status: "filed",
-                                    amountMinor: filing.amountMinor,
-                                    churchId,
-                                  },
-                                }),
-                              )
-                            }
+                            onClick={() => {
+                              setFilingFor({
+                                formCode: filing.formCode,
+                                periodLabel: filing.periodLabel,
+                                amountMinor: filing.amountMinor,
+                              });
+                              setFilingDate(new Date().toISOString().slice(0, 10));
+                              setConfirmationNo("");
+                              setReviewedBy("");
+                              setApprovedBy("");
+                            }}
                           >
-                            <FileCheck2 className="mr-1 h-3 w-3" aria-hidden /> Filed
+                            <FileCheck2 className="mr-1 h-3 w-3" aria-hidden /> Record filing
                           </Button>
                           <Button
                             size="sm"
@@ -583,10 +675,12 @@ function StatementGroup({
 
 function BirIdentityForm({
   identity,
+  registration,
   busy,
   onSave,
 }: {
   identity: LedgerView["identity"];
+  registration: LedgerView["registration"];
   busy: boolean;
   onSave: (values: { registeredName: string; tin: string; rdoCode: string; exemptionBasis?: string }) => void;
 }) {
@@ -597,7 +691,14 @@ function BirIdentityForm({
 
   return (
     <Panel title="BIR identity" description="The name, TIN and RDO that appear on every return and every official receipt.">
-      <div className="grid gap-2 sm:grid-cols-2">
+      <Notice tone={registration.source === "none" ? "amber" : "blue"}>{registration.note}</Notice>
+      {registration.source === "organization" && (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          Anything typed below belongs to this local church only. While it holds no TIN of its own, the
+          organization&apos;s registration above is the one the forms use.
+        </p>
+      )}
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
         <label className="text-[11px]">
           <span className="mb-0.5 block font-medium">Registered name</span>
           <input

@@ -27,7 +27,7 @@ import { ChurchSwitcher } from "@/components/ChurchSwitcher";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ministryDirectory } from "@/lib/ministry-directory";
-import { readableFinanceSections } from "@/lib/finance-sections";
+import { financeNavSearch, readableFinanceNav } from "@/lib/finance-sections";
 import {
   brandingSections,
   certificateSections,
@@ -117,12 +117,18 @@ function Navigation({
   const moduleOn = (moduleId: string) => activeModules === undefined || activeModules.includes(moduleId);
   const canSee = (moduleId: string, resource: string) =>
     moduleOn(moduleId) && (!auth.authenticated || Boolean(auth.user.permissions[resource]?.["read"]));
-  // Finance holds seven sub-modules of its own, each behind its own read grant, so
-  // the group shows only what this person may actually open.
-  const financeLinks = readableFinanceSections(auth.authenticated ? auth.user.permissions : null);
+  // Finance shows five doors — money received, money spent, church money, reports
+  // and tax — and each door appears only when this person may open one of the areas
+  // behind it. The areas keep their own grants, so nothing widens here.
+  const financeLinks = readableFinanceNav(auth.authenticated ? auth.user.permissions : null);
   const ministryActive = activePath.startsWith("/ministries");
   const activeSection = useRouterState({
     select: (state) => ((state.location.search as { section?: string }).section ?? "overview"),
+  });
+  // Two doors open the same area — reports, and tax inside it — so the address says
+  // which door the person actually came through.
+  const activeFocus = useRouterState({
+    select: (state) => (state.location.search as { focus?: string }).focus,
   });
   // The list picked under Church Membership. "all" is the unfiltered roll.
   const memberView = useRouterState({
@@ -344,25 +350,38 @@ function Navigation({
         )}
       </div>}
       {canSee("finance", "finance") && financeLinks.length > 0 && <div className="mt-5">
-        {!collapsed ? (
-          <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase text-muted-foreground">Finance</p>
-        ) : (
-          <div className="mx-2 mb-1 flex justify-center text-muted-foreground"><Wallet className="h-3 w-3" /></div>
-        )}
+        <Link
+          to="/finance"
+          onClick={onNavigate}
+          title={collapsed ? "Finance overview" : undefined}
+          className={`mb-1 flex items-center rounded-md px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground ${
+            collapsed ? "justify-center" : ""
+          }`}
+        >
+          {collapsed ? <Wallet className="h-3 w-3" /> : <span>Finance</span>}
+        </Link>
         <div className="space-y-0.5">
-          {financeLinks.map(({ id, label, icon: Icon }) => (
-            <Link
-              key={id}
-              to="/finance"
-              search={{ section: id === "overview" ? undefined : id }}
-              onClick={onNavigate}
-              title={collapsed ? label : undefined}
-              className={itemClass(activePath === "/finance" && activeSection === id)}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {!collapsed && <span className="truncate">{label}</span>}
-            </Link>
-          ))}
+          {financeLinks.map((group) => {
+            const target = financeNavSearch(group);
+            const active =
+              activePath === "/finance" &&
+              activeSection === target.section &&
+              (target.focus ? activeFocus === target.focus : !activeFocus);
+            const Icon = group.icon;
+            return (
+              <Link
+                key={group.id}
+                to="/finance"
+                search={target}
+                onClick={onNavigate}
+                title={collapsed ? group.label : undefined}
+                className={itemClass(active)}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {!collapsed && <span className="truncate">{group.label}</span>}
+              </Link>
+            );
+          })}
         </div>
       </div>}
 

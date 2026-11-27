@@ -38,7 +38,7 @@ import { corsDecision } from "@/lib/api-cors-directory";
 // The CCOS API: one modular Hono app that owns all REST endpoints.
 // It runs inside the app (TanStack Start routes hand requests here) and as the
 // `ccos-api` worker, so business logic lives in a single place
-// (see the approved architecture: Hono â†’ Drizzle â†’ Turso).
+// (see the approved architecture: Hono → Drizzle → Turso).
 export const apiApp = new Hono().basePath("/api");
 
 // The app calls this API from another address (both the worker and a church's
@@ -124,13 +124,13 @@ apiApp.route("/docs", docsApi);
 apiApp.route("/email", inboundEmailApi);
 apiApp.route("/platform", platformApi);
 
-// GET /api/health â€” reports the API and database status.
+// GET /api/health — reports the API and database status.
 apiApp.get("/health", async (c) => {
   const health = await checkHealth();
   return c.json({ ...health, domain: platformDomain() }, health.status === "ok" ? 200 : 503);
 });
 
-// GET /api/turso-status â€” connectivity check: lists the tables in Turso.
+// GET /api/turso-status — connectivity check: lists the tables in Turso.
 // It lives here rather than in an app route so the worker serves it too.
 apiApp.get("/turso-status", async (c) => {
   const rawUrl = process.env["URL_DATABASE"] ?? "";
