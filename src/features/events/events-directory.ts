@@ -39,6 +39,79 @@ export type EventRecord = {
   createdAt?: string | undefined;
 };
 
+/**
+ * How full the room is, as a whole percent, or `null` when no target was set.
+ *
+ * A bar is only honest when there is a ceiling to measure against, so an event
+ * without a capacity gets no bar at all instead of a made-up one.
+ */
+export function fillPercent(
+  present: number,
+  capacity: number | undefined,
+): number | null {
+  if (!capacity || capacity <= 0) return null;
+  if (present <= 0) return 0;
+  const share = Math.round((present / capacity) * 100);
+  // Never draw past its own track: 14 of 10 people is still a full bar.
+  return Math.min(100, Math.max(0, share));
+}
+
+/** Who the roll says should be here, minus who actually arrived. */
+export type RosterEntry = { memberNo: string; name: string; ministry?: string | undefined };
+
+/**
+ * The people still missing from an event.
+ *
+ * The normal answer is everybody on the roll who has no check-in row yet, so a
+ * pastor can act on the number instead of guessing. Two deliberate limits keep
+ * it cheap and sane:
+ *   - only active members are chased, because a transferred or inactive member
+ *     is not a follow-up case;
+ *   - names cannot repeat, so two people spelled the same both still show.
+ * `limit` caps the list because the count beside it carries the true total.
+ */
+export function missingFromRoll(
+  roll: readonly RosterEntry[],
+  checkins: readonly { memberNo: string }[],
+  limit = 40,
+): { missing: RosterEntry[]; total: number } {
+  const present = new Set(checkins.map((entry) => entry.memberNo.trim().toUpperCase()));
+  const seen = new Set<string>();
+  const missing: RosterEntry[] = [];
+  for (const person of roll) {
+    const key = person.memberNo.trim().toUpperCase();
+    if (!key || seen.has(key) || present.has(key)) continue;
+    seen.add(key);
+    missing.push(person);
+    if (missing.length >= limit) break;
+  }
+  // Past the cap we stop collecting, so the true total is counted separately
+  // rather than inferred from the trimmed list.
+  if (missing.length >= limit) {
+    const rest = roll.filter((person) => {
+      const key = person.memberNo.trim().toUpperCase();
+      return key && !present.has(key);
+    });
+    const unique = new Set(rest.map((person) => person.memberNo.trim().toUpperCase()));
+    return { missing, total: unique.size };
+  }
+  return { missing, total: missing.length };
+}
+
+/** Headcount per ministry, busiest first, so the split is readable. */
+export function headcountByMinistry(
+  checkins: readonly { ministry?: string | undefined }[],
+): { ministry: string; present: number }[] {
+  const tally = new Map<string, number>();
+  for (const entry of checkins) {
+    const key = entry.ministry?.trim() || "No ministry";
+    tally.set(key, (tally.get(key) ?? 0) + 1);
+  }
+  return [...tally.entries()]
+    .map(([ministry, present]) => ({ ministry, present }))
+    .sort((a, b) => b.present - a.present || a.ministry.localeCompare(b.ministry));
+}
+
 /** One member marked present at one event. */
 export type CheckinRecord = {
   id: string; // chk_<slug>_<nn>

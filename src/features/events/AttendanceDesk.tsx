@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Camera, Check, ScanLine, Search, UserCheck, Users, Usb } from "lucide-react";
+import { ArrowLeft, Camera, Check, ScanLine, Search, UserCheck, Users, UserX, Usb } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { findMember, memberOptions, type MemberRecord } from "@/lib/member-directory";
@@ -14,17 +14,21 @@ import {
   eventStatusOf,
   formatCheckinTime,
   formatEventDate,
+  fillPercent,
+  headcountByMinistry,
   formatTimeRange,
   localDateIso,
+  missingFromRoll,
   parseMemberScan,
   roleLabel,
   type CheckinRecord,
   type EventRecord,
+  type RosterEntry,
 } from "./events-directory";
 import { loadAttendanceFn, loadEventsFn, markPresentFn } from "./events.functions";
 import { QrCamera } from "./QrCamera";
 import { HardwareScanner } from "./HardwareScanner";
-import { lookupMemberFn, scanMemberPassFn, searchMembersFn } from "@/features/membership/membership.functions";
+import { listMembersPageFn, lookupMemberFn, scanMemberPassFn, searchMembersFn } from "@/features/membership/membership.functions";
 import { listHouseholdsFn } from "@/features/households/households.functions";
 import {
   dependentsByPermanentNo,
@@ -45,6 +49,10 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   // The families of this church. They are what turns a guardian's scan into the
   // children waiting in Kids Church, so they load with the event.
   const [households, setHouseholds] = useState<HouseholdRecord[]>([]);
+  // Who the roll says should be at this event. It is what turns the page from a
+  // list of arrivals into a register: the people who did not come are the ones
+  // a pastor follows up, and the desk only ever showed the arrivals.
+  const [roll, setRoll] = useState<RosterEntry[]>([]);
   const [companions, setCompanions] = useState<{ memberNo: string; fullName: string; role: string }[]>([]);
   const [companionPicks, setCompanionPicks] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -134,6 +142,48 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     };
   }, [eventId, churchId]);
 
+  // The roll behind the desk, and how many members the church has in total.
+  // One page of the active roll is enough to name the follow-up list; the count
+  // beside it is what keeps the numbers honest when the roll is huge.
+  const [rollTotal, setRollTotal] = useState(0);
+  useEffect(() => {
+    if (!eventId || !churchId) {
+      setRoll([]);
+      setRollTotal(0);
+      return;
+    }
+    // The demo church keeps its roll on this device and has none saved, so it
+    // never asks the server for one.
+    if (isDemoChurch(churchId)) {
+      const demo = demoDirectory();
+      const people: RosterEntry[] = demo.map((member) => ({
+        memberNo: member.memberNo,
+        name: [member.title, member.firstName, member.lastName].filter(Boolean).join(" "),
+        ...(member.ministry ? { ministry: member.ministry } : {}),
+      }));
+      setRoll(people);
+      setRollTotal(people.length);
+      return;
+    }
+    let alive = true;
+    listMembersPageFn({ data: { churchId, page: 1, pageSize: 500, view: "active" } })
+      .then((result) => {
+        if (!alive || !result.ok) return;
+        setRoll(
+          result.data.members.map((row) => ({
+            memberNo: row.permanentMemberNo,
+            name: [row.title, row.firstName, row.lastName].filter(Boolean).join(" "),
+            ...(row.ministry ? { ministry: row.ministry } : {}),
+          })),
+        );
+        setRollTotal(result.data.total);
+      })
+      .catch(() => alive && setRoll([]));
+    return () => {
+      alive = false;
+    };
+  }, [eventId, churchId]);
+
   const open = event ? checkinOpen(event, today) : false;
   // Suggestions come from this church's own records. While the search is in
   // flight the last answer stays on screen, so the list does not flicker.
@@ -178,6 +228,14 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     };
   }, [query, churchId]);
   const presentNos = useMemo(() => new Set(checkins.map((entry) => entry.memberNo)), [checkins]);
+
+  // The numbers a pastor actually acts on: who is still missing, how full the
+  // room is, and where the crowd comes from. All three are derived, so the desk
+  // never asks the server a second question.
+  const missing = useMemo(() => missingFromRoll(roll, checkins), [roll, checkins]);
+  const fill = fillPercent(checkins.length, event?.capacity);
+  const split = useMemo(() => headcountByMinistry(checkins), [checkins]);
+  const [board, setBoard] = useState<"present" | "missing">("present");
   /**
    * Present means present, in this church.
    *
@@ -519,12 +577,65 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
             <span className={`h-1.5 w-1.5 rounded-full ${open ? "bg-emerald-500" : "bg-rose-500"}`} aria-hidden />
             {open ? "Check-in open" : "Check-in closed"}
           </span>
-          <span className="text-right leading-none">
-            <span className="block tabular-nums text-lg font-semibold leading-none">{checkins.length}</span>
-            <span className="mt-0.5 block text-[10px] text-muted-foreground">present</span>
-          </span>
         </div>
       </div>
+
+      {/* The three numbers the desk exists to produce: arrived, still expected,
+          and how full the room is against the event's own capacity. */}
+      <div className="grid grid-cols-3 gap-2.5">
+        <div className="rounded-xl border border-border bg-card px-3.5 py-3">
+          <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Present</p>
+          <p className="mt-1 flex items-baseline gap-1.5">
+            <span className="tabular-nums text-2xl font-semibold leading-none">{checkins.length}</span>
+            <span className="text-[10px] text-muted-foreground">checked in</span>
+          </p>
+        </div>
+        <div className="rounded-xl border border-border bg-card px-3.5 py-3">
+          <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Still expected</p>
+          <p className="mt-1 flex items-baseline gap-1.5">
+            <span className="tabular-nums text-2xl font-semibold leading-none">{missing.total}</span>
+            <span className="text-[10px] text-muted-foreground">on the roll</span>
+          </p>
+        </div>
+        <div className="rounded-xl border border-border bg-card px-3.5 py-3">
+          <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Room</p>
+          {fill === null ? (
+            <p className="mt-1 text-[11px] leading-tight text-muted-foreground">No capacity set on this event</p>
+          ) : (
+            <p className="mt-1 flex items-baseline gap-1.5">
+              <span className="tabular-nums text-2xl font-semibold leading-none">{fill}%</span>
+              <span className="text-[10px] text-muted-foreground">of {event.capacity}</span>
+            </p>
+          )}
+          {fill !== null && (
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div
+                className={`h-full rounded-full ${fill >= 90 ? "bg-emerald-500" : "bg-primary"}`}
+                style={{ width: `${fill}%` }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Where the crowd comes from. It is the split a pastor reads after the
+          service, and it costs nothing because the check-ins are already here. */}
+      {split.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2.5">
+          <span className="mr-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            By ministry
+          </span>
+          {split.map((row) => (
+            <span
+              key={row.ministry}
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-[10px] font-medium"
+            >
+              <span className="truncate">{row.ministry}</span>
+              <span className="tabular-nums text-muted-foreground">{row.present}</span>
+            </span>
+          ))}
+        </div>
+      )}
 
       {!open && (
         <Notice>
@@ -702,18 +813,39 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
         </div>
 
         <Panel
-          title="Present members"
-          description={`${checkins.length} checked in — newest first.`}
+          title="Event register"
+          description={board === "missing" ? `${missing.total} of the roll not yet here.` : `${checkins.length} checked in — newest first.`}
           padded={false}
           actions={
-            <Button asChild size="sm" variant="outline" className="h-7 text-[11px]">
-              <Link to="/events">
-                <Users className="mr-1 h-3 w-3" /> Events
-              </Link>
-            </Button>
+            <div className="flex items-center gap-1 rounded-lg border border-border bg-muted/30 p-1">
+              <button
+                type="button"
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 ${
+                  board === "present"
+                    ? "bg-background text-foreground ring-1 ring-border"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => setBoard("present")}
+              >
+                <UserCheck className="h-3.5 w-3.5" /> Present ({checkins.length})
+              </button>
+              <button
+                type="button"
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 ${
+                  board === "missing"
+                    ? "bg-background text-foreground ring-1 ring-border"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => setBoard("missing")}
+              >
+                <UserX className="h-3.5 w-3.5" /> Missing ({missing.total})
+              </button>
+            </div>
           }
         >
-          {checkins.length === 0 ? (
+          {board === "missing" ? (
+            <MissingList missing={missing.missing} total={missing.total} onPick={openPending} />
+          ) : checkins.length === 0 ? (
             <Empty
               icon={UserCheck}
               title="Nobody checked in yet"
@@ -756,6 +888,60 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
           )}
         </Panel>
       </div>
+    </div>
+  );
+}
+
+function MissingList({
+  missing,
+  total,
+  onPick,
+}: {
+  missing: RosterEntry[];
+  total: number;
+  onPick: (memberNo: string, method: "qr-scan" | "manual") => void;
+}) {
+  if (total === 0) {
+    return (
+      <Empty
+        icon={UserCheck}
+        title="The whole roll is here"
+        text="Every active member of this church has been marked present at this event."
+      />
+    );
+  }
+  return (
+    <div>
+      <ul className="max-h-[28rem] divide-y divide-border overflow-y-auto">
+        {missing.map((person) => (
+          <li key={person.memberNo} className="flex items-center gap-3 px-4 py-2.5">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-amber-50 text-amber-700">
+              <UserX className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium">{person.name}</p>
+              <p className="truncate text-[10px] text-muted-foreground">
+                {person.memberNo}
+                {person.ministry ? ` · ${person.ministry}` : ""}
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-[11px]"
+              onClick={() => onPick(person.memberNo, "manual")}
+            >
+              <Check className="mr-1 h-3 w-3" /> Mark present
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {total > missing.length && (
+        <p className="border-t border-border px-4 py-2.5 text-[11px] text-muted-foreground">
+          Showing {missing.length} of {total} — the rest are found with the search above.
+        </p>
+      )}
     </div>
   );
 }
