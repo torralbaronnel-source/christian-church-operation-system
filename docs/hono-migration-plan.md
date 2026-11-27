@@ -13,6 +13,12 @@ The app keeps only its client-side wrappers (`*.functions.ts`), which call the
 worker through `src/lib/api-client.ts`. Numbers below were counted from the
 source on this machine.
 
+**Before editing the API, load the skills first** — `hono-api` for routes,
+middleware and `src/api/`, `cloudflare-workers-api` for the worker, bindings,
+queues, cron and deploys, and `turso-drizzle` for schema, migrations and
+tenant-scoped reads. See the mandatory table in `AGENTS.md`: a worker or
+migration change made with no skill loaded is a failed run.
+
 Two things the finished migration still relies on, worth knowing before the
 next change:
 

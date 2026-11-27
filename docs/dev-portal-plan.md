@@ -3,6 +3,14 @@
 Saved from the product owner's plan. This is the platform-level control panel:
 it sits **above** church tenants, so it is not scoped to one church.
 
+**Load the skills before editing anything here:** `workos-auth-permissions` for
+identities, sessions, admins and role grants, `saas-multi-tenant` for tenant
+isolation and platform-versus-church scope, `hono-api` and
+`cloudflare-workers-api` for the console routes, and
+`ui-ux-design-intelligence` plus `design-engineering-motion` for the screens.
+The mandatory table lives in `AGENTS.md`; console changes made with no skill
+loaded are a failed run.
+
 ## 1. Concept
 
 Master Control Panel (platform level). Use it to:

@@ -4,6 +4,17 @@ Goal: finish every screen with realistic sample data (clearly labeled) so the da
 
 Current state: Overview, Members list, Events, Attendance are built. Registrations, Reports, Users & Audit are placeholders. No member detail, forms, or shared loading/empty/error states.
 
+## Before editing anything in this plan (mandatory)
+
+Load the matching skills first, before reading or changing code here — see the
+mandatory table in `AGENTS.md`. For this document that means:
+
+- `ui-ux-design-intelligence` for every layout, screen, form, table and empty state.
+- `design-engineering-motion` and `animate` for anything that moves, presses or fades.
+
+Starting a UI change with no skill loaded is a failed run, even when the change
+looks small, and token cost is never the reason to skip it.
+
 ## Phase 1 — Foundation (shared building blocks)
 - Top bar: church/branch picker, quick search button (Ctrl+K), notifications bell, user avatar menu.
 - Quick search dialog: jump to members, events, pages.

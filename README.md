@@ -4,6 +4,8 @@ Please build the Church Relations Management System (Church CRM) based on the at
 
 This project was built with [Lovable](https://lovable.dev).
 
+**Before editing, load the matching skills.** `AGENTS.md` holds the mandatory rule and the table mapping each area of the project — UI/UX, motion, database, API and worker, auth and permissions — to the skills that must be loaded first. It applies to every change, even small ones.
+
 ## Build with Lovable
 
 Continue developing this project in the [Lovable editor](https://lovable.dev/projects/327639aa-7997-42de-a1a6-1db67d5d2b18).

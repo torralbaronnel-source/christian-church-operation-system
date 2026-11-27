@@ -1,5 +1,12 @@
 # CCOS — Church Membership Module Spec (decisions of record)
 
+**Load the skills before editing anything here:** `turso-drizzle` for schema,
+migrations and tenant-scoped reads, `workos-auth-permissions` for member, role
+and portal-access rules, and `ui-ux-design-intelligence` plus
+`design-engineering-motion` for the member list, forms and cards. The mandatory
+table lives in `AGENTS.md`; a membership change made with no skill loaded is a
+failed run.
+
 Source: the membership specification pasted by the product owner. This file keeps
 the decisions the code must follow, so a later chat does not have to re-derive
 them. Where the pasted spec contradicts the way this repo is already organised,

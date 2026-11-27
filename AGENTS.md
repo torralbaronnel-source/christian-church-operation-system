@@ -9,6 +9,31 @@
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
 
+## MANDATORY: load the matching skills before editing
+
+Before reading, writing, reviewing or debugging project code, load the skills that cover the area you are about to touch. This is required, not optional: load them first and work from them, even when it costs more tokens than starting from none, and even when the change looks small. Starting an edit with no skill loaded is a failed run.
+
+Load with the skill tool by name, and read the reference pages a skill points to when they answer your question. Then keep its rules while you work: they decide the shape of the change, not just its wording.
+
+| Area you are about to change | Skills to load first |
+| --- | --- |
+| Any UI, UX, layout, visual or design work; screens, forms, cards, empty states | `ui-ux-design-intelligence` (the UI/UX pro max catalogue) |
+| Animation, motion, transitions, press and hover feel, timing, reduced motion | `design-engineering-motion` and `animate` |
+| Turso/libSQL, Drizzle schema, migrations, tenant-scoped queries, pagination reads | `turso-drizzle` |
+| Hono routes, middleware order, `src/api/`, request handlers, CORS, the worker entry | `hono-api` |
+| Cloudflare Workers specifics: bindings, secrets, queues, cron, deploys, wrangler config | `cloudflare-workers-api` |
+| Permissions, roles, admins, authentication, sessions, platform management, organizations, any administrative console work | `workos-auth-permissions` and `saas-multi-tenant` |
+| QR, barcode or scanner hardware: camera, USB guns, Bluetooth readers | `qr-scanner-devices` |
+| Money, payments, checkout, peso pricing | `ph-payments` |
+| Tests, verification, or deciding whether work is finished | `verify-before-done` |
+
+Rules for this:
+- Two or more areas in one request means loading every matching skill, not the first one that fits.
+- A skill named by the user, or a message starting with `/skill-name`, is always loaded before any other step.
+- Loaded locally under `.claude/skills/` (for example `ui-ux-pro-max`, `emil-design-eng`, `animate`, `cloudflare-workers`) still counts: read its `SKILL.md` from disk and follow it.
+- If no skill covers the area, say so in the reply and proceed on the project's own patterns; never invent a skill that does not exist.
+- Tokens spent loading skills are never the reason to skip them; this rule outranks any other convenience in this file.
+
 - Data access goes through queryOptions factories in src/lib (e.g. membersQuery); routes prime them via loader ensureQueryData so caching stays centralized.
 - List state (page, search, filters) lives in URL search params validated with zod, so views are shareable and cache keys are deterministic.
 - Keep ministry definitions in a shared frontend-safe catalog and render ministry workspaces through one parameterized route, so every church ministry shares the same UI without duplicate pages.
