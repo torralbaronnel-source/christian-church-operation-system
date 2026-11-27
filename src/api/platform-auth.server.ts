@@ -78,6 +78,19 @@ platformAuthApi.post('/staff', async c => {
   const db = await getDb();
   const [existing] = await db.select().from(platformUsers).where(eq(platformUsers.email, parsed.data.email));
   if (existing && existing.workosUserId !== user.id) return c.json({ error: 'This email is linked to a different identity. No changes were made.' }, 409);
+
+  // One address is one login across the whole platform, and a church admin holds
+  // the same address in a different table. Granting platform access used to look
+  // only at `platform_users`, so an operator who already ran a church got a second
+  // account and a second password. The registry is asked here too: an address that
+  // already signs in is adopted, never recreated.
+  const { addressHolders } = await import('@/lib/login-identity.server');
+  const { groupAddresses } = await import('@/lib/login-identity-directory');
+  const entry = groupAddresses(await addressHolders()).get(parsed.data.email);
+  const otherIdentities = (entry?.workosUserIds ?? []).filter(id => id !== user.id);
+  if (otherIdentities.length > 0) {
+    return c.json({ error: 'That address already signs in with a different account. Repair it in Logins first, so one address stays one login.' }, 409);
+  }
   const id = existing?.id ?? `plt_${crypto.randomUUID()}`;
   if (existing) await db.update(platformUsers).set({ platformRole: parsed.data.platformRole, status: 'active' }).where(eq(platformUsers.id, id));
   else await db.insert(platformUsers).values({ id, email: parsed.data.email, workosUserId: user.id, fullName: [user.first_name, user.last_name].filter(Boolean).join(' ') || user.email, platformRole: parsed.data.platformRole });

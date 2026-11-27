@@ -1,5 +1,5 @@
 import { and, desc, eq } from "drizzle-orm";
-import { getDb } from "@/lib/db.server";
+import { getActivityDb } from "@/lib/db.server";
 import { getCookie } from "@tanstack/react-start/server";
 import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { auditLogs } from "@/lib/schema";
@@ -62,7 +62,7 @@ export async function listAuditEntries(limit = 300, churchId?: string | null): P
     const { church, notFound } = await resolveTenant(named);
     if (notFound) throw new Error(otherChurchMessage);
     if (!church) throw new Error(missingChurchMessage);
-    const db = await getDb();
+    const db = await getActivityDb();
     const rows = await db
       .select()
       .from(auditLogs)
@@ -75,7 +75,7 @@ export async function listAuditEntries(limit = 300, churchId?: string | null): P
   // No church named: the platform-wide trail. Only an empty database is empty.
   const { church, ambiguous } = await resolveTenant(named);
   if (!ambiguous && !church) return [];
-  const db = await getDb();
+  const db = await getActivityDb();
   const rows = await db
     .select()
     .from(auditLogs)
@@ -102,7 +102,8 @@ export type AuditWrite = {
 export async function writeAudit(write: AuditWrite): Promise<void> {
   let staff = null;
   try { staff = await getDevStaff(getCookie(devCookieName)); } catch { /* Outside request context. */ }
-  const db = await getDb();
+  // The audit trail lives on the activity store: it is evidence, never authority.
+  const db = await getActivityDb();
   await db.insert(auditLogs).values({
     id: formatAuditId(),
     actor: write.actor ?? (staff ? `${staff.fullName} (${staff.id})` : "system"),

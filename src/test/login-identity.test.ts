@@ -34,6 +34,9 @@ const TABLES: Array<[string, unknown]> = [
   ["church_admins", schema.churchAdmins],
   ["people", schema.people],
   ["login_identities", schema.loginIdentities],
+  // The address sweep reads platform staff too: an operator who also runs a church
+  // is one address, not two accounts.
+  ["platform_users", schema.platformUsers],
 ];
 
 let client: Client;

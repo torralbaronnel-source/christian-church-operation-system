@@ -69,7 +69,8 @@ export function claimLogin(params: {
  */
 export function linkingNotice(email: string, claim: LoginClaim): string {
   if (claim.verdict !== "link") return "";
-  const where = claim.churches.length > 0 ? ` It already opens ${claim.churches.join(" and ")}.` : "";
+  const where =
+    claim.churches.length > 0 ? ` It already opens ${claim.churches.join(" and ")}.` : "";
   return `${canonicalEmail(email)} already has a login.${where} It will be linked to this church instead of invited again.`;
 }
 
@@ -77,10 +78,11 @@ export function linkingNotice(email: string, claim: LoginClaim): string {
  * What to say when a repair is needed: the same address pointing at two
  * different logins. The surviving id is the one already used elsewhere.
  */
-export function repairPlan(params: {
+export function repairPlan(params: { email: string; seenWorkosUserIds: string[] }): {
   email: string;
-  seenWorkosUserIds: string[];
-}): { email: string; keep: string | null; drop: string[] } {
+  keep: string | null;
+  drop: string[];
+} {
   const ids = params.seenWorkosUserIds.map((id) => (id ?? "").trim()).filter((id) => id.length > 0);
   const unique = Array.from(new Set(ids));
   return {
@@ -88,4 +90,124 @@ export function repairPlan(params: {
     keep: unique[0] ?? null,
     drop: unique.slice(1),
   };
+}
+
+/** One account row that holds an address, wherever it lives. */
+export type AddressHolder = {
+  /** Which table the row is in: a church admin, a portal person, or platform staff. */
+  source: "admin" | "portal" | "platform";
+  /** The row's own id, so the console can point at it. */
+  rowId: string;
+  /** The church, for admin and portal rows. Null for platform staff. */
+  churchId: string | null;
+  email: string;
+  workosUserId: string | null;
+};
+
+/**
+ * Group every row that holds an address into one entry per address.
+ *
+ * Platform staff are included on purpose. The guardrail the operator asked for is
+ * "no two accounts for one address", and a platform operator who is also a church
+ * admin is exactly the case that used to need a second password.
+ */
+export function groupAddresses(
+  holders: AddressHolder[],
+): Map<
+  string,
+  {
+    email: string;
+    rows: AddressHolder[];
+    workosUserIds: string[];
+    churches: string[];
+    platform: boolean;
+  }
+> {
+  const grouped = new Map<
+    string,
+    {
+      email: string;
+      rows: AddressHolder[];
+      workosUserIds: string[];
+      churches: string[];
+      platform: boolean;
+    }
+  >();
+
+  for (const holder of holders) {
+    const email = canonicalEmail(holder.email);
+    if (!email || !looksLikeEmail(email)) continue;
+    const entry = grouped.get(email) ?? {
+      email,
+      rows: [],
+      workosUserIds: [],
+      churches: [],
+      platform: false,
+    };
+    entry.rows.push(holder);
+    const id = (holder.workosUserId ?? "").trim();
+    if (id && !entry.workosUserIds.includes(id)) entry.workosUserIds.push(id);
+    if (holder.churchId && !entry.churches.includes(holder.churchId)) {
+      entry.churches.push(holder.churchId);
+    }
+    if (holder.source === "platform") entry.platform = true;
+    grouped.set(email, entry);
+  }
+
+  return grouped;
+}
+
+/**
+ * The addresses that are broken: one address, more than one login.
+ *
+ * A single identity on many churches is the goal, not a duplicate, so it is not
+ * reported here. Only two or more distinct identities for one address is a fault
+ * — that is what stops the same credentials opening every church.
+ */
+export function duplicateAddresses(holders: AddressHolder[]): {
+  email: string;
+  workosUserIds: string[];
+  churches: string[];
+  platform: boolean;
+}[] {
+  const out: {
+    email: string;
+    workosUserIds: string[];
+    churches: string[];
+    platform: boolean;
+  }[] = [];
+  for (const entry of groupAddresses(holders).values()) {
+    if (entry.workosUserIds.length < 2) continue;
+    const { rows: _rows, ...rest } = entry;
+    void _rows;
+    out.push(rest);
+  }
+  return out;
+}
+
+/**
+ * The sentence shown while an operator types an address into a creation form.
+ *
+ * Empty when the address is new. Otherwise it states, as a fact, what already
+ * exists and what will happen — never a question, because nothing is going to be
+ * created twice.
+ */
+export function addressPreview(email: string, holders: AddressHolder[]): string {
+  const canonical = canonicalEmail(email);
+  if (!canonical) return "";
+  if (!looksLikeEmail(canonical)) return "That email address does not look right.";
+
+  const entry = groupAddresses(holders).get(canonical);
+  if (!entry) return "New address — one login will be created and the credentials mailed.";
+
+  const places: string[] = [];
+  if (entry.platform) places.push("the platform console");
+  if (entry.churches.length > 0) {
+    places.push(entry.churches.length === 1 ? "1 church" : `${entry.churches.length} churches`);
+  }
+  const where = places.length > 0 ? ` It already opens ${places.join(" and ")}.` : "";
+  if (entry.workosUserIds.length > 1) {
+    return `${canonical} already points at ${entry.workosUserIds.length} logins.${where} Repair it in Logins before adding another church.`;
+  }
+  return `${canonical} already has one login.${where} It will be linked — no second account, and the password stays as it is.`;
 }

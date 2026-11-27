@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { PortalSkeleton } from "@/components/portal-skeletons";
+import { LOADING_TEXT, useLoadingGate } from "@/lib/use-loading-gate";
 import { AuthContext, authQuery, domainChurchQuery } from "@/lib/auth-query";
 import { ChurchLanding } from "@/features/church-landing/ChurchLanding";
 import { ShieldCheck, PowerOff } from "lucide-react";
@@ -15,6 +17,11 @@ const YOUTH_MINISTRY_SLUG = "yesteam";
 
 export function PortalSession({ children }: { children: ReactNode }) {
   const { data, isPending, error } = useQuery(authQuery);
+  // The session check is the portal's first real wait, so the skeleton is held
+  // under the same gate as every other screen and released together with the
+  // shell. A blank return before the gate keeps the page from flashing a
+  // placeholder for a single frame.
+  const loadingGate = useLoadingGate(isPending, Boolean(data));
   const navigate = useNavigate(); const pathname = useRouterState({ select: s => s.location.pathname });
   const section = useRouterState({ select: s => (s.location.search as { section?: string }).section ?? "overview" });
   const user = data?.authenticated ? data.user : undefined;
@@ -46,7 +53,7 @@ export function PortalSession({ children }: { children: ReactNode }) {
     if (platformRoot && pathname === "/") return;
     if (pathname !== "/" || (!hostPending && !hostChurch)) void navigate({ to: "/login", search: {} });
   }, [data, demo, hostChurch, hostPending, navigate, pathname, platformRoot]);
-  if (isPending) return <div className="grid min-h-screen place-items-center bg-background text-sm text-muted-foreground">Loading your church…</div>;
+  if (isPending) return loadingGate ? <PortalSkeleton label={LOADING_TEXT} /> : null;
   if (error) return <div role="alert" className="grid min-h-screen place-items-center bg-background text-sm text-destructive">Could not verify your session. Please refresh.</div>;
   // The platform's own address is the shop window: a visitor who is not signed in
   // sees the product page there, never a church's portal. Each church has its own

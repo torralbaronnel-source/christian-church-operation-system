@@ -3,7 +3,7 @@ import { createClient, type Client } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { getTableColumns } from "drizzle-orm";
 import * as schema from "@/lib/schema";
-import { getDb } from "@/lib/db.server";
+import { getActivityDb, getDb } from "@/lib/db.server";
 import {
   qrPayloadFor,
   scanOutcome,
@@ -41,7 +41,7 @@ const { CHURCHES } = vi.hoisted(() => ({
   ],
 }));
 
-vi.mock("@/lib/db.server", () => ({ getDb: vi.fn() }));
+vi.mock("@/lib/db.server", () => ({ getDb: vi.fn(), getActivityDb: vi.fn() }));
 // The link records an audit entry, and the audit helper reaches the signed-in
 // staff session only to name the actor. This file names the actor itself.
 vi.mock("@/features/audit-log/audit.server", () => ({ writeAudit: vi.fn(async () => {}) }));
@@ -225,6 +225,8 @@ beforeEach(async () => {
   await createTable("churches", schema.churches);
   for (const [name, table] of TABLES) await createTable(name, table);
   vi.mocked(getDb).mockResolvedValue(drizzle(client, { schema }) as never);
+  // The scan trail lives on the activity store; in a test it is the same client.
+  vi.mocked(getActivityDb).mockResolvedValue(drizzle(client, { schema }) as never);
   await seed();
 });
 

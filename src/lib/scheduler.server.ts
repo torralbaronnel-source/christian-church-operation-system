@@ -11,10 +11,11 @@
 import { and, eq, lt, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churchAuthSessions, churchEvents, churchMembers, notificationJobs, notifications, people, platformAuthSessions } from "@/lib/schema";
-import { checkHealth } from "@/lib/health.server";
+import { checkHealth, purgeExpiredAuditLogs } from "@/lib/health.server";
 import { runJob, recordJobRun } from "@/lib/job-runs.server";
 import { notify, pushInApp, retryDueNotifications } from "@/lib/notifications.server";
 import { runRetentionForAllChurches } from "@/features/privacy/privacy.server";
+import { AUDIT_RETENTION_DAYS } from "@/features/audit-log/audit-directory";
 
 export const SCHEDULED_JOBS = [
   "retention",
@@ -193,13 +194,27 @@ async function deliveryRetry(): Promise<string> {
 
 async function health(): Promise<string> {
   const status = await checkHealth();
-  return `API ${status.status}, database ${status.database}.`;
+  return `API ${status.status}, database ${status.database}, activity store ${status.activityStore}.`;
+}
+
+/**
+ * Delete change-trail rows past the retention window (15 days).
+ *
+ * Runs on every cleanup pass so the trail cannot quietly grow into the largest
+ * thing on the activity database. The count comes back in the job detail, so a
+ * silent no-op is distinguishable from a real purge.
+ */
+async function purgeAuditTrail(): Promise<string> {
+  const removed = await purgeExpiredAuditLogs();
+  return removed === 0
+    ? `audit trail within ${AUDIT_RETENTION_DAYS} days, nothing to remove.`
+    : `${removed} audit row(s) older than ${AUDIT_RETENTION_DAYS} days removed.`;
 }
 
 const WORK: Record<ScheduledJob, () => Promise<string>> = {
   retention,
   delivery_retry: deliveryRetry,
-  cleanup,
+  cleanup: async () => `${await cleanup()} ${await purgeAuditTrail()}`,
   health,
   reminders,
   birthdays,

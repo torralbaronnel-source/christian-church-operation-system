@@ -18,6 +18,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, MetaPill } from "@/components/dev/dev-ui";
+import { LoginEmailHint } from "@/components/dev/LoginEmailHint";
+import { generatePassword } from "@/lib/credential-password";
 import type { ChurchAdminRecord, ChurchRecord } from "@/lib/church-directory";
 
 // Two dialogs the platform owner uses on one admin: the profile editor and the
@@ -32,9 +34,8 @@ import type { ChurchAdminRecord, ChurchRecord } from "@/lib/church-directory";
 const seatSuggestions = ["Tenant Owner", "Senior Pastor", "Church Admin", "Ministry Leader"];
 
 const adminStatusOptions = [
-  { value: "active", label: "Active — can sign in" },
-  { value: "invited", label: "Invited — awaiting the invitation" },
-  { value: "pending", label: "Pending — invitation not sent" },
+  { value: "active", label: "Active — signs in with their password" },
+  { value: "pending", label: "Pending — no login was created yet" },
   { value: "revoked", label: "Revoked — access withdrawn" },
 ] as const;
 
@@ -46,22 +47,6 @@ export type AdminSaveInput = {
   status: "invited" | "pending" | "active" | "revoked";
   avatarUrl?: string | null | undefined;
 };
-
-/** A password someone can actually type, with no lookalike characters. */
-function strongPassword(): string {
-  const letters = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
-  const digits = "23456789";
-  const symbols = "!@#$%^&*";
-  const all = letters + digits + symbols;
-  const bytes = new Uint32Array(16);
-  crypto.getRandomValues(bytes);
-  let out = "";
-  for (let index = 0; index < 14; index += 1) {
-    out += all[bytes[index]! % all.length];
-  }
-  // Guarantee one of each kind, so the value always survives a password policy.
-  return `${out}${letters[bytes[14]! % letters.length]}${digits[bytes[15]! % digits.length]}!`;
-}
 
 async function readPhoto(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -166,10 +151,10 @@ export function AdminEditorDialog({
     >
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-sm">Edit tenant admin</DialogTitle>
+          <DialogTitle className="text-sm">Edit admin account</DialogTitle>
           <DialogDescription className="text-[11px]">
-            {church.name} — saving updates their portal access, their Member Directory row and
-            their WorkOS profile.
+            {church.name} — saving updates this church's portal access, the Member Directory row and
+            the shared login. Their password keeps opening every church they hold.
           </DialogDescription>
         </DialogHeader>
 
@@ -234,9 +219,16 @@ export function AdminEditorDialog({
                 setForm((previous) => ({ ...previous, email: event.target.value }))
               }
             />
+            {/* The same pre-flight the creation forms use: this address may
+                already sign in to other churches, and one login serves them all. */}
+            <LoginEmailHint email={form.email} />
           </Field>
 
-          <Field label="Phone number" id="admin-phone" hint="Optional — used for the credential slip.">
+          <Field
+            label="Phone number"
+            id="admin-phone"
+            hint="Optional — used for the credential slip."
+          >
             <Input
               id="admin-phone"
               className="h-8 text-xs"
@@ -381,6 +373,9 @@ export function AdminPasswordDialog({
         </DialogHeader>
 
         <div className="space-y-2">
+          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-700 dark:text-amber-300">
+            This replaces the password for every church this admin holds, not just {church.name}.
+          </p>
           <Field label="New password" id="admin-password">
             <div className="flex gap-1.5">
               <Input
@@ -396,7 +391,7 @@ export function AdminPasswordDialog({
                 variant="outline"
                 size="sm"
                 className="h-8 shrink-0 text-[10px]"
-                onClick={() => setPassword(strongPassword())}
+                onClick={() => setPassword(generatePassword())}
               >
                 <RefreshCw className="mr-1 h-3 w-3" />
                 Generate
@@ -414,8 +409,8 @@ export function AdminPasswordDialog({
           </div>
 
           <p className="rounded-md bg-muted/50 px-2 py-1.5 text-[10px] text-muted-foreground">
-            The person can sign in as soon as you save. Copy the password before closing this
-            dialog — it is never shown again and never stored here.
+            The person can sign in as soon as you save. Copy the password before closing this dialog
+            — it is never shown again and never stored here.
           </p>
 
           {error && (

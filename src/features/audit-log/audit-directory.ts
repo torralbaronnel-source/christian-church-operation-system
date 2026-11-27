@@ -29,6 +29,29 @@ export function formatAuditId(): string {
   return `aud_${stamp}_${noise}`;
 }
 
+/**
+ * How long the change trail is kept.
+ *
+ * Fifteen days is the review window the office asked for: long enough to answer
+ * "who changed this last month?" for the period that matters, short enough that
+ * the table stops being the largest thing on the activity database. The rows are
+ * deleted, not archived — the record of a change is evidence about *watching the
+ * system*, and the change itself stays in the church's own data.
+ */
+export const AUDIT_RETENTION_DAYS = 15;
+
+/** The oldest day still kept, as the YYYY-MM-DD text these columns store. */
+export function auditCutoff(now = new Date(), days = AUDIT_RETENTION_DAYS): string {
+  const cutoff = new Date(now.getTime() - days * 86_400_000);
+  return cutoff.toISOString().slice(0, 10);
+}
+
+/** True when a row is older than the retention window and may be deleted. */
+export function auditExpired(createdAt: string, now = new Date(), days = AUDIT_RETENTION_DAYS): boolean {
+  if (!createdAt) return false;
+  return createdAt.slice(0, 10) < auditCutoff(now, days);
+}
+
 export const actionTone: Record<AuditAction, string> = {
   create: "border-emerald-200 bg-emerald-50 text-emerald-700",
   update: "border-sky-200 bg-sky-50 text-sky-700",

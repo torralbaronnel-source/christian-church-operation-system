@@ -38,6 +38,8 @@ import {
 import { useActiveChurch } from "@/lib/active-church";
 import { useAuth } from "@/lib/auth-query";
 import { Empty, Field, Modal, Notice, Panel, Pill } from "./events-ui";
+import { AttendanceHub } from "./AttendanceHub";
+import { AttendanceSkeleton } from "./AttendanceSkeleton";
 
 export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined; role: string }) {
   const auth = useAuth();
@@ -147,7 +149,10 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   // beside it is what keeps the numbers honest when the roll is huge.
   const [rollTotal, setRollTotal] = useState(0);
   useEffect(() => {
-    if (!eventId || !churchId) {
+    // The roll is loaded on the board as well as inside an event: the board's
+    // "on the roll" tile and every row's "4 / 312" both need it, and a church
+    // with no event chosen still wants to know how big its roll is.
+    if (!churchId) {
       setRoll([]);
       setRollTotal(0);
       return;
@@ -182,7 +187,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     return () => {
       alive = false;
     };
-  }, [eventId, churchId]);
+  }, [churchId]);
 
   const open = event ? checkinOpen(event, today) : false;
   // Suggestions come from this church's own records. While the search is in
@@ -479,54 +484,14 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   }
 
   if (loading) {
-    return <p className="rounded-lg border border-border bg-card px-4 py-10 text-center text-xs text-muted-foreground">Loading…</p>;
+    return <AttendanceSkeleton />;
   }
 
   if (!eventId) {
     return (
       <div className="space-y-4">
         {!canCheckIn && <Notice>{attendanceDeniedMessage}</Notice>}
-        <Panel title="Choose an event" description="Pick the service or gathering you are taking attendance for." padded={false}>
-          {events.length === 0 ? (
-            <Empty
-              icon={UserCheck}
-              title="No events to check in"
-              text="A Church Admin has to schedule an event before ushers can mark attendance."
-              action={
-                <Button asChild size="sm" className="text-xs">
-                  <Link to="/events">Go to events</Link>
-                </Button>
-              }
-            />
-          ) : (
-            <ul className="divide-y divide-border">
-              {events.map((entry) => {
-                const status = eventStatusOf(entry, today);
-                return (
-                  <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-medium">{entry.title}</p>
-                      <p className="mt-0.5 text-[10px] text-muted-foreground">
-                        {formatEventDate(entry.eventDate)} • {formatTimeRange(entry.startsAt, entry.endsAt)} • {entry.location}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Pill tone={status === "completed" ? "gray" : status === "today" ? "green" : "blue"}>
-                        {status === "completed" ? "Completed" : status === "today" ? "Live today" : "Upcoming"}
-                      </Pill>
-                      <span className="tabular-nums text-[11px] text-muted-foreground">{entry.checkinCount} present</span>
-                      <Button asChild size="sm" variant="outline" className="h-7 text-[11px]">
-                        <Link to="/attendance" search={{ eventId: entry.id }}>
-                          <ScanLine className="mr-1 h-3 w-3" /> Check in
-                        </Link>
-                      </Button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </Panel>
+        <AttendanceHub events={events} rollTotal={rollTotal} />
       </div>
     );
   }

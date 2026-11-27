@@ -3,7 +3,7 @@ import { createClient, type Client } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { getTableColumns } from "drizzle-orm";
 import * as schema from "@/lib/schema";
-import { getDb } from "@/lib/db.server";
+import { getActivityDb, getDb } from "@/lib/db.server";
 import { anonymizeMember } from "@/features/privacy/privacy.server";
 import { ERASED_MEMBER_NAME, ERASED_MEMBER_NOTE } from "@/features/privacy/privacy-directory";
 
@@ -14,7 +14,7 @@ import { ERASED_MEMBER_NAME, ERASED_MEMBER_NOTE } from "@/features/privacy/priva
 // person can still sign in to a church that believes it deleted them. The test
 // therefore checks the seat and the sessions, not just the member row.
 
-vi.mock("@/lib/db.server", () => ({ getDb: vi.fn() }));
+vi.mock("@/lib/db.server", () => ({ getDb: vi.fn(), getActivityDb: vi.fn() }));
 vi.mock("@/lib/storage.server", () => ({ deleteObject: vi.fn(), presignedGetUrl: vi.fn() }));
 vi.mock("@/lib/email.server", () => ({ sendTransactionalEmail: vi.fn() }));
 
@@ -117,6 +117,8 @@ beforeEach(async () => {
   client = createClient({ url: ":memory:" });
   for (const [name, table] of TABLES) await createTable(name, table);
   vi.mocked(getDb).mockResolvedValue(drizzle(client, { schema }) as never);
+  // The privacy read log lives on the activity store; in a test it is the same client.
+  vi.mocked(getActivityDb).mockResolvedValue(drizzle(client, { schema }) as never);
   await seed();
 });
 

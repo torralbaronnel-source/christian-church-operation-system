@@ -1476,3 +1476,68 @@
   }
 }
 
+/* --------------------------------------------------------------------------
+   Loading surfaces
+
+   The portal holds its skeleton under a 150ms gate (src/lib/loading-motion.ts)
+   so the placeholder and the data land together instead of flickering past each
+   other. These classes only shape the placeholder and its fade: no height is
+   animated anywhere, because a collapsing skeleton re-lays-out the page below
+   it, which is the jump the gate exists to avoid.
+   ------------------------------------------------------------------------ */
+
+/* One bar of a skeleton. A single slow pulse across the whole set, never per
+   bar: many pulses out of step read as noise. */
+.portal-bone {
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  animation: portal-bone-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes portal-bone-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* The whole region fades out as one piece when the gate releases, so one card
+   never disappears before its neighbour. */
+.portal-skeleton {
+  transition: opacity 150ms ease-out;
+}
+
+.portal-skeleton.is-released {
+  opacity: 0;
+}
+
+/* Content arriving after the skeleton: one short rise, opacity only, once. */
+.portal-arrive {
+  animation: portal-arrive 200ms ease-out both;
+}
+
+@keyframes portal-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-bone {
+    animation: none;
+  }
+
+  .portal-skeleton,
+  .portal-arrive {
+    transition: none;
+    animation: none;
+  }
+}
+

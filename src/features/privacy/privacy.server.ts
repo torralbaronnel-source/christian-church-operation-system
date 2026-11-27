@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
-import { getDb } from "@/lib/db.server";
+import { getActivityDb, getDb } from "@/lib/db.server";
 import {
   churchAuthSessions,
   churchMembers,
@@ -80,7 +80,8 @@ export type AccessLogInput = {
  */
 export async function logDataAccess(input: AccessLogInput): Promise<void> {
   try {
-    const db = await getDb();
+    // The privacy read log lives on the activity store: it is evidence, never authority.
+    const db = await getActivityDb();
     await db.insert(dataAccessLogs).values({
       id: privacyId("acc", input.churchId),
       churchId: input.churchId,
@@ -113,7 +114,7 @@ export type AccessLogEntry = {
 
 /** The most recent reads of sensitive records, newest first. */
 export async function recentAccessLogs(churchId: string, limit = 50): Promise<AccessLogEntry[]> {
-  const db = await getDb();
+  const db = await getActivityDb();
   const rows = await db
     .select()
     .from(dataAccessLogs)

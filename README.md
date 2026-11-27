@@ -6,6 +6,8 @@ This project was built with [Lovable](https://lovable.dev).
 
 **Before editing, load the matching skills.** `AGENTS.md` holds the mandatory rule and the table mapping each area of the project — UI/UX, motion, database, API and worker, auth and permissions — to the skills that must be loaded first. It applies to every change, even small ones.
 
+**Seven guardrails are non-negotiable.** No schema change without a migration file; no authorization change without permission tests; no cross-church data access without a stored governance rule; no weakening of Platform Owner authority; no deploy without the relevant tests; no security resting on frontend checks alone; and no feature replaced before its dependencies are checked. They are written out in `AGENTS.md`, and blocking one must be reported plainly rather than worked around.
+
 ## Build with Lovable
 
 Continue developing this project in the [Lovable editor](https://lovable.dev/projects/327639aa-7997-42de-a1a6-1db67d5d2b18).

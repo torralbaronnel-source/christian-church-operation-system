@@ -9,6 +9,18 @@
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
 
+## GUARDRAILS — never cross these
+
+These seven rules outrank convenience, speed and scope. When a change cannot be made without crossing one of them, say plainly which rule blocks it and what would have to happen first; never quietly work around it.
+
+- **Never modify database schemas without migration files.** Every column, index or table change is a `db/changes/*.sql` file applied through `scripts/apply-change.mjs`, with a matching Drizzle schema entry. No manual SQL against the live database, no schema edit that only exists in `src/lib/schema.ts`.
+- **Never modify authorization without permission tests.** Roles, overrides, resource grants, tenant guards and session checks each land with tests that prove the allowed case and the refused case; a change that only proves the happy path is unfinished.
+- **Never allow cross-church data access without an explicit governance rule.** Another church's records may only be reached through a stored rule — an organization policy, a grant, or verified identity link — never by passing a different `churchId`, and the rule that permitted it must be checkable afterwards.
+- **Never remove or weaken Platform Owner authority.** Owner-only escapes stay owner-only; widening a guard so more people fit through it is a regression, not a fix.
+- **Never deploy without running the relevant tests.** At minimum the type check plus the suites covering the touched area, and the full suite when authorization, schema or the worker is involved. A deploy carries the test result in its report.
+- **Never trust frontend permission checks as the only security layer.** The Hono API re-derives the church, the person and the permission from the session on every protected request; a hidden button or a disabled field is presentation, never security.
+- **Never assume an existing feature can be replaced without checking dependencies.** Before removing or reworking a screen, route, helper or table, find its callers and readers first; an unused-looking file may still be reached by a route, a test, a cron job or the deployed worker.
+
 - Data access goes through queryOptions factories in src/lib (e.g. membersQuery); routes prime them via loader ensureQueryData so caching stays centralized.
 - List state (page, search, filters) lives in URL search params validated with zod, so views are shareable and cache keys are deterministic.
 - Keep ministry definitions in a shared frontend-safe catalog and render ministry workspaces through one parameterized route, so every church ministry shares the same UI without duplicate pages.
@@ -29,20 +41,20 @@ Load with the skill tool by name, and read the reference pages a skill points to
 | Area you are about to change | Skills to load first |
 | --- | --- |
 | Any UI, UX, layout, visual or design work; screens, forms, cards, empty states | `ui-ux-design-intelligence` (the UI/UX pro max catalogue) |
-| Animation, motion, transitions, press and hover feel, timing, reduced motion | `design-engineering-motion` and `animate` |
+| Animation, motion, transitions, press and hover feel, timing, reduced motion | `design-engineering-motion` (app skill store) and `animate` |
 | Turso/libSQL, Drizzle schema, migrations, tenant-scoped queries, pagination reads | `turso-drizzle` |
 | Hono routes, middleware order, `src/api/`, request handlers, CORS, the worker entry | `hono-api` |
 | Cloudflare Workers specifics: bindings, secrets, queues, cron, deploys, wrangler config | `cloudflare-workers-api` |
 | Permissions, roles, admins, authentication, sessions, platform management, organizations, any administrative console work | `workos-auth-permissions` and `saas-multi-tenant` |
 | QR, barcode or scanner hardware: camera, USB guns, Bluetooth readers | `qr-scanner-devices` |
-| Money, payments, checkout, peso pricing | `ph-payments` |
+| Money, payments, checkout, peso pricing, funds, budgets, BIR, reconciliation, Xero or QuickBooks | `finance-accounting` |
+| Security review, guards, middleware, uploads, CORS, CSRF, injection, rate limits, tenant-boundary checks | `application-security`, plus `hono-api` when the change lands in `src/api/` |
 | Reports, dashboards, analytics, trends, Excel or Power BI exports | `analytics-reporting` |
-| Finance, funds, budgets, offerings, expenses, BIR, reconciliation, Xero or QuickBooks | `finance-accounting` |
-| Tests, verification, or deciding whether work is finished | `verify-before-done` |
+| Tests, verification, or deciding whether work is finished | `verification-before-completion` |
 
 Rules for this:
 - Two or more areas in one request means loading every matching skill, not the first one that fits.
 - A skill named by the user, or a message starting with `/skill-name`, is always loaded before any other step.
-- Loaded locally under `.claude/skills/` (for example `ui-ux-pro-max`, `emil-design-eng`, `animate`, `cloudflare-workers`, `finance-accounting`) still counts: read its `SKILL.md` from disk and follow it.
+- Skills live outside this repo now: the overall library is `C:\Users\Andy Abejar\Documents\HORMACHUELOS\skills` (one folder per skill, each with a `SKILL.md`). A skill found there still counts: read its `SKILL.md` from disk and follow it. This project carries no `skills/` and no `skills-lock.json` on purpose.
 - If no skill covers the area, say so in the reply and proceed on the project's own patterns; never invent a skill that does not exist.
 - Tokens spent loading skills are never the reason to skip them; this rule outranks any other convenience in this file.

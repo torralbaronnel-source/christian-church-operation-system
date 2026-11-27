@@ -3,6 +3,8 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Church, Clock, MapPin, Phone, ArrowRight, Heart, LogIn } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LandingSkeleton } from "@/components/portal-skeletons";
+import { useLoadingGate } from "@/lib/use-loading-gate";
 import { domainChurchQuery } from "@/lib/auth-query";
 import { parseServiceTimes } from "@/lib/church-directory";
 import { PrayerSection } from "@/features/church-landing/PrayerSection";
@@ -24,9 +26,12 @@ export function ChurchLanding({ provided }: { provided?: ChurchBrand | null }) {
   const { data: brand, isPending, error } = useQuery({ ...domainChurchQuery, enabled: provided === undefined });
   const church = provided ?? brand ?? null;
   const [showSignIn, setShowSignIn] = useState(false);
+  // The welcome page holds its placeholder under the same gate as the portal, so
+  // a fast lookup does not flash a skeleton and a slow one is not padded.
+  const released = useLoadingGate(provided === undefined && isPending, Boolean(church));
 
   if (provided === undefined && isPending) {
-    return <div className="grid min-h-dvh place-items-center bg-background text-sm text-muted-foreground">Loading your church…</div>;
+    return released ? <LandingSkeleton /> : null;
   }
   if (provided === undefined && error) {
     return <div role="alert" className="grid min-h-dvh place-items-center bg-background text-sm text-destructive">Could not load this church. Please refresh.</div>;

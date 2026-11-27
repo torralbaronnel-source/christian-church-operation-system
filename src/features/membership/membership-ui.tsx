@@ -1,5 +1,14 @@
 import { useState, type ReactNode } from "react";
-import { Check, ChevronDown, Copy, Mail, Phone, QrCode, UserRound, type LucideIcon } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  Mail,
+  Phone,
+  QrCode,
+  UserRound,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isMaskedContact } from "@/features/privacy/privacy-directory";
 import {
@@ -15,7 +24,11 @@ import {
   type MemberStatus,
 } from "./membership-directory";
 import { MembershipPass } from "./MembershipPass";
-import { householdRoleLabels, sortHouseholdMembers, type HouseholdRecord } from "@/features/households/households-directory";
+import {
+  householdRoleLabels,
+  sortHouseholdMembers,
+  type HouseholdRecord,
+} from "@/features/households/households-directory";
 
 // The four metric tiles above the directory. Compact, one line of context each.
 export function MetricTile({
@@ -30,10 +43,16 @@ export function MetricTile({
   tone?: "default" | "positive" | "attention";
 }) {
   const valueTone =
-    tone === "positive" ? "text-emerald-700" : tone === "attention" ? "text-amber-700" : "text-foreground";
+    tone === "positive"
+      ? "text-emerald-700"
+      : tone === "attention"
+        ? "text-amber-700"
+        : "text-foreground";
   return (
     <div className="rounded-md border border-border bg-card px-3 py-2.5">
-      <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+        {label}
+      </p>
       <p className={`mt-1 text-lg font-semibold leading-none ${valueTone}`}>{value}</p>
       {hint && <p className="mt-1 text-[10px] text-muted-foreground">{hint}</p>}
       <span className="sr-only">{label}</span>
@@ -69,7 +88,13 @@ export function MemberNoBadge({ value, onCopy }: { value: string; onCopy?: () =>
   );
 }
 
-export function Avatar({ member, size = 32 }: { member: Pick<MemberRecord, "firstName" | "lastName">; size?: number }) {
+export function Avatar({
+  member,
+  size = 32,
+}: {
+  member: Pick<MemberRecord, "firstName" | "lastName">;
+  size?: number;
+}) {
   return (
     <span
       className="grid shrink-0 place-items-center rounded-full bg-accent text-[10px] font-semibold text-primary"
@@ -88,27 +113,6 @@ export function InfoRow({ label, value }: { label: string; value?: string | null
       <dt className="w-28 shrink-0 text-[11px] text-muted-foreground">{label}</dt>
       <dd className="min-w-0 flex-1 break-words text-[11px] font-medium">{text}</dd>
     </div>
-  );
-}
-
-/** Replaces a newline-separated contact list with icon rows on mobile. */
-export function ThumbAction({
-  icon: Icon,
-  label,
-  href,
-}: {
-  icon: LucideIcon;
-  label: string;
-  href: string;
-}) {
-  return (
-    <a
-      href={href}
-      className="flex flex-1 flex-col items-center gap-1 rounded-md py-1.5 text-[10px] font-medium text-primary hover:bg-accent"
-    >
-      <Icon className="h-4 w-4" />
-      {label}
-    </a>
   );
 }
 
@@ -184,11 +188,16 @@ export function MemberWorkspace({
           <div className="space-y-4">
             <div className="rounded-md border border-border">
               {milestones.map((milestone) => (
-                <div key={milestone.key} className="flex items-center gap-3 border-b border-border px-3 py-2 last:border-b-0">
+                <div
+                  key={milestone.key}
+                  className="flex items-center gap-3 border-b border-border px-3 py-2 last:border-b-0"
+                >
                   <span
                     className={`h-2 w-2 shrink-0 rounded-full ${milestone.date ? "bg-primary" : "border border-dashed border-muted-foreground"}`}
                   />
-                  <span className="w-32 shrink-0 text-[11px] text-muted-foreground">{milestone.label}</span>
+                  <span className="w-32 shrink-0 text-[11px] text-muted-foreground">
+                    {milestone.label}
+                  </span>
                   <span className="text-[11px] font-medium">
                     {milestone.date ? formatDate(milestone.date) : "—"}
                   </span>
@@ -201,9 +210,7 @@ export function MemberWorkspace({
               <InfoRow label="Household" value={member.householdName} />
             </dl>
             {milestonePanel && (
-              <Section title="Milestones & certificates">
-                {milestonePanel}
-              </Section>
+              <Section title="Milestones & certificates">{milestonePanel}</Section>
             )}
           </div>
         )}
@@ -262,7 +269,12 @@ export function MemberWorkspace({
           <Button size="sm" variant="outline" onClick={onEdit} className="text-xs">
             Edit record
           </Button>
-          <Button size="sm" variant="ghost" onClick={onArchive} className="text-xs text-muted-foreground hover:text-destructive">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={onArchive}
+            className="text-xs text-muted-foreground hover:text-destructive"
+          >
             Archive member
           </Button>
         </div>
@@ -308,7 +320,9 @@ export function MemberCard({
           <p className="truncate text-[12px] font-semibold">{fullName(member)}</p>
           <p className="font-mono text-[10px] text-primary">{member.permanentMemberNo}</p>
           <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
-            {ministry ? `${ministry}${member.servingTitle ? ` • ${member.servingTitle}` : ""}` : "—"}
+            {ministry
+              ? `${ministry}${member.servingTitle ? ` • ${member.servingTitle}` : ""}`
+              : "—"}
           </p>
         </div>
         <StatusBadge status={member.status} />

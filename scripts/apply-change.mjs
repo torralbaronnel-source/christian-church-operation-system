@@ -14,10 +14,22 @@ function env(name) {
 const file = process.argv[2];
 if (!file) throw new Error("Name the .sql file to apply.");
 
+// The platform runs on two databases. `--target=activity` applies the file to
+// Database 2 (the activity store) instead of the system of record.
+// Usage: node scripts/apply-change.mjs <file> [--target=activity]
+const targetArg = process.argv.slice(3).find((arg) => arg.startsWith("--target="));
+const target = targetArg ? targetArg.slice("--target=".length) : "primary";
+if (target !== "primary" && target !== "activity") {
+  throw new Error(`Unknown --target=${target}. Use primary (default) or activity.`);
+}
+const urlName = target === "activity" ? "TURSO2_DATABASE_URL" : "TURSO_DATABASE_URL";
+const tokenName = target === "activity" ? "TURSO2_AUTH_TOKEN" : "TURSO_AUTH_TOKEN";
+
 const client = createClient({
-  url: env("TURSO_DATABASE_URL"),
-  authToken: env("TURSO_AUTH_TOKEN"),
+  url: env(urlName),
+  authToken: env(tokenName),
 });
+console.log(`target: ${target} (${urlName})`);
 
 const sql = readFileSync(file, "utf8");
 // Comments are removed before splitting, because a comment may contain a

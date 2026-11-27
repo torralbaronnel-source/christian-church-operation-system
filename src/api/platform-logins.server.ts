@@ -23,13 +23,15 @@ platformLoginsApi.use("/*", async (c, next) => {
 platformLoginsApi.post("/check", async (c) => {
   await requireDevAccess();
   const { email } = ((await readBody(c)) ?? {}) as { email?: string };
-  const { loginUses, findLoginIdentity } = await import("@/lib/login-identity.server");
-  const { canonicalEmail, looksLikeEmail, claimLogin } = await import(
-    "@/lib/login-identity-directory"
-  );
+  const { addressHolders, loginUses, findLoginIdentity } =
+    await import("@/lib/login-identity.server");
+  const { canonicalEmail, looksLikeEmail, claimLogin, addressPreview } =
+    await import("@/lib/login-identity-directory");
 
-  if (!looksLikeEmail(email ?? "")) return c.json({ error: "That email does not look right." }, 400);
+  if (!looksLikeEmail(email ?? ""))
+    return c.json({ error: "That email does not look right." }, 400);
 
+  const holders = await addressHolders();
   const uses = await loginUses(email ?? "");
   const known = await findLoginIdentity(email ?? "");
   const claim = claimLogin({
@@ -38,20 +40,46 @@ platformLoginsApi.post("/check", async (c) => {
     uses,
   });
 
+  // The sentence the form shows agrees with the guardrail that will actually run:
+  // same holders, same rule, one wording. Platform staff are included, so an
+  // operator who also runs a church is not told "new address".
+  const preview = addressPreview(email ?? "", holders);
+  const duplicates = (await import("@/lib/login-identity-directory"))
+    .duplicateAddresses(holders)
+    .filter((row) => row.email === canonicalEmail(email)).length;
+
   return c.json({
     email: canonicalEmail(email),
     verdict: claim.verdict,
     workosUserId: claim.verdict === "link" ? claim.workosUserId : null,
     churches: uses.map((use) => use.churchName),
     willInvite: claim.verdict === "new",
+    // What happens next, in one sentence the form prints as-is.
+    preview,
+    duplicates,
+    platformUser: holders.some(
+      (row) => row.source === "platform" && canonicalEmail(row.email) === canonicalEmail(email),
+    ),
   });
 });
 
 /** Every address pointing at more than one WorkOS user: the repair queue. */
 platformLoginsApi.post("/duplicates", async (c) => {
   await requireDevAccess();
-  const { duplicateLoginReport } = await import("@/lib/login-identity.server");
-  return c.json(await duplicateLoginReport());
+  const { addressHolders, duplicateLoginReport } = await import("@/lib/login-identity.server");
+  const { groupAddresses } = await import("@/lib/login-identity-directory");
+  const duplicates = await duplicateLoginReport();
+  // The full picture of every address on the platform, so the Logins screen can
+  // show one login per address rather than only the broken ones.
+  const all = Array.from(groupAddresses(await addressHolders()).values()).map((entry) => ({
+    email: entry.email,
+    workosUserIds: entry.workosUserIds,
+    churches: entry.churches,
+    platform: entry.platform,
+    rows: entry.rows.length,
+    duplicate: entry.workosUserIds.length > 1,
+  }));
+  return c.json({ duplicates, all });
 });
 
 /**

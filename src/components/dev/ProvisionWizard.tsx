@@ -105,13 +105,7 @@ function FieldRow({
 }
 
 /** One row of the review card: what it is on the left, the answer on the right. */
-function SummaryRow({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
+function SummaryRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-start justify-between gap-4 px-3 py-2">
       <span className="text-[11px] text-muted-foreground">{label}</span>
@@ -267,7 +261,8 @@ export function ProvisionWizard({
   const nameTouched = attempted || form.name.trim().length > 0;
   const nameError = nameTouched && form.name.trim().length < 2 ? "Give the church a name." : null;
   const addressError = attempted && !addressVerdict.ok ? addressVerdict.message : null;
-  const adminError = attempted && adminStarted && !adminEmailOk ? "That email does not look right." : null;
+  const adminError =
+    attempted && adminStarted && !adminEmailOk ? "That email does not look right." : null;
 
   return (
     <Dialog
@@ -298,7 +293,12 @@ export function ProvisionWizard({
               <div className="mt-1 flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-2">
                 <Globe className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{created.url}</span>
-                <Button variant="ghost" size="sm" className="h-6 px-2 text-[10px]" onClick={copyUrl}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-[10px]"
+                  onClick={copyUrl}
+                >
                   {copied ? (
                     <>
                       <Check className="mr-1 h-3 w-3" /> Copied
@@ -501,23 +501,29 @@ export function ProvisionWizard({
                         </p>
                       )}
                     </div>
-                    {slugTouched && normalizeSlug(form.name) && form.slug !== normalizeSlug(form.name) && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 shrink-0 px-2 text-[10px]"
-                        onClick={() => {
-                          setSlugTouched(false);
-                          set("slug", "");
-                        }}
-                      >
-                        Use "{normalizeSlug(form.name)}"
-                      </Button>
-                    )}
+                    {slugTouched &&
+                      normalizeSlug(form.name) &&
+                      form.slug !== normalizeSlug(form.name) && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 shrink-0 px-2 text-[10px]"
+                          onClick={() => {
+                            setSlugTouched(false);
+                            set("slug", "");
+                          }}
+                        >
+                          Use "{normalizeSlug(form.name)}"
+                        </Button>
+                      )}
                   </div>
 
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <FieldRow label="Legal name" id="church-legal" hint="Optional — for receipts and certificates.">
+                    <FieldRow
+                      label="Legal name"
+                      id="church-legal"
+                      hint="Optional — for receipts and certificates."
+                    >
                       <Input
                         id="church-legal"
                         className="h-9 text-xs"
@@ -541,14 +547,18 @@ export function ProvisionWizard({
               {step === 1 && (
                 <>
                   <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">
-                    Optional. Leave both boxes empty to provision the church now and invite its first
-                    admin later — nothing is lost either way.
+                    Optional. Leave both boxes empty to provision the church now and invite its
+                    first admin later — nothing is lost either way.
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <FieldRow
                       label="Admin name"
                       id="admin-name"
-                      error={attempted && adminStarted && !form.adminName.trim() ? "Enter their name." : null}
+                      error={
+                        attempted && adminStarted && !form.adminName.trim()
+                          ? "Enter their name."
+                          : null
+                      }
                     >
                       <Input
                         id="admin-name"
@@ -580,7 +590,11 @@ export function ProvisionWizard({
                       <LoginEmailHint email={form.adminEmail} />
                     </FieldRow>
                   </div>
-                  <FieldRow label="Seat / title" id="admin-title" hint="Sets the role this admin lands on.">
+                  <FieldRow
+                    label="Seat / title"
+                    id="admin-title"
+                    hint="Sets the role this admin lands on."
+                  >
                     <select
                       id="admin-title"
                       className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs"
@@ -642,7 +656,8 @@ export function ProvisionWizard({
                   {form.modules.length === 0 && (
                     <p className="flex items-start gap-1.5 text-[10px] text-amber-700">
                       <AlertCircle className="mt-px h-3 w-3 shrink-0" />
-                      With no modules this church opens to an empty portal. You can change this later.
+                      With no modules this church opens to an empty portal. You can change this
+                      later.
                     </p>
                   )}
                 </>
@@ -680,8 +695,8 @@ export function ProvisionWizard({
                   </div>
                   <p className="flex items-start gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700">
                     <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
-                    Provisioning writes the tenant to the database and creates a WorkOS organization.
-                    Check the address above — it becomes permanent.
+                    Provisioning writes the tenant to the database and creates a WorkOS
+                    organization. Check the address above — it becomes permanent.
                   </p>
                   {busy && (
                     <p className="flex items-center gap-2 text-[11px] text-muted-foreground">
@@ -707,7 +722,13 @@ export function ProvisionWizard({
               <span className="mr-auto text-[10px] text-muted-foreground">
                 Step {step + 1} of {steps.length}
               </span>
-              <Button variant="outline" size="sm" className="text-xs" onClick={close} disabled={busy}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-xs"
+                onClick={close}
+                disabled={busy}
+              >
                 Cancel
               </Button>
               {step > 0 && (
@@ -750,7 +771,7 @@ export function ProvisionWizard({
   );
 }
 
-/** Links a second admin to a church that already exists. */
+/** Adds a second admin to a church that already exists. */
 export function InviteAdminDialog({
   church,
   onClose,
@@ -770,7 +791,8 @@ export function InviteAdminDialog({
   async function invite() {
     if (!church) return;
     if (!form.fullName.trim()) return setError("Admin name is required.");
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email)) return setError("Enter a valid admin email.");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email))
+      return setError("Enter a valid admin email.");
     setBusy(true);
     setError(null);
     const result = await onInvite(church.id, {
@@ -779,7 +801,7 @@ export function InviteAdminDialog({
       title: form.title,
     });
     setBusy(false);
-    if (!result.ok) return setError(result.error ?? "The invitation could not be sent.");
+    if (!result.ok) return setError(result.error ?? "The login could not be created.");
     setForm({ fullName: "", email: "", title: "Church Administrator" });
   }
 
@@ -795,9 +817,9 @@ export function InviteAdminDialog({
     >
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-sm">Invite an admin</DialogTitle>
+          <DialogTitle className="text-sm">Add an admin</DialogTitle>
           <DialogDescription className="text-[11px]">
-            {church?.name} — WorkOS sends the invitation; Turso only stores the pointer.
+            {church?.name} — the credentials are mailed through Resend. WorkOS sends nothing.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
@@ -828,7 +850,7 @@ export function InviteAdminDialog({
             Cancel
           </Button>
           <Button size="sm" className="text-xs" onClick={invite} disabled={busy}>
-            {busy ? "Sending…" : "Send WorkOS invitation"}
+            {busy ? "Creating…" : "Create login and mail it"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -837,11 +859,7 @@ export function InviteAdminDialog({
 }
 
 /** Placeholder rail for a brand-new platform — one real action, honest copy. */
-export function NoChurches({
-  onCreate,
-}: {
-  onCreate: () => void;
-}) {
+export function NoChurches({ onCreate }: { onCreate: () => void }) {
   return (
     <div className="rounded-lg border border-dashed border-border bg-card">
       <div className="flex flex-col items-center px-6 py-16 text-center">

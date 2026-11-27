@@ -7,7 +7,7 @@
 // random token whose hash points at that identity.
 import { and, eq } from "drizzle-orm";
 
-import { getDb } from "@/lib/db.server";
+import { getActivityDb, getDb } from "@/lib/db.server";
 import {
   churchMembers,
   memberIdentities,
@@ -214,7 +214,8 @@ async function noteScan(entry: {
   reasonCode?: string | null;
 }): Promise<void> {
   try {
-    const db = await getDb();
+    // The scan trail lives on the activity store.
+    const db = await getActivityDb();
     await db.insert(qrScanLogs).values({
       id: `qsl_${randomToken().slice(0, 24)}`,
       churchId: entry.churchId,
@@ -224,8 +225,10 @@ async function noteScan(entry: {
       reasonCode: entry.reasonCode ?? null,
       scannedAt: new Date().toISOString(),
     });
-  } catch {
-    // A scan that resolved correctly is not a failed scan.
+  } catch (error) {
+    // A scan that resolved correctly is not a failed scan, so this must not
+    // throw — but a lost evidence row has to be visible, not swallowed.
+    console.error("Could not write the scan trail:", error);
   }
 }
 

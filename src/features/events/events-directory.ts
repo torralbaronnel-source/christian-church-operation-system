@@ -459,6 +459,103 @@ export function dateChip(iso: string): DateChip {
   };
 }
 
+/* ── The attendance hub: the events board ──────────────────────────────── */
+
+/**
+ * How an event's attendance stands, in words an usher can act on.
+ *
+ * The order matters: an event that has not happened yet cannot be "nobody came",
+ * and an event that is over cannot be "waiting". One label per event, decided
+ * here, so the board and any future report agree on the same wording.
+ */
+export type AttendanceState =
+  | "empty-roll"
+  | "not-started"
+  | "nobody-yet"
+  | "in-progress"
+  | "full"
+  | "past";
+
+export function attendanceStateOf(
+  event: Pick<EventRecord, "eventDate" | "capacity">,
+  present: number,
+  rollTotal: number,
+  today: string = localDateIso(),
+): AttendanceState {
+  if (rollTotal <= 0) return "empty-roll";
+  const status = eventStatusOf(event, today);
+  if (status === "upcoming") return "not-started";
+  if (status === "completed") return present > 0 ? "past" : "nobody-yet";
+  // Today: it is happening, so the only question is how it is going.
+  if (present === 0) return "nobody-yet";
+  if (event.capacity && event.capacity > 0 && present >= event.capacity) return "full";
+  return "in-progress";
+}
+
+export const attendanceStateLabels: Record<AttendanceState, string> = {
+  "empty-roll": "No members on the roll yet",
+  "not-started": "Not started",
+  "nobody-yet": "Nobody checked in",
+  "in-progress": "Check-in in progress",
+  "full": "Room is full",
+  past: "Event is over",
+};
+
+/**
+ * The events a hub shows first: today's, then the soonest upcoming, then the
+ * most recent past. Returning them sorted rather than filtered means the board
+ * reads as a queue — the top of the list is the one an usher should open.
+ */
+export function attendanceQueue<T extends EventRecord>(
+  events: readonly T[],
+  today: string = localDateIso(),
+): { today: T[]; upcoming: T[]; past: T[] } {
+  const live: T[] = [];
+  const next: T[] = [];
+  const over: T[] = [];
+  for (const event of events) {
+    const status = eventStatusOf(event, today);
+    if (status === "today") live.push(event);
+    else if (status === "upcoming") next.push(event);
+    else over.push(event);
+  }
+  next.sort((a, b) => a.eventDate.localeCompare(b.eventDate) || sortByStart(a, b));
+  live.sort((a, b) => sortByStart(a, b));
+  // Most recent past first: the last service is the one anyone asks about.
+  over.sort((a, b) => b.eventDate.localeCompare(a.eventDate) || sortByStart(a, b));
+  return { today: live, upcoming: next, past: over };
+}
+
+function sortByStart(a: EventRecord, b: EventRecord): number {
+  return (a.startsAt ?? "").localeCompare(b.startsAt ?? "");
+}
+
+/**
+ * What the desk should offer a church that has never taken attendance.
+ *
+ * An empty board with a "pick an event" sentence is a dead end. The first visit
+ * is the only chance to explain what this page is for, so the hub answers with a
+ * short promise and the one useful action instead of a blank panel.
+ */
+export function emptyBoardMessage(events: readonly EventRecord[]): {
+  heading: string;
+  body: string;
+  actionLabel: string;
+} {
+  if (events.length === 0) {
+    return {
+      heading: "This page is where attendance is taken",
+      body: "Schedule an event first. The moment one exists, it appears here with its own register, headcount and follow-up list.",
+      actionLabel: "Schedule an event",
+    };
+  }
+  return {
+    heading: "Nothing to take attendance for right now",
+    body: "Every event on the schedule has already been retired. Schedule the next service and it will wait here on its day.",
+    actionLabel: "Schedule an event",
+  };
+}
+
 export type CapacityFill = { percent: number; full: boolean; label: string };
 
 /**

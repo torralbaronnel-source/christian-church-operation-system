@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, KeyRound, Plus, ShieldCheck, Save, UserRound, UsersRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AccessSkeleton } from "@/components/portal-skeletons";
+import { useLoadingGate } from "@/lib/use-loading-gate";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -825,8 +827,11 @@ export function AccessWorkspace({
   const [provisioning, setProvisioning] = useState(false);
   const [resetFor, setResetFor] = useState<AccessPerson | null>(null);
   const [peopleFilter, setPeopleFilter] = useState("");
+  // The access records are the screen's own wait, so they are held under the same
+  // gate as every other portal screen instead of printing a bare sentence.
+  const released = useLoadingGate(query.isPending, Boolean(query.data));
   if (query.isPending)
-    return <p className="py-6 text-xs text-muted-foreground">Loading access records…</p>;
+    return released ? <AccessSkeleton /> : null;
   if (query.isError) {
     return (
       <div role="alert" className="space-y-3 py-5">

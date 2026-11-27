@@ -8,8 +8,60 @@
 
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "./db.server";
-import { churchAdmins, churches, loginIdentities, people } from "./schema";
-import { canonicalEmail, claimLogin, looksLikeEmail, type LoginUse } from "./login-identity-directory";
+import { churchAdmins, churches, loginIdentities, people, platformUsers } from "./schema";
+import {
+  canonicalEmail,
+  claimLogin,
+  duplicateAddresses,
+  looksLikeEmail,
+  type AddressHolder,
+  type LoginUse,
+} from "./login-identity-directory";
+
+/** Every row on the platform that holds a work email address. */
+export async function addressHolders(): Promise<AddressHolder[]> {
+  const db = await getDb();
+  const adminRows = await db
+    .select({
+      rowId: churchAdmins.id,
+      churchId: churchAdmins.churchId,
+      email: churchAdmins.email,
+      workosUserId: churchAdmins.workosUserId,
+    })
+    .from(churchAdmins);
+  const peopleRows = await db
+    .select({
+      rowId: people.id,
+      churchId: people.churchId,
+      email: people.email,
+      workosUserId: people.workosUserId,
+    })
+    .from(people);
+  const staffRows = await db
+    .select({
+      rowId: platformUsers.id,
+      email: platformUsers.email,
+      workosUserId: platformUsers.workosUserId,
+      status: platformUsers.status,
+    })
+    .from(platformUsers);
+
+  return [
+    ...adminRows.map((row) => ({ source: "admin" as const, ...row })),
+    ...peopleRows.map((row) => ({ source: "portal" as const, ...row })),
+    // A deactivated operator is not a live claim on the address, so it is left out
+    // of the duplicate check rather than making a repair job nobody can act on.
+    ...staffRows
+      .filter((row) => row.status === "active")
+      .map((row) => ({
+        source: "platform" as const,
+        rowId: row.rowId,
+        churchId: null,
+        email: row.email,
+        workosUserId: row.workosUserId,
+      })),
+  ];
+}
 
 /** Everything the live church rows say about one address. */
 export async function loginUses(email: string): Promise<LoginUse[]> {
@@ -191,46 +243,9 @@ export async function linkLoginIdentity(params: {
 
 /** Every address pointing at more than one WorkOS user: the repair queue. */
 export async function duplicateLoginReport(): Promise<
-  { email: string; workosUserIds: string[]; churches: string[] }[]
+  { email: string; workosUserIds: string[]; churches: string[]; platform: boolean }[]
 > {
-  const db = await getDb();
-  const peopleRows = await db
-    .select({
-      email: people.email,
-      churchId: people.churchId,
-      workosUserId: people.workosUserId,
-    })
-    .from(people);
-  const adminRows = await db
-    .select({
-      email: churchAdmins.email,
-      churchId: churchAdmins.churchId,
-      workosUserId: churchAdmins.workosUserId,
-    })
-    .from(churchAdmins);
-
-  const grouped = new Map<string, { ids: Set<string>; churches: Set<string> }>();
-  for (const row of [...peopleRows, ...adminRows]) {
-    const email = canonicalEmail(row.email);
-    const id = (row.workosUserId ?? "").trim();
-    if (!email) continue;
-    const entry = grouped.get(email) ?? { ids: new Set<string>(), churches: new Set<string>() };
-    if (id) entry.ids.add(id);
-    entry.churches.add(row.churchId);
-    grouped.set(email, entry);
-  }
-
-  const report: { email: string; workosUserIds: string[]; churches: string[] }[] = [];
-  for (const [email, entry] of grouped) {
-    if (entry.ids.size > 1) {
-      report.push({
-        email,
-        workosUserIds: Array.from(entry.ids),
-        churches: Array.from(entry.churches),
-      });
-    }
-  }
-  return report;
+  return duplicateAddresses(await addressHolders());
 }
 
 /**
@@ -249,7 +264,8 @@ export async function repairLoginIdentity(
   const canonical = canonicalEmail(email);
   const keep = (keepWorkosUserId ?? "").trim();
   if (!canonical || !keep) return { ok: false, error: "Pick the login to keep." };
-  if (!looksLikeEmail(canonical)) return { ok: false, error: "That email address does not look right." };
+  if (!looksLikeEmail(canonical))
+    return { ok: false, error: "That email address does not look right." };
 
   const db = await getDb();
   const updatedPeople = await db
@@ -260,10 +276,19 @@ export async function repairLoginIdentity(
     .update(churchAdmins)
     .set({ workosUserId: keep, status: "active" })
     .where(sql`lower(trim(${churchAdmins.email})) = ${canonical}`);
+  // A platform operator holds the same address in its own table. Leaving that row
+  // behind would keep the duplicate alive in the very report that found it.
+  const updatedStaff = await db
+    .update(platformUsers)
+    .set({ workosUserId: keep })
+    .where(sql`lower(trim(${platformUsers.email})) = ${canonical}`);
 
   await rememberLogin({ email: canonical, workosUserId: keep, churchId: null });
 
-  const changed = (updatedPeople.rowsAffected ?? 0) + (updatedAdmins.rowsAffected ?? 0);
+  const changed =
+    (updatedPeople.rowsAffected ?? 0) +
+    (updatedAdmins.rowsAffected ?? 0) +
+    (updatedStaff.rowsAffected ?? 0);
   return { ok: true, changed };
 }
 
@@ -280,7 +305,10 @@ export async function adminAlreadyOnChurch(churchId: string, email: string): Pro
     .select({ id: churchAdmins.id })
     .from(churchAdmins)
     .where(
-      and(eq(churchAdmins.churchId, churchId), sql`lower(trim(${churchAdmins.email})) = ${canonical}`),
+      and(
+        eq(churchAdmins.churchId, churchId),
+        sql`lower(trim(${churchAdmins.email})) = ${canonical}`,
+      ),
     )
     .limit(1);
   return rows.length > 0;

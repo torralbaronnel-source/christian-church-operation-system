@@ -84,7 +84,15 @@ export async function createWorkosOrganization(
   return call<{ id: string }>("/organizations", { method: "POST", body });
 }
 
-/** Emails the admin an invitation; accepting it creates their WorkOS user. */
+/**
+ * Emails the admin a WorkOS invitation; accepting it creates their WorkOS user.
+ *
+ * No product flow calls this any more. Credentials go out through Resend instead,
+ * with a password this platform generated, so a church keeps its own branding and
+ * nobody waits on an invitation to open a portal that already exists. It is kept
+ * exported because the admin tests assert it is never called — a tripwire, not a
+ * function to reach for.
+ */
 export async function inviteAdmin(
   email: string,
   organizationId: string | null,

@@ -69,15 +69,37 @@ login_identities (id, email UNIQUE, workos_user_id, status,
 
 ```text
 Church creation ─┐
-Admin invite ────┼─→ claimLoginForEmail() ─→ new  ─→ one invitation
-Portal grant ────┤                       └─→ link ─→ adopt identity, no invite
-Password set ────┘                              │
+Admin add ───────┼─→ claimLoginForEmail() ─→ new  ─→ one headless login
+Portal grant ────┤                       │      + generated password, mailed by Resend
+Password set ────┤                       └─→ link ─→ adopt identity, mail nothing
+Email change ────┘                              │
                                                 ↓
                         login_identities (email UNIQUE) ← the database refuses
                                                 │        a second row regardless
                                                 ↓
                                     console: Logins → duplicate repair
 ```
+
+**WorkOS no longer sends invitations.** That changed with the login-and-admins
+work, so the four outcomes are now:
+
+| Address | What happens |
+|---|---|
+| New | `createHeadlessWorkosUser` with a generated password, then Resend mails the portal link, the address and that password. |
+| Already signs in | The identity is adopted. No mail is sent, because no password was set — their existing one opens the new church. |
+| Duplicate (two logins) | The pre-flight says so and the Logins screen repairs it before another church is added. |
+| Changed on an existing admin | Refused when the new address belongs to a different identity. Same-identity moves stay allowed. |
+
+The generated password comes from `src/lib/credential-password.ts`, one rule
+shared by the console's Generate button and the worker, so a church can be
+provisioned with nobody at the keyboard. It leaves out `l 1 0 O I`, because the
+credential is often read aloud or copied off a printed slip.
+
+**The address sweep includes `platform_users`.** An operator who also runs a
+church held that address in two tables, and granting platform access used to look
+only at `platform_users` — which is how one person ended up needing a second
+password. `addressHolders()` now reads admins, portal people and platform staff
+into one picture, and `groupAddresses()` derives every screen sentence from it.
 
 ## 5. What changed, file by file
 

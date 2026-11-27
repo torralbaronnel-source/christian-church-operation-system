@@ -33,6 +33,7 @@ import { platformHealthApi } from "./platform-health.server";
 import { docsApi } from "./docs.server";
 import { inboundEmailApi } from "./inbound-email.server";
 import { reportError } from "@/lib/monitoring.server";
+import { corsDecision } from "@/lib/api-cors-directory";
 
 // The CCOS API: one modular Hono app that owns all REST endpoints.
 // It runs inside the app (TanStack Start routes hand requests here) and as the
@@ -40,14 +41,21 @@ import { reportError } from "@/lib/monitoring.server";
 // (see the approved architecture: Hono â†’ Drizzle â†’ Turso).
 export const apiApp = new Hono().basePath("/api");
 
-// The app calls this API from another address (the worker), so every reply
-// names the calling site, including the church address it was made on.
+// The app calls this API from another address (both the worker and a church's
+// own page on `<slug>.coss.life`), so a reply names the calling site — but only
+// one already trusted for writes. Reflecting every origin next to
+// `Allow-Credentials: true` would let any page the person visits read their
+// church data, so the allowlist lives in `corsDecision` (the same rules
+// `sameOrigin` applies to writes). A stranger gets no CORS headers, and the
+// browser refuses the reply instead of handing it over.
 apiApp.use("*", async (c, next) => {
   const request = c.req.raw;
-  const origin = request.headers.get("origin");
-  if (origin) {
-    c.header("Access-Control-Allow-Origin", origin);
-    c.header("Vary", "Origin");
+  const cors = corsDecision(request);
+  // Always vary by Origin: the answer now depends on who asked, so a shared
+  // cache must never serve one caller's reply to another.
+  c.header("Vary", "Origin");
+  if (cors.origin) {
+    c.header("Access-Control-Allow-Origin", cors.origin);
     c.header("Access-Control-Allow-Credentials", "true");
     c.header(
       "Access-Control-Allow-Headers",
@@ -55,6 +63,8 @@ apiApp.use("*", async (c, next) => {
     );
     c.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   }
+  // A preflight from an untrusted site is answered without CORS headers, so the
+  // browser stops the real request before it is ever sent.
   if (request.method === "OPTIONS") return c.body(null, 204);
   await next();
   return undefined;

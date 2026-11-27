@@ -12,9 +12,9 @@ export const Route = createFileRoute("/attendance")({
   head: () => ({
     meta: [
       { title: "Attendance — Church OS" },
-      { name: "description", content: "Mark members present by QR scan or member search." },
+      { name: "description", content: "Take attendance for an event: check members in by QR or search, and see who is missing." },
       { property: "og:title", content: "Attendance — Church OS" },
-      { property: "og:description", content: "Mark members present by QR scan or member search." },
+      { property: "og:description", content: "Take attendance for an event: check members in by QR or search, and see who is missing." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -31,7 +31,10 @@ function Page() {
 
   return (
     <>
-      <PageHeader title="Attendance" subtitle="Live check-in station — QR scan or search a member." />
+      <PageHeader
+        title="Attendance"
+        subtitle="Mark who came, see who is missing, and know how full the room is."
+      />
       <AttendanceDesk eventId={eventId} role={role} />
     </>
   );

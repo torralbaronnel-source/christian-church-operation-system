@@ -21,13 +21,20 @@ import {
   createHeadlessWorkosUser,
   createWorkosOrganization,
   findWorkosStaff,
-  inviteAdmin,
   revokeInvitation,
   updateHeadlessWorkosPassword,
   updateWorkosUserProfile,
 } from "./workos.server";
 import { enrollAdminAsMember, findAdminMember, splitMemberName } from "./admin-enrollment.server";
-import { claimLoginForEmail, linkLoginIdentity } from "./login-identity.server";
+import { generatePassword } from "./credential-password";
+import { sendPortalWelcomeEmail } from "./credential-email.server";
+import {
+  claimLoginForEmail,
+  linkLoginIdentity,
+  adminAlreadyOnChurch,
+  addressHolders,
+} from "./login-identity.server";
+import { groupAddresses } from "./login-identity-directory";
 import { skippedStep, stepsWarning, type ProvisionStep } from "./provisioning-steps";
 import { seedTenantFinance, sendChurchWelcomeEmail } from "./tenant-provisioning.server";
 import { saveChurchDomain } from "./church-domains.server";
@@ -329,12 +336,20 @@ export async function createChurch(input: NewChurchInput): Promise<ChurchResult>
     } else {
       // Left out on purpose, and still listed: a missing row would read as a bug.
       steps.push(
-        skippedStep("workos-organization", "WorkOS organization", "skipped — no first admin was given."),
+        skippedStep(
+          "workos-organization",
+          "WorkOS organization",
+          "skipped — no first admin was given.",
+        ),
         skippedStep("workos-invitation", "Admin invitation", "skipped — no first admin was given."),
         skippedStep("admin-record", "Admin record", "skipped — no first admin was given."),
         skippedStep("portal-access", "Portal access", "skipped — no first admin was given."),
         skippedStep("admin-member", "Member roll", "skipped — no first admin was given."),
-        skippedStep("welcome-email", "Welcome email", "skipped — there is no address to send it to."),
+        skippedStep(
+          "welcome-email",
+          "Welcome email",
+          "skipped — there is no address to send it to.",
+        ),
       );
     }
 
@@ -392,10 +407,7 @@ async function provisionFirstAdmin(
     );
     if (org.ok) {
       organizationId = org.data.id;
-      await db
-        .update(churches)
-        .set({ workosOrgId: org.data.id })
-        .where(eq(churches.id, church.id));
+      await db.update(churches).set({ workosOrgId: org.data.id }).where(eq(churches.id, church.id));
       steps.push({
         id: "workos-organization",
         label: "WorkOS organization",
@@ -412,13 +424,17 @@ async function provisionFirstAdmin(
     }
   }
 
-  // Identity is global; a church is not.
+  // One login per address, and the password is the access.
   //
-  // This address may already sign in to another church. Inviting it again mints a
-  // second WorkOS account for one person and leaves the church they already hold.
-  // The registry is asked first: it is the one place that records "this address
-  // is this login", and its unique index refuses a second claim outright. A real
-  // identity is adopted, and only an address WorkOS has never seen is invited.
+  // This address may already sign in to another church. Asking WorkOS again used
+  // to mint a second account and mail an invitation that the person never needed.
+  // Now there are exactly two outcomes:
+  //   an identity already exists → adopt it, send no credential mail, and their
+  //     existing password opens this church from the first second;
+  //   no identity → create one headlessly with a generated password and mail the
+  //     portal link, the address and that password through Resend.
+  // WorkOS never sends the credential mail, so a church keeps its own branding
+  // instead of a supplier's link.
   const claim = await claimLoginForEmail(email, church.id);
   if (!claim.ok) {
     steps.push({
@@ -435,34 +451,48 @@ async function provisionFirstAdmin(
       id: "workos-identity",
       label: "Existing identity",
       status: "warning",
-      detail: `could not look it up (${found.error}), so a separate invitation was sent instead.`,
+      detail: `could not look it up (${found.error}).`,
     });
   }
   const linked = found.ok ? found.data.data.find((row) => row.id) : undefined;
 
-  const invite = linked ? null : await inviteAdmin(email, organizationId);
-  steps.push(
-    linked
-      ? {
-          id: "workos-identity",
-          label: "Existing identity",
-          status: "ok",
-          detail: `${email} already has a login (${linked.id}), so it was linked to this church instead of invited again.`,
-        }
-      : invite && invite.ok
-        ? {
-            id: "workos-invitation",
-            label: "Admin invitation",
-            status: "ok",
-            detail: `invitation emailed to ${email}.`,
-          }
-        : {
-            id: "workos-invitation",
-            label: "Admin invitation",
-            status: "warning",
-            detail: `not sent — ${invite ? invite.error : "WorkOS did not answer."}`,
-          },
-  );
+  const { firstName, lastName } = splitMemberName(admin.fullName);
+  let workosUserId = linked?.id ?? null;
+  let generated: string | null = null;
+
+  if (linked) {
+    steps.push({
+      id: "workos-identity",
+      label: "Existing login",
+      status: "ok",
+      detail: `${email} already signs in (${linked.id}), so that login was linked to this church. No invitation and no password change.`,
+    });
+  } else {
+    generated = generatePassword();
+    const created = await createHeadlessWorkosUser({
+      email,
+      password: generated,
+      firstName,
+      lastName,
+    });
+    if (created.ok) {
+      workosUserId = created.data.id;
+      steps.push({
+        id: "workos-identity",
+        label: "Login created",
+        status: "ok",
+        detail: `a password was set for ${email}; the credentials are mailed rather than invited.`,
+      });
+    } else {
+      generated = null;
+      steps.push({
+        id: "workos-identity",
+        label: "Login created",
+        status: "warning",
+        detail: `not created — ${created.error}`,
+      });
+    }
+  }
 
   const rows = await db.select({ id: churchAdmins.id }).from(churchAdmins);
   let sequence = rows.length + 1;
@@ -475,25 +505,23 @@ async function provisionFirstAdmin(
     fullName: admin.fullName.trim(),
     title: admin.title.trim() || "Church Administrator",
     roleSlug: "church-admin",
-    // An adopted identity already holds a password, so this admin is active the
-    // moment the church exists — no invitation is waiting to be accepted.
-    status: linked ? "active" : invite && invite.ok ? "invited" : "pending",
-    workosUserId: linked ? linked.id : invite && invite.ok ? (invite.data.user_id ?? null) : null,
-    workosInvitationId: !linked && invite && invite.ok ? invite.data.id : null,
+    // A login with a password, or an adopted login, is usable at once. Only a
+    // failed identity creation leaves this admin pending — and the report says so.
+    status: workosUserId ? "active" : "pending",
+    workosUserId,
+    workosInvitationId: null,
   });
 
   // The registry now holds this address's identity, so the next church created
-  // for this person links instead of inviting — with no manual step.
-  await linkLoginIdentity({
-    email,
-    workosUserId: linked?.id ?? (invite && invite.ok ? (invite.data.user_id ?? "") : ""),
-    churchId: church.id,
-  });
+  // for this person links instead of creating — with no manual step.
+  if (workosUserId) {
+    await linkLoginIdentity({ email, workosUserId, churchId: church.id });
+  }
   steps.push({
     id: "admin-record",
     label: "Admin record",
     status: "ok",
-    detail: `${email} saved as church admin${linked || (invite && invite.ok) ? "" : " (invitation still pending)"}.`,
+    detail: `${email} saved as church admin${workosUserId ? "" : " (login not ready yet)"}.`,
   });
 
   // A WorkOS invitation is not enough to sign in: the portal looks the person up
@@ -513,16 +541,19 @@ async function provisionFirstAdmin(
         detail: `${email} already had portal access.`,
       });
     } else {
-      const ids = await db.select({ id: people.id }).from(people).where(eq(people.churchId, church.id));
+      const ids = await db
+        .select({ id: people.id })
+        .from(people)
+        .where(eq(people.churchId, church.id));
       let sequence = ids.length + 1;
       while (ids.some((row) => row.id === formatPersonId(church.slug, sequence))) sequence += 1;
       await db.insert(people).values({
         id: formatPersonId(church.slug, sequence),
         churchId: church.id,
-        // The identity the person already signs in with follows them onto this
-        // church's roll. Without it the new church cannot be entered on that
-        // same password, which is the whole point of linking rather than inviting.
-        workosUserId: linked?.id ?? null,
+        // The identity the person signs in with follows them onto this church's
+        // roll. Without it the new church cannot be entered on that same
+        // password, which is the whole point of linking rather than creating again.
+        workosUserId,
         email,
         fullName: admin.fullName.trim(),
         title: admin.title.trim() || "Church Administrator",
@@ -535,7 +566,9 @@ async function provisionFirstAdmin(
         status: "ok",
         detail: linked
           ? `${email} can sign in here with the login they already have.`
-          : `${email} can sign in as Church Administrator.`,
+          : workosUserId
+            ? `${email} can sign in as Church Administrator.`
+            : `${email} has a portal row, but no login yet.`,
       });
     }
   } catch (error) {
@@ -583,24 +616,55 @@ async function provisionFirstAdmin(
     });
   }
 
-  // The welcome mail carries the portal address: a brand-new church has no other
-  // way to learn it, since nobody can sign in to the console yet. The reviewer
-  // can turn it off when they intend to hand the details over themselves.
+  // The credential mail carries the portal address, the address they sign in with
+  // and — for a brand-new login — the generated password. A brand-new church has
+  // no other way to learn any of it, since nobody can sign in to the console yet.
+  // The reviewer can turn it off when they intend to hand the details over.
   if (!welcomeEmail) {
     steps.push(
       skippedStep("welcome-email", "Welcome email", "skipped — the reviewer turned it off."),
     );
     return;
   }
-  // An adopted identity already holds its password, so there is no invitation
-  // waiting to be opened: the mail tells them to sign in, not to look for one.
-  const invited = !linked && Boolean(invite && invite.ok);
+
+  // Only a password this run generated goes in a mail. An adopted login keeps the
+  // password its other church gave it, and mailing a "temporary password" that
+  // was never applied would lock somebody out of every church at once.
+  const portalUrl = `https://${subdomainFor(church)}`;
+  if (generated) {
+    const mail = await sendPortalWelcomeEmail({
+      to: email,
+      churchName: church.name,
+      fullName: admin.fullName.trim(),
+      password: generated,
+      loginUrl: portalUrl,
+      roleName: admin.title.trim() || "Church Administrator",
+      passwordSet: true,
+    });
+    steps.push(
+      mail.ok
+        ? {
+            id: "welcome-email",
+            label: "Credential email",
+            status: "ok",
+            detail: `sent to ${email} with the portal link, the address and the password.`,
+          }
+        : {
+            id: "welcome-email",
+            label: "Credential email",
+            status: "warning",
+            detail: `not sent — ${mail.error}. The password was still set; hand it over directly.`,
+          },
+    );
+    return;
+  }
+
   const mail = await sendChurchWelcomeEmail({
     churchName: church.name,
     adminName: admin.fullName.trim(),
     adminEmail: email,
-    portalUrl: `https://${subdomainFor(church)}`,
-    invitationSent: invited,
+    portalUrl,
+    invitationSent: false,
     rolesCreated,
     modulesEnabled,
   });
@@ -621,7 +685,15 @@ async function provisionFirstAdmin(
   );
 }
 
-/** Invite or re-invite an admin for a church already in the platform. */
+/**
+ * Add an admin to a church that already exists.
+ *
+ * The same path a brand-new church takes, deliberately: one code path means a
+ * guardrail added there can never be missing here. An address that already signs
+ * in anywhere is linked and mailed nothing — the password they have still works.
+ * A new address gets one login with a generated password, mailed through Resend
+ * instead of an invitation.
+ */
 export async function inviteChurchAdmin(
   churchId: string,
   admin: FirstAdminInput,
@@ -632,24 +704,16 @@ export async function inviteChurchAdmin(
     if (!church) return { ok: false, error: "That church no longer exists." };
 
     const email = admin.email.trim().toLowerCase();
-    const existing = await db
-      .select()
-      .from(churchAdmins)
-      .where(eq(churchAdmins.churchId, churchId));
-    if (existing.some((row) => row.email === email)) {
+    // The platform-wide question, not just this church's own rows: the address may
+    // already run three other churches and one platform console.
+    if (await adminAlreadyOnChurch(churchId, email)) {
       return { ok: false, error: "That email is already an admin of this church." };
     }
 
     const steps: ProvisionStep[] = [];
     // Roles already exist on a church that is adding an admin, so the welcome
     // mail reports zero created rather than a number it cannot know.
-    await provisionFirstAdmin(
-      church,
-      admin,
-      steps,
-      0,
-      parseModules(church.enabledModules).length,
-    );
+    await provisionFirstAdmin(church, admin, steps, 0, parseModules(church.enabledModules).length);
     const admins = await listChurchAdmins(churchId);
     const warning = stepsWarning(steps);
     return {
@@ -681,10 +745,12 @@ export async function updateChurch(id: string, changes: ChurchChange): Promise<C
     if (changes.logoUrl !== undefined) set.logoUrl = emptyToNull(changes.logoUrl);
     if (changes.primaryColor !== undefined) set.primaryColor = changes.primaryColor;
     if (changes.accentColor !== undefined) set.accentColor = changes.accentColor;
-    if (changes.enabledModules !== undefined) set.enabledModules = JSON.stringify(changes.enabledModules);
+    if (changes.enabledModules !== undefined)
+      set.enabledModules = JSON.stringify(changes.enabledModules);
     // Public welcome page. Text fields accept null, which clears them and lets
     // the page fall back to its neutral defaults.
-    if (changes.welcomeMessage !== undefined) set.welcomeMessage = emptyToNull(changes.welcomeMessage);
+    if (changes.welcomeMessage !== undefined)
+      set.welcomeMessage = emptyToNull(changes.welcomeMessage);
     if (changes.serviceTimes !== undefined) {
       const times = parseServiceTimes(changes.serviceTimes);
       set.serviceTimes = times.length > 0 ? JSON.stringify(times) : null;
@@ -706,7 +772,8 @@ export async function updateChurch(id: string, changes: ChurchChange): Promise<C
         .limit(1);
       const bare = cleanDomain(changes.customDomain);
       if (bare !== (current[0]?.customDomain ?? null)) {
-        if (Object.keys(set).length > 0) await db.update(churches).set(set).where(eq(churches.id, id));
+        if (Object.keys(set).length > 0)
+          await db.update(churches).set(set).where(eq(churches.id, id));
         return saveChurchDomain(id, bare);
       }
     }
@@ -777,7 +844,8 @@ export async function updateTenantAdmin(
   const fullName = changes.fullName.trim();
   const email = changes.email.trim().toLowerCase();
   if (fullName.length < 2) return adminRefusal("Enter the admin's full name.");
-  if (!ADMIN_EMAIL_PATTERN.test(email)) return adminRefusal("That email address does not look right.");
+  if (!ADMIN_EMAIL_PATTERN.test(email))
+    return adminRefusal("That email address does not look right.");
 
   try {
     const db = await getDb();
@@ -800,11 +868,34 @@ export async function updateTenantAdmin(
       return adminRefusal("Another admin of this church already uses that email.");
     }
 
+    // A changed address must not become a second identity for someone else's
+    // login. When the address already signs in somewhere else with a DIFFERENT
+    // identity, saving it here would leave one address pointed at two logins —
+    // exactly the state the Logins repair screen exists to undo. So the console
+    // refuses rather than creating work for the next operator.
+    if (email !== oldEmail) {
+      const holders = await addressHolders();
+      const entry = groupAddresses(holders).get(email);
+      const ownIdentity = (admin.workosUserId ?? "").trim();
+      const others = entry
+        ? entry.rows.filter(
+            (row) =>
+              (row.workosUserId ?? "").trim() &&
+              (row.workosUserId ?? "").trim() !== ownIdentity &&
+              !(row.source === "admin" && row.rowId === adminId),
+          )
+        : [];
+      if (others.length > 0) {
+        return adminRefusal(
+          "That email already signs in with a different account. Change the other account's email, or use a different address here.",
+        );
+      }
+    }
+
     const title = changes.title.trim() || "Church Administrator";
     const phone = changes.phone?.trim() || null;
     // `undefined` means "leave the photo alone"; `null` means "remove it".
-    const avatarPatch =
-      changes.avatarUrl === undefined ? {} : { avatarUrl: changes.avatarUrl };
+    const avatarPatch = changes.avatarUrl === undefined ? {} : { avatarUrl: changes.avatarUrl };
     const status = changes.status;
     const personStatus = status === "revoked" || status === "pending" ? "inactive" : "active";
 
@@ -819,12 +910,7 @@ export async function updateTenantAdmin(
       const [person] = await db
         .select({ id: people.id })
         .from(people)
-        .where(
-          and(
-            eq(people.churchId, churchId),
-            sql`lower(trim(${people.email})) = ${oldEmail}`,
-          ),
-        )
+        .where(and(eq(people.churchId, churchId), sql`lower(trim(${people.email})) = ${oldEmail}`))
         .limit(1);
       if (person) {
         await db
@@ -951,7 +1037,6 @@ export async function setTenantAdminPassword(
   if (password.trim().length < 8) {
     return adminRefusal("Use at least 8 characters for the password.");
   }
-
   try {
     const db = await getDb();
     const [church] = await db.select().from(churches).where(eq(churches.id, churchId)).limit(1);
@@ -999,12 +1084,7 @@ export async function setTenantAdminPassword(
         await db
           .update(people)
           .set({ workosUserId, status: "active" })
-          .where(
-            and(
-              eq(people.churchId, churchId),
-              sql`lower(trim(${people.email})) = ${email}`,
-            ),
-          );
+          .where(and(eq(people.churchId, churchId), sql`lower(trim(${people.email})) = ${email}`));
       }
     }
 
@@ -1120,7 +1200,9 @@ export async function syncAdminsIntoMemberRoll(churchId: string): Promise<Church
     }
 
     if (admins.length === 0) {
-      steps.push(skippedStep("admin-member", "Member roll", "skipped — this church has no admins."));
+      steps.push(
+        skippedStep("admin-member", "Member roll", "skipped — this church has no admins."),
+      );
     } else if (enrolled === 0 && alreadyThere === admins.length) {
       steps.push({
         id: "admin-member",
