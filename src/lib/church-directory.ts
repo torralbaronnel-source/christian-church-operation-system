@@ -38,7 +38,7 @@ export function churchClosedMessage(status: ChurchStatus): string | null {
   return null;
 }
 
-export type ChurchAdminStatus = "invited" | "pending" | "active" | "revoked";
+export type ChurchAdminStatus = "invited" | "pending" | "active" | "revoked" | "locked";
 
 /** One admin of a church. Identity lives in WorkOS; this is only the pointer. */
 export type ChurchAdminRecord = {

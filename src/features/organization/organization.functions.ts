@@ -263,6 +263,34 @@ export const setHeadquartersFn = (input: { organizationId: string; churchId: str
     { method: "POST", body: input },
   );
 
+/** Rename an organization or change its model. The slug is not editable. */
+export const updateOrganizationFn = (input: {
+  organizationId: string;
+  name?: string;
+  governance?: string;
+  description?: string | null;
+}) =>
+  apiRequest<{ id: string; name: string; governance: string }>(
+    "/api/platform/organization/organization/update",
+    { method: "POST", body: input },
+  );
+
+/**
+ * Link many churches into one organization in a single call.
+ *
+ * Answers with how many were linked, how many were already inside it, and which
+ * churches left another organization — so the console can say what changed hands.
+ */
+export const organizeChurchesBulkFn = (input: {
+  churchIds: string[];
+  organizationId: string | null;
+}) =>
+  apiRequest<{
+    linked: number;
+    alreadyHere: number;
+    movedFrom: { churchId: string; name: string; fromOrganizationId: string | null }[];
+  }>("/api/platform/organization/church/organize/bulk", { method: "POST", body: input });
+
 /**
  * Hand a colleague a seat that reaches no further than your own.
  *

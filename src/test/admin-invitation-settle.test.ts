@@ -6,7 +6,6 @@ import { getTableColumns } from "drizzle-orm";
 import * as schema from "@/lib/schema";
 import { getDb } from "@/lib/db.server";
 import {
-  revokeInvitation,
   updateHeadlessWorkosPassword,
   updateWorkosUserProfile,
 } from "@/lib/workos.server";
@@ -19,8 +18,9 @@ import { setTenantAdminPassword } from "@/lib/churches.server";
 // console kept reading the stored invitation id as "invited" while the admin was
 // live, and the identity stayed nameless in WorkOS beside a full name in CCOS.
 //
-// Setting a password now settles the identity: the password replaces the
-// invitation (which is withdrawn), and the name is written onto the identity.
+// Invitations are now retired outright: this platform never sends one, so setting
+// a password settles the identity and clears the legacy invitation reference
+// locally, with no WorkOS invitation call at all.
 
 vi.mock("@/lib/db.server", () => ({ getDb: vi.fn() }));
 vi.mock("@/lib/workos.server", () => ({
@@ -28,9 +28,7 @@ vi.mock("@/lib/workos.server", () => ({
   createHeadlessWorkosUser: vi.fn(),
   updateHeadlessWorkosPassword: vi.fn(),
   updateWorkosUserProfile: vi.fn(),
-  revokeInvitation: vi.fn(),
   createWorkosOrganization: vi.fn(),
-  inviteAdmin: vi.fn(),
   authenticatePassword: vi.fn(),
   workosConfigured: () => true,
 }));
@@ -117,7 +115,6 @@ async function setPassword(password = "Faith-8392-Praise!") {
 beforeEach(async () => {
   vi.mocked(updateHeadlessWorkosPassword).mockResolvedValue({ ok: true, data: { id: ADMIN.workosUserId } });
   vi.mocked(updateWorkosUserProfile).mockResolvedValue({ ok: true, data: { id: ADMIN.workosUserId } });
-  vi.mocked(revokeInvitation).mockResolvedValue({ ok: true, data: { id: ADMIN.workosInvitationId } });
 
   client = createClient({ url: ":memory:" });
   for (const [name, table] of TABLES) await createTable(name, table);
@@ -131,15 +128,18 @@ afterEach(async () => {
 });
 
 describe("setting an admin password settles the identity", () => {
-  it("withdraws the unaccepted invitation that the password replaces", async () => {
+  it("clears the legacy invitation reference without asking WorkOS", async () => {
     await setPassword();
 
-    expect(revokeInvitation).toHaveBeenCalledWith(ADMIN.workosInvitationId);
+    // The password is the access, so the identity is set and the stored invitation
+    // id is dropped locally. No invitation endpoint is called, because this
+    // platform no longer sends or withdraws invitations.
+    expect(updateHeadlessWorkosPassword).toHaveBeenCalled();
     const admins = await rows("SELECT workos_invitation_id FROM church_admins");
     expect(admins[0]?.["workos_invitation_id"]).toBeNull();
   });
 
-  it("reports the withdrawal on its own line", async () => {
+  it("reports the cleared reference on its own line", async () => {
     const result = await setPassword();
 
     expect(result.steps).toContainEqual(
@@ -156,16 +156,16 @@ describe("setting an admin password settles the identity", () => {
     });
   });
 
-  it("keeps the password when the invitation refuses to be withdrawn", async () => {
-    vi.mocked(revokeInvitation).mockResolvedValue({ ok: false, error: "Invitation already accepted." });
+  it("writes no invitation line at all when the row never held one", async () => {
+    await client.execute("UPDATE church_admins SET workos_invitation_id = NULL");
 
     const result = await setPassword();
 
-    expect(result.steps).toContainEqual(
-      expect.objectContaining({ id: "workos-invitation", status: "warning" }),
+    expect(result.steps ?? []).not.toContainEqual(
+      expect.objectContaining({ id: "workos-invitation" }),
     );
-    const admins = await rows("SELECT workos_invitation_id FROM church_admins");
-    expect(admins[0]?.["workos_invitation_id"]).toBe(ADMIN.workosInvitationId);
+    const admins = await rows("SELECT status FROM church_admins");
+    expect(admins[0]?.["status"]).toBe("active");
   });
 
   it("files an invited admin as active once they hold a password", async () => {

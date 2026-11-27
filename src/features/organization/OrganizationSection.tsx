@@ -2,12 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Archive,
+  ArrowRight,
+  AlertTriangle,
   Building2,
   ChevronDown,
   ChevronRight,
+  Crown,
   GitBranch,
   History,
   Layers,
+  Link2,
   Plus,
   RefreshCw,
   Search,
@@ -76,6 +80,13 @@ import {
   type DelegationLevel,
 } from "./delegation-directory";
 import {
+  bulkLinkPlan,
+  connectionLines,
+  linkableChurchesOf,
+  organizationFacts,
+  ownedChurchesOf,
+} from "./organization-connections";
+import {
   createDistrictFn,
   createOrganizationFn,
   createRegionFn,
@@ -91,6 +102,7 @@ import {
   loadRelationshipsFn,
   loadSeatsFn,
   organizeChurchFn,
+  organizeChurchesBulkFn,
   placeChurchFn,
   registerChurchInDistrictFn,
   revokeSeatFn,
@@ -98,6 +110,7 @@ import {
   saveSeatFn,
   setHeadquartersFn,
   setPlaceStatusFn,
+  updateOrganizationFn,
   type HierarchyPayload,
   type OrganizationView,
   type PoliciesPayload,
@@ -674,6 +687,37 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
         onSetHeadquarters={(input) =>
           run(() => setHeadquartersFn(input), "Mother church recorded.")
         }
+        onOpenChurch={(churchId) => setSelection({ level: "church", id: churchId })}
+        onUpdateOrganization={(input) =>
+          run(
+            () => updateOrganizationFn(input),
+            "Organization updated. Every unit below follows the new model from now on.",
+          )
+        }
+        onBulkLink={async (input) => {
+          setBusy(true);
+          setError("");
+          setNotice("");
+          try {
+            const result = await organizeChurchesBulkFn(input);
+            const parts = [
+              result.linked === 0
+                ? "Nothing to link — those churches are already in this organization."
+                : `${result.linked} ${result.linked === 1 ? "church" : "churches"} linked. Their records stay their own.`,
+            ];
+            if (result.movedFrom.length > 0) {
+              parts.push(
+                `${result.movedFrom.length} left ${result.movedFrom.length === 1 ? "another organization" : "other organizations"}: ${result.movedFrom.map((row) => row.name).join(", ")}.`,
+              );
+            }
+            setNotice(parts.join(" "));
+            await reload();
+          } catch (failure) {
+            setError(failure instanceof Error ? failure.message : "That did not work.");
+          } finally {
+            setBusy(false);
+          }
+        }}
         onSavePolicy={(input) =>
           run(
             () => savePolicyFn(input),
@@ -2384,6 +2428,9 @@ function OrganizationsPanel({
   onLinkChurch,
   onSetHeadquarters,
   onSavePolicy,
+  onOpenChurch,
+  onUpdateOrganization,
+  onBulkLink,
 }: {
   organizations: OrganizationView[];
   churches: HierarchyPayload["churches"];
@@ -2394,6 +2441,13 @@ function OrganizationsPanel({
   onCreate: (input: { name: string; slug: string; governance: GovernanceModel }) => Promise<void>;
   onLinkChurch: (input: { churchId: string; organizationId: string | null }) => Promise<void>;
   onSetHeadquarters: (input: { organizationId: string; churchId: string | null }) => Promise<void>;
+  onOpenChurch: (churchId: string) => void;
+  onUpdateOrganization: (input: {
+    organizationId: string;
+    governance?: string;
+    name?: string;
+  }) => Promise<void>;
+  onBulkLink: (input: { churchIds: string[]; organizationId: string }) => Promise<void>;
   onSavePolicy: (input: {
     organizationId: string;
     churchId: string | null;
@@ -2407,10 +2461,52 @@ function OrganizationsPanel({
   const [governance, setGovernance] = useState<GovernanceModel>("centralized");
   const [slugTouched, setSlugTouched] = useState(false);
   const [linked, setLinked] = useState<Record<string, string | null>>({});
+  const [bulkDistrict, setBulkDistrict] = useState("");
 
   const slugValue = slugTouched ? slug : normalizeOrgSlug(name);
   const slugCheck = orgSlugVerdict(slugValue);
   const open = focus ? organizations.find((row) => row.id === focus) ?? null : null;
+
+  // What this organization actually owns, and how each of those churches connects.
+  // The list is filtered from the full directory rather than passed in already
+  // filtered, because the picker below still needs every church to choose from.
+  const owned = useMemo(
+    () => (open ? ownedChurchesOf(open.id, churches) : []),
+    [open, churches],
+  );
+  const organizationNames = useMemo(
+    () => Object.fromEntries(organizations.map((row) => [row.id, row.name])),
+    [organizations],
+  );
+  const facts = useMemo(
+    () => organizationFacts({ headquartersChurchId: open?.headquartersChurchId ?? null, owned }),
+    [open, owned],
+  );
+
+  // The districts that actually hold churches, so the bulk picker never offers one
+  // that would link nothing.
+  const districtNames = useMemo(
+    () =>
+      Array.from(
+        new Set(churches.map((church) => (church.districtName ?? "").trim()).filter(Boolean)),
+      ).sort((a, b) => a.localeCompare(b)),
+    [churches],
+  );
+  const bulkPlan = useMemo(
+    () =>
+      bulkLinkPlan({
+        organizationId: open?.id ?? "",
+        candidates: bulkDistrict
+          ? churches.filter((church) => (church.districtName ?? "").trim() === bulkDistrict)
+          : [],
+        organizationNames,
+      }),
+    [open, churches, bulkDistrict, organizationNames],
+  );
+  const linkable = useMemo(
+    () => linkableChurchesOf({ organizationId: open?.id ?? "", churches, organizationNames }),
+    [open, churches, organizationNames],
+  );
 
   if (open) {
     return (
@@ -2433,38 +2529,104 @@ function OrganizationsPanel({
               )}
             </p>
             <p className="text-[11px] text-muted-foreground">{governanceSummary(open.governance)}</p>
+            <p className="mt-1 text-[10px] text-muted-foreground">{facts.summary}</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {!facts.hasMotherChurch && facts.churches > 0 && (
+                <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700">
+                  <AlertTriangle className="h-2.5 w-2.5" aria-hidden /> No mother church named
+                </span>
+              )}
+              {facts.ungrouped > 0 && (
+                <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <Layers className="h-2.5 w-2.5" aria-hidden /> {facts.ungrouped} outside every district
+                </span>
+              )}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2 text-right">
-            <Fact label="Churches" value={open.churchCount} />
-            <Fact label="People" value={open.memberCount.toLocaleString("en-PH")} />
+          <div className="flex flex-wrap items-start gap-2 text-right">
+            <div className="flex flex-wrap gap-2">
+              <Fact label="Churches" value={facts.churches} />
+              <Fact label="People" value={facts.people.toLocaleString("en-PH")} />
+            </div>
+            {canWrite && (
+              <label className="flex flex-col gap-1 text-left">
+                <span className="text-[9px] uppercase tracking-wide text-muted-foreground">Model</span>
+                <select
+                  aria-label="Governance model"
+                  className="h-7 rounded border border-border bg-background px-2 text-[11px]"
+                  value={open.governance}
+                  disabled={busy}
+                  onChange={(event) =>
+                    void onUpdateOrganization({ organizationId: open.id, governance: event.target.value })
+                  }
+                >
+                  {governanceModels.map((model) => (
+                    <option key={model} value={model}>
+                      {governanceLabels[model]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
         </div>
 
         <div className="space-y-4 p-4">
           <div>
-            <p className="mb-1.5 text-[11px] font-medium">Owned churches</p>
-            {churches.length === 0 ? (
+            <p className="mb-1.5 text-[11px] font-medium">
+              Owned churches
+              {owned.length > 0 && (
+                <span className="ml-1.5 font-normal text-muted-foreground">
+                  {owned.length} — only the churches whose records this organization holds
+                </span>
+              )}
+            </p>
+            {owned.length === 0 ? (
               <p className="rounded-md border border-dashed border-border px-3 py-4 text-[11px] text-muted-foreground">
                 No churches yet. Link one from the directory below.
               </p>
             ) : (
               <ul className="divide-y divide-border rounded-md border border-border">
-                {churches.map((church) => {
+                {owned.map((church) => {
                   const isHq = open.headquartersChurchId === church.churchId;
                   return (
                     <li key={church.churchId} className="flex flex-wrap items-center gap-2 px-3 py-2">
                       <div className="min-w-0 flex-1">
-                        <p className="text-[11px] font-medium">{church.name}</p>
-                        <p className="text-[10px] text-muted-foreground">
-                          {breadcrumbFor([church.regionName, church.districtName, church.slug])}
-                          {church.memberCount > 0 ? ` · ${church.memberCount.toLocaleString("en-PH")} people` : ""}
+                        <p className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+                          {isHq && <Crown className="h-3 w-3 text-emerald-600" aria-hidden />}
+                          {church.name}
+                          <Mono>{church.slug}</Mono>
                         </p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
+                          {connectionLines({
+                            church,
+                            organizationName: open.name,
+                            isMotherChurch: isHq,
+                          }).map((line) => (
+                            <span key={line.label} className={line.warn ? "text-amber-700" : undefined}>
+                              <span className="uppercase tracking-wide">{line.label}:</span> {line.value}
+                            </span>
+                          ))}
+                          {(church.memberCount ?? 0) > 0 && (
+                            <span>{(church.memberCount ?? 0).toLocaleString("en-PH")} people</span>
+                          )}
+                        </div>
                       </div>
                       {isHq && (
                         <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">
                           Mother church
                         </span>
                       )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 gap-1 text-[10px]"
+                        disabled={busy}
+                        onClick={() => onOpenChurch(church.churchId)}
+                      >
+                        Open <ArrowRight className="h-3 w-3" aria-hidden />
+                      </Button>
                       {canWrite && !isHq && (
                         <Button
                           type="button"
@@ -2509,13 +2671,12 @@ function OrganizationsPanel({
                   onChange={(event) => setLinked((current) => ({ ...current, [open.id]: event.target.value }))}
                 >
                   <option value="">Choose a church…</option>
-                  {churches
-                    .filter((church) => church.organizationId !== open.id)
-                    .map((church) => (
-                      <option key={church.churchId} value={church.churchId}>
-                        {church.name}
-                      </option>
-                    ))}
+                  {linkable.map((church) => (
+                    <option key={church.churchId} value={church.churchId}>
+                      {church.name}
+                      {church.takesFromElsewhere ? ` — currently in ${church.ownedBy}` : ""}
+                    </option>
+                  ))}
                 </select>
                 <Button
                   type="button"
@@ -2533,6 +2694,63 @@ function OrganizationsPanel({
                 Linking moves ownership of the church&apos;s records. It never copies a member, gift or event,
                 and detaching leaves the church standing exactly as it is.
               </p>
+            </div>
+          )}
+
+          {canWrite && (
+            <div className="rounded-md border border-border p-3">
+              <p className="mb-1 flex items-center gap-1.5 text-[11px] font-medium">
+                <Link2 className="h-3 w-3" aria-hidden /> Link a whole district at once
+              </p>
+              <p className="mb-2 text-[10px] text-muted-foreground">
+                Grouping a network by hand is one press per church. This links every church in a
+                district in one call, and says what changes hands before it does.
+              </p>
+              {districtNames.length === 0 ? (
+                <p className="text-[10px] text-muted-foreground">
+                  No church sits in a district yet. Place them in the directory above first.
+                </p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    aria-label="District to link"
+                    className="h-7 rounded border border-border bg-background px-2 text-[11px]"
+                    value={bulkDistrict}
+                    onChange={(event) => setBulkDistrict(event.target.value)}
+                  >
+                    <option value="">Choose a district…</option>
+                    {districtNames.map((districtName) => (
+                      <option key={districtName} value={districtName}>
+                        {districtName}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 text-[11px]"
+                    disabled={busy || bulkPlan.willLink.length === 0}
+                    onClick={() =>
+                      void onBulkLink({
+                        churchIds: bulkPlan.willLink.map((church) => church.churchId),
+                        organizationId: open.id,
+                      })
+                    }
+                  >
+                    {bulkPlan.willLink.length === 0
+                      ? "Link district"
+                      : `Link ${bulkPlan.willLink.length} ${bulkPlan.willLink.length === 1 ? "church" : "churches"}`}
+                  </Button>
+                </div>
+              )}
+              {bulkDistrict !== "" && (
+                <p className="mt-2 flex items-start gap-1 text-[10px] text-muted-foreground">
+                  {bulkPlan.fromElsewhere.length > 0 && (
+                    <AlertTriangle className="mt-0.5 h-2.5 w-2.5 shrink-0 text-amber-600" aria-hidden />
+                  )}
+                  <span>{bulkPlan.sentence}</span>
+                </p>
+              )}
             </div>
           )}
 

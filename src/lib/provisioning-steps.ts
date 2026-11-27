@@ -22,6 +22,14 @@ export type ProvisionStepId =
   | "workos-password"
   // One row per admin when a whole church is reconciled at once.
   | `admin-member-${string}`
+  // Removing a seat and re-pointing one seat at a kept login: both are admin
+  // lifecycle actions the console reports beside the edit that caused them.
+  | "admin-remove"
+  // Locking a seat is a lifecycle action too: it shuts one church's door while
+  // leaving the login able to open every other church it holds.
+  | "admin-lock"
+  | "admin-identity"
+  | "credential-mail"
   | "welcome-email";
 
 export type ProvisionStepStatus = "ok" | "warning" | "failed" | "skipped";

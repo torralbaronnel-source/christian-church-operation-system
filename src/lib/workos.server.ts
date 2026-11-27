@@ -84,41 +84,6 @@ export async function createWorkosOrganization(
   return call<{ id: string }>("/organizations", { method: "POST", body });
 }
 
-/**
- * Emails the admin a WorkOS invitation; accepting it creates their WorkOS user.
- *
- * No product flow calls this any more. Credentials go out through Resend instead,
- * with a password this platform generated, so a church keeps its own branding and
- * nobody waits on an invitation to open a portal that already exists. It is kept
- * exported because the admin tests assert it is never called — a tripwire, not a
- * function to reach for.
- */
-export async function inviteAdmin(
-  email: string,
-  organizationId: string | null,
-): Promise<WorkosResult<{ id: string; user_id?: string; token?: string }>> {
-  const body: Record<string, string> = { email };
-  if (organizationId) body["organization_id"] = organizationId;
-  return call<{ id: string; user_id?: string; token?: string }>("/user_management/invitations", {
-    method: "POST",
-    body,
-  });
-}
-
-/** Accept link the portal can show when the invitation email is not enough. */
-export function invitationUrl(token: string | undefined): string | null {
-  return token ? `https://api.workos.com/invitations/${token}/accept` : null;
-}
-
-/** Drops a pending invitation (used when a test invite has to be cleaned up). */
-export async function revokeInvitation(
-  invitationId: string,
-): Promise<WorkosResult<{ id: string }>> {
-  return call<{ id: string }>(`/user_management/invitations/${invitationId}/revoke`, {
-    method: "POST",
-  });
-}
-
 /** Password verification is server-to-server; provider tokens never reach the browser. */
 export async function authenticatePassword(email: string, password: string) {
   const clientId = env("WORKOS_CLIENT_ID");

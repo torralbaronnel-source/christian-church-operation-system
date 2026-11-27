@@ -352,6 +352,63 @@ platformOrganizationApi.post("/headquarters", async (c) => {
   return c.json(await setOrganizationHeadquarters({ ...data, actor: staff.email }));
 });
 
+/**
+ * POST /api/platform/organization/update — rename an organization or change its model.
+ *
+ * `write`, because the governance model decides whether every unit below may set
+ * its own policy. The slug is not editable here: it is the address churches are
+ * reached by.
+ */
+platformOrganizationApi.post("/organization/update", async (c) => {
+  const staff = await requireDevAccess("write");
+  const data = z
+    .object({
+      organizationId: z.string().trim().min(1, "Choose the organization."),
+      name: z.string().trim().min(2, "An organization name is required.").optional(),
+      governance: z.string().trim().optional(),
+      description: z.string().trim().max(500).nullable().optional(),
+    })
+    .parse(await readBody(c));
+  const { updateOrganization } = await import("@/features/organization/organization.server");
+  const result = await updateOrganization({
+    organizationId: data.organizationId,
+    ...(data.name === undefined ? {} : { name: data.name }),
+    ...(data.governance === undefined ? {} : { governance: data.governance }),
+    ...(data.description === undefined ? {} : { description: data.description }),
+    actor: staff.email,
+  });
+  return c.json(result);
+});
+
+/**
+ * POST /api/platform/organization/church/organize/bulk — link many churches at once.
+ *
+ * Grouping a whole district by hand is one round trip per church. This does it in
+ * one call with one audit entry, and reports how many churches left another
+ * organization so the console can say it rather than hide it.
+ */
+platformOrganizationApi.post("/church/organize/bulk", async (c) => {
+  const staff = await requireDevAccess("write");
+  const data = z
+    .object({
+      churchIds: z
+        .array(z.string().trim().min(1, "Choose the churches."))
+        .min(1, "Choose at least one church."),
+      organizationId: z.string().trim().min(1).nullable(),
+    })
+    .parse(await readBody(c));
+  const { setChurchesOrganization } = await import(
+    "@/features/organization/organization.server"
+  );
+  return c.json(
+    await setChurchesOrganization({
+      churchIds: data.churchIds,
+      organizationId: data.organizationId,
+      actor: staff.email,
+    }),
+  );
+});
+
 /** POST /api/platform/organization/reach — what the signed-in staff member reaches. */
 platformOrganizationApi.post("/reach", async (c) => {
   const staff = await requireDevAccess("read");

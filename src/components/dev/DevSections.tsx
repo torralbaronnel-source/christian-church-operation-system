@@ -73,6 +73,17 @@ import { filterChurches, statusCounts, type DevStatusFilter, type DevSearch } fr
 import { moduleCatalog } from "@/lib/roles-directory";
 import { formatAdminCount, adminStatusTone } from "@/lib/admin-view";
 import {
+  adminBoardTotals,
+  adminLoginSummary,
+  adminStatusLabel,
+  groupAdminLogins,
+  lockSeatRefusal,
+  removeSeatRefusal,
+  seatCountLabel,
+  seatIsLocked,
+  type AdminSourceRow,
+} from "@/lib/admin-directory";
+import {
   asDnsStatus,
   asSslStatus,
   dnsStatusLabel,
@@ -1014,99 +1025,286 @@ export function AdminsSection({
   churches,
   search,
   onOpen,
-  onInvite,
+  onEdit,
+  onResetPassword,
+  onRemove,
+  onLock,
+  onLink,
   readOnly = false,
 }: {
   churches: ChurchRecord[];
   search: DevSearch;
   onOpen: (churchId: string) => void;
-  onInvite: (church: ChurchRecord) => void;
+  onEdit: (
+    churchId: string,
+    adminId: string,
+    input: AdminSaveInput,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onResetPassword: (churchId: string, adminId: string) => Promise<{ ok: boolean; error?: string }>;
+  onRemove: (churchId: string, adminId: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Lock or unlock this one seat. The login itself is untouched. */
+  onLock: (churchId: string, adminId: string, locked: boolean) => Promise<{ ok: boolean; error?: string }>;
+  onLink: (
+    churchId: string,
+    adminId: string,
+    workosUserId: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   readOnly?: boolean;
 }) {
-  const rows = useMemo(() => {
-    const needle = search.q.trim().toLowerCase();
-    const flat = churches.flatMap((church) =>
-      (church.adminInvites ?? []).map((admin) => ({ church, admin })),
-    );
-    if (!needle) return flat;
-    return flat.filter(({ church, admin }) =>
-      `${admin.fullName ?? ""} ${admin.email} ${church.name} ${church.id}`
+  // One row per address, because the address IS the login. Two seats in two
+  // churches used to print as two identical rows with no explanation, which read
+  // like a bug instead of one person who runs both churches.
+  const sourceRows = useMemo<AdminSourceRow[]>(
+    () =>
+      churches.flatMap((church) =>
+        (church.adminInvites ?? []).map((admin) => ({
+          churchId: church.id,
+          churchName: church.name,
+          admin: {
+            id: admin.id,
+            email: admin.email,
+            fullName: admin.fullName ?? undefined,
+            phone: admin.phone ?? undefined,
+            avatarUrl: admin.avatarUrl ?? undefined,
+            title: admin.title ?? undefined,
+            status: admin.status,
+            memberNo: admin.memberNo ?? undefined,
+            workosUserId: admin.workosUserId ?? undefined,
+          },
+        })),
+      ),
+    [churches],
+  );
+  const churchById = useMemo(
+    () => new Map(churches.map((church) => [church.id, church])),
+    [churches],
+  );
+  const logins = useMemo(() => groupAdminLogins(sourceRows), [sourceRows]);
+  const totals = useMemo(() => adminBoardTotals(logins), [logins]);
+  const needle = search.q.trim().toLowerCase();
+  const shown = useMemo(() => {
+    if (!needle) return logins;
+    return logins.filter((login) =>
+      `${login.fullName} ${login.email} ${login.seats.map((seat) => seat.churchName).join(" ")}`
         .toLowerCase()
         .includes(needle),
     );
-  }, [churches, search.q]);
+  }, [logins, needle]);
+
+  const [openLogin, setOpenLogin] = useState<string | null>(null);
+  const [editor, setEditor] = useState<{ church: ChurchRecord; admin: ChurchAdminRecord } | null>(
+    null,
+  );
+  const [busy, setBusy] = useState<string | null>(null);
+  const [boardNotice, setBoardNotice] = useState<string | null>(null);
+
+  /** Run one seat action, then name the refusal instead of staying silent. */
+  async function runSeat(key: string, action: () => Promise<{ ok: boolean; error?: string }>) {
+    setBusy(key);
+    setBoardNotice(null);
+    try {
+      const result = await action();
+      if (!result.ok) setBoardNotice(result.error ?? "That did not go through.");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Admins"
-        description="Every seat provisioned through WorkOS. Identity and credentials stay in WorkOS; Turso only stores the pointer."
+        description="One row per sign-in, not one per church. A person who runs three churches is one login with three seats, and the same password opens all of them."
       />
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Logins" value={totals.logins} icon={UsersRound} hint="Distinct sign-ins" />
+        <Stat label="Seats" value={totals.seats} icon={ShieldCheck} hint="Church admin rows" />
+        <Stat label="Shared" value={totals.shared} icon={Building2} hint="Open 2+ churches" />
+        <Stat
+          label="Need attention"
+          value={totals.duplicates + totals.unlinked + totals.offRoll}
+          icon={AlertTriangle}
+          hint="Duplicate, unlinked or off-roll"
+        />
+      </div>
+
+      {boardNotice && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+          {boardNotice}
+        </div>
+      )}
+
       <div className="overflow-hidden rounded-lg border border-border bg-card">
-        {rows.length === 0 ? (
+        {shown.length === 0 ? (
           <EmptyState
             icon={UsersRound}
-            title="No admins provisioned"
-            text="Create a church and give it a first admin — the invitation goes out from WorkOS."
+            title={needle ? "No admin matches that" : "No admins provisioned"}
+            text={
+              needle
+                ? "Clear the search to see every login again."
+                : "Create a church and give it a first admin. A password is set and mailed, and that same login can then run another church without a second account."
+            }
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-xs">
-              <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Admin</th>
-                  <th className="px-3 py-2 font-medium">Church</th>
-                  <th className="hidden px-3 py-2 font-medium md:table-cell">Seat</th>
-                  <th className="px-3 py-2 font-medium">Status</th>
-                  <th className="hidden px-3 py-2 font-medium lg:table-cell">WorkOS</th>
-                  <th className="px-3 py-2 font-medium" aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {rows.map(({ church, admin }) => (
-                  <tr key={admin.id} className="hover:bg-muted/30">
-                    <td className="px-3 py-2.5">
-                      <span className="block truncate font-medium">{admin.fullName ?? admin.email}</span>
-                      <span className="block truncate font-mono text-[10px] text-muted-foreground">
-                        {admin.email}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <button
-                        type="button"
-                        onClick={() => onOpen(church.id)}
-                        className="truncate text-left hover:underline"
-                      >
-                        {church.name}
-                      </button>
-                    </td>
-                    <td className="hidden px-3 py-2.5 md:table-cell">
-                      <MetaPill>{admin.title ?? "Church Administrator"}</MetaPill>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <span
-                        className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium capitalize ${adminStatusTone(admin.status)}`}
-                      >
-                        {admin.status}
-                      </span>
-                    </td>
-                    <td className="hidden px-3 py-2.5 lg:table-cell">
-                      <Mono>{admin.workosUserId ? "user linked" : admin.workosInvitationId ? "invited" : "—"}</Mono>
-                    </td>
-                    <td className="px-3 py-2.5 text-right">
-                      <RowAction disabled={readOnly} onClick={() => onInvite(church)}>
-                        <Mail className="mr-0.5 h-3 w-3" /> Invite
-                      </RowAction>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ul className="divide-y divide-border">
+            {shown.map((login) => {
+              const open = openLogin === login.email;
+              const seatKey = login.email || login.fullName;
+              return (
+                <li key={seatKey}>
+                  <div className="flex flex-wrap items-start gap-3 px-3 py-3">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-semibold uppercase text-muted-foreground">
+                      {initialsOf(login.fullName || login.email)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-medium">{login.fullName}</span>
+                        <span
+                          className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium ${adminStatusTone(login.status)}`}
+                        >
+                          {adminStatusLabel(login.status)}
+                        </span>
+                        {login.health === "duplicate" && (
+                          <MetaPill>
+                            <AlertTriangle className="mr-1 h-3 w-3" /> 2 accounts
+                          </MetaPill>
+                        )}
+                        {login.health === "unlinked" && <MetaPill>No login yet</MetaPill>}
+                        {login.health === "off-roll" && <MetaPill>Off the roll</MetaPill>}
+                      </div>
+                      <p className="truncate font-mono text-[10px] text-muted-foreground">
+                        {login.email || "no address"}
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">{adminLoginSummary(login)}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOpenLogin(open ? null : login.email)}
+                      aria-expanded={open}
+                      className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-[11px] font-medium hover:bg-muted/60"
+                    >
+                      {seatCountLabel(login.seats.length)}
+                      <ChevronDown
+                        className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                  </div>
+
+                  {open && (
+                    <ul className="divide-y divide-border border-t border-border bg-muted/20">
+                      {login.seats.map((seat) => {
+                        const refusal = removeSeatRefusal(sourceRows, seat.adminId);
+                        const lockRefusal = lockSeatRefusal(sourceRows, seat.adminId);
+                        const locked = seatIsLocked(seat.status);
+                        const church = churchById.get(seat.churchId) ?? null;
+                        const adminRecord =
+                          church?.adminInvites?.find((entry) => entry.id === seat.adminId) ?? null;
+                        return (
+                          <li
+                            key={seat.adminId}
+                            className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:pl-14"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={() => onOpen(seat.churchId)}
+                                className="truncate text-xs font-medium hover:underline"
+                              >
+                                {seat.churchName}
+                              </button>
+                              <p className="text-[10px] text-muted-foreground">
+                                {seat.title}
+                                {seat.memberNo ? ` · ${seat.memberNo}` : " · not on the roll"}
+                                {seat.workosUserId ? " · login linked" : " · no login"}
+                              </p>
+                            </div>
+                            <RowAction disabled={readOnly} onClick={() => onOpen(seat.churchId)}>
+                              <ExternalLink className="mr-0.5 h-3 w-3" /> Open
+                            </RowAction>
+                            <RowAction
+                              disabled={readOnly || !church || !adminRecord}
+                              onClick={() => {
+                                if (!church || !adminRecord) return;
+                                setEditor({ church, admin: adminRecord });
+                              }}
+                            >
+                              <Pencil className="mr-0.5 h-3 w-3" /> Edit
+                            </RowAction>
+                            <RowAction
+                              disabled={readOnly || busy === `reset:${seat.adminId}`}
+                              onClick={() =>
+                                void runSeat(`reset:${seat.adminId}`, () =>
+                                  onResetPassword(seat.churchId, seat.adminId),
+                                )
+                              }
+                            >
+                              <KeyRound className="mr-0.5 h-3 w-3" /> New password
+                            </RowAction>
+                            {login.identities.length > 1 && login.identities[0] && (
+                              <RowAction
+                                disabled={readOnly || busy === `link:${seat.adminId}`}
+                                onClick={() =>
+                                  void runSeat(`link:${seat.adminId}`, () =>
+                                    onLink(seat.churchId, seat.adminId, login.identities[0]!),
+                                  )
+                                }
+                              >
+                                <ShieldCheck className="mr-0.5 h-3 w-3" /> Use one login
+                              </RowAction>
+                            )}
+                            <RowAction
+                              disabled={readOnly || busy === `lock:${seat.adminId}` || (!locked && lockRefusal !== null)}
+                              onClick={() =>
+                                void runSeat(`lock:${seat.adminId}`, () =>
+                                  onLock(seat.churchId, seat.adminId, !locked),
+                                )
+                              }
+                            >
+                              {locked ? "Unlock" : "Lock"}
+                            </RowAction>
+                            <RowAction
+                              disabled={readOnly || busy === `remove:${seat.adminId}` || refusal !== null}
+                              onClick={() =>
+                                void runSeat(`remove:${seat.adminId}`, () =>
+                                  onRemove(seat.churchId, seat.adminId),
+                                )
+                              }
+                            >
+                              <Trash2 className="mr-0.5 h-3 w-3" /> Remove
+                            </RowAction>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
+
+      {editor && (
+        <AdminEditorDialog
+          church={editor.church}
+          admin={editor.admin}
+          onClose={() => setEditor(null)}
+          onSave={(adminId, input) => onEdit(editor.church.id, adminId, input)}
+        />
+      )}
     </div>
   );
+}
+
+/** Two letters for the avatar, so the board reads at a glance. */
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  return parts
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
 }
 
 /* -------------------------------------------------------------------- domains */

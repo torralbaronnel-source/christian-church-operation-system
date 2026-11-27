@@ -157,3 +157,38 @@ Fixtures updated for the new table: `church-admin-link`, `admin-invitation-settl
   at.
 - **It does not require every member to have an email.** A roll row without an
   address is untouched, because a member needs no login at all.
+
+## 9. Invitations are retired
+
+No flow invites anybody. WorkOS sends nothing to a church admin, because its
+invitation email carries an `api.workos.com` link that breaks the church's own
+branding, and because an unaccepted invitation left an identity with no password
+and no name.
+
+The two outcomes are now the only two:
+
+| Address | What happens |
+|---|---|
+| Already signs in (a church, or the platform console) | the identity is **linked**; no invitation, no second account, no mail, no password change |
+| Never seen | **one** login is created with a generated password and the credentials are mailed through Resend |
+
+The registry is asked **before** WorkOS, so linking still works when the WorkOS
+lookup itself is unavailable. `inviteAdmin`, `invitationUrl` and
+`revokeInvitation` no longer exist; `workos_invitation_id` is a legacy column that
+is cleared, never written.
+
+## 10. Locking one seat, not the login
+
+Portal access is global; a **seat** is what one church grants. Locking a seat
+therefore closes one door:
+
+- `church_admins.status` and the matching `people.status` are both set to
+  `locked`, so `membershipsFor` stops offering that church and
+  `verifyChurchSession` refuses a live session on its next request.
+- Every other church the login holds is untouched — the same password still opens
+  them, which is the point of one login with many seats.
+- Unlocking restores both rows to `active`.
+- Refused when that seat is the church's **last open admin**, because nobody could
+  then sign in to unlock it again.
+- `people` is the portal row, not the member roll: a lock never changes anyone's
+  membership record or history.

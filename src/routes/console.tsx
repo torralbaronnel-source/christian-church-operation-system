@@ -42,7 +42,7 @@ import type { ProvisionStep } from "@/lib/provisioning-steps";
 import { getDevAccess, type DevAccessState } from "@/lib/dev-portal.functions";
 import { useQueryClient } from "@tanstack/react-query";
 import { canPlatform } from "@/lib/platform-access";
-import { createChurchFn, inviteChurchAdminFn, listChurchesFn, setTenantAdminPasswordFn, syncAdminMembersFn, updateChurchFn, updateTenantAdminFn } from "@/lib/churches.functions";
+import { createChurchFn, inviteChurchAdminFn, linkTenantAdminIdentityFn, listChurchesFn, lockTenantAdminFn, removeTenantAdminFn, resetTenantAdminPasswordFn, setTenantAdminPasswordFn, syncAdminMembersFn, updateChurchFn, updateTenantAdminFn } from "@/lib/churches.functions";
 import type { AdminSaveInput } from "@/components/dev/AdminEditor";
 import { PeopleDesk } from "@/features/people/PeopleDesk";
 import { DevTicketsPanel } from "@/features/support/DevTicketsPanel";
@@ -273,6 +273,82 @@ function DevConsole() {
     return result.ok ? { ok: true } : { ok: false, error: result.error };
   }
 
+  /**
+   * Remove one church admin seat. The person's login and their other churches are
+   * untouched, which is the whole point of one login holding several seats.
+   */
+  async function removeAdminSeat(
+    churchId: string,
+    adminId: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const result = await removeTenantAdminFn({ data: { churchId, adminId } });
+    if (result.ok) {
+      setChurches((list) => (list ?? []).map((c) => (c.id === churchId ? result.church : c)));
+      setNotice(result.warning ?? null);
+    } else {
+      setNotice(result.error);
+    }
+    return result.ok ? { ok: true } : { ok: false, error: result.error };
+  }
+
+  /**
+   * Lock or unlock one seat. This shuts one door, not the account: the same
+   * password still opens every other church that person runs, which is exactly
+   * what a platform-wide login with per-church seats is meant to do.
+   */
+  async function lockAdminSeat(
+    churchId: string,
+    adminId: string,
+    locked: boolean,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const result = await lockTenantAdminFn({ data: { churchId, adminId, locked } });
+    if (result.ok) {
+      setChurches((list) => (list ?? []).map((c) => (c.id === churchId ? result.church : c)));
+      setNotice(result.steps?.[0]?.detail ?? null);
+    } else {
+      setNotice(result.error);
+    }
+    return result.ok ? { ok: true } : { ok: false, error: result.error };
+  }
+
+  /**
+   * Generate a password, set it in WorkOS and email it to the admin. The password
+   * comes back so it can be read out when the mail is slow or refused.
+   */
+  async function resetAdminPassword(
+    churchId: string,
+    adminId: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const result = await resetTenantAdminPasswordFn({ data: { churchId, adminId } });
+    if (result.ok) {
+      setChurches((list) => (list ?? []).map((c) => (c.id === churchId ? result.church : c)));
+      setNotice(
+        result.password
+          ? `New password emailed. Spare copy: ${result.password}`
+          : (result.warning ?? null),
+      );
+    } else {
+      setNotice(result.error);
+    }
+    return result.ok ? { ok: true } : { ok: false, error: result.error };
+  }
+
+  /** Point a seat at the login that is kept, so one password opens every church. */
+  async function linkAdminLogin(
+    churchId: string,
+    adminId: string,
+    workosUserId: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const result = await linkTenantAdminIdentityFn({ data: { churchId, adminId, workosUserId } });
+    if (result.ok) {
+      setChurches((list) => (list ?? []).map((c) => (c.id === churchId ? result.church : c)));
+      setNotice(result.warning ?? null);
+    } else {
+      setNotice(result.error);
+    }
+    return result.ok ? { ok: true } : { ok: false, error: result.error };
+  }
+
   /** Reconcile a church's admins onto its member roll. */
   async function syncAdmins(churchId: string): Promise<{ ok: boolean; error?: string }> {
     const result = await syncAdminMembersFn({ data: { churchId } });
@@ -486,7 +562,11 @@ function DevConsole() {
           churches={churches}
           search={search}
           onOpen={(churchId) => patchSearch({ section: "churches", church: churchId })}
-          onInvite={(church) => setInviteFor(church)}
+          onEdit={editAdmin}
+          onResetPassword={resetAdminPassword}
+          onRemove={removeAdminSeat}
+          onLock={lockAdminSeat}
+          onLink={linkAdminLogin}
         />
       )}
 

@@ -93,6 +93,45 @@ export const syncAdminMembersFn = (input: { data: { churchId: string } }) =>
     body: input.data,
   });
 
+/** Remove one admin seat; their login and other churches are untouched. */
+export const removeTenantAdminFn = (input: { data: { churchId: string; adminId: string } }) =>
+  apiRequest<ChurchResult>("/api/platform/churches/remove-admin", {
+    method: "POST",
+    body: input.data,
+  });
+
+/**
+ * Lock or unlock one church seat.
+ *
+ * The login is platform-wide, so this shuts one door: the same password still
+ * opens every other church that person runs.
+ */
+export const lockTenantAdminFn = (input: {
+  data: { churchId: string; adminId: string; locked: boolean };
+}) =>
+  apiRequest<ChurchResult>("/api/platform/churches/lock-admin", {
+    method: "POST",
+    body: input.data,
+  });
+
+/** Generate a password, set it in WorkOS and email it in one press. */
+export const resetTenantAdminPasswordFn = (input: {
+  data: { churchId: string; adminId: string };
+}) =>
+  apiRequest<ChurchResult>("/api/platform/churches/reset-admin-password", {
+    method: "POST",
+    body: input.data,
+  });
+
+/** Point one admin seat at the login that is kept, so one password opens all. */
+export const linkTenantAdminIdentityFn = (input: {
+  data: { churchId: string; adminId: string; workosUserId: string };
+}) =>
+  apiRequest<ChurchResult>("/api/platform/churches/link-admin-identity", {
+    method: "POST",
+    body: input.data,
+  });
+
 export const checkChurchDomainFn = (input: { data: { id: string } }) =>
   apiRequest<ChurchResult>("/api/platform/churches/check-domain", {
     method: "POST",

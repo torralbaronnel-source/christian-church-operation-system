@@ -5,7 +5,7 @@ import { drizzle } from "drizzle-orm/libsql";
 import { getTableColumns } from "drizzle-orm";
 import * as schema from "@/lib/schema";
 import { getDb } from "@/lib/db.server";
-import { createHeadlessWorkosUser, findWorkosStaff, inviteAdmin } from "@/lib/workos.server";
+import { createHeadlessWorkosUser, findWorkosStaff } from "@/lib/workos.server";
 import { sendPortalWelcomeEmail } from "@/lib/credential-email.server";
 import { inviteChurchAdmin, updateTenantAdmin } from "@/lib/churches.server";
 
@@ -30,9 +30,7 @@ vi.mock("@/lib/workos.server", () => ({
   createHeadlessWorkosUser: vi.fn(),
   updateHeadlessWorkosPassword: vi.fn(),
   updateWorkosUserProfile: vi.fn(),
-  revokeInvitation: vi.fn(),
   createWorkosOrganization: vi.fn(),
-  inviteAdmin: vi.fn(),
   authenticatePassword: vi.fn(),
   workosConfigured: () => true,
 }));
@@ -122,10 +120,35 @@ describe("adding an admin whose address already signs in", () => {
     } as never);
   });
 
-  it("never asks WorkOS for an invitation", async () => {
+  it("records the address once in the login registry", async () => {
     const result = await inviteChurchAdmin(CHURCH.id, ADMIN_INPUT);
     expect(result.ok).toBe(true);
-    expect(inviteAdmin).not.toHaveBeenCalled();
+    // One row for the address is what makes "one password, many churches" true.
+    // Invitations are retired, so this is the only place the link is written down.
+    const logins = await rows("SELECT email, workos_user_id FROM login_identities");
+    expect(logins).toHaveLength(1);
+    expect(logins[0]?.["email"]).toBe(EMAIL);
+    expect(logins[0]?.["workos_user_id"]).toBe(WORKOS_ID);
+  });
+
+  it("links from the registry alone, without needing the WorkOS lookup", async () => {
+    // The address already has platform access: the registry knows the identity, so
+    // the new church is joined to it even when WorkOS cannot be reached. No second
+    // account, no password change, no invitation.
+    await client.execute({
+      sql: "INSERT INTO login_identities (id, email, workos_user_id, status) VALUES (?, ?, ?, ?)",
+      args: [EMAIL, EMAIL, WORKOS_ID, "active"],
+    });
+    vi.mocked(findWorkosStaff).mockResolvedValue({ ok: false, error: "WorkOS is down." } as never);
+
+    const result = await inviteChurchAdmin(CHURCH.id, ADMIN_INPUT);
+    if (!result.ok) throw new Error(result.error);
+
+    expect(createHeadlessWorkosUser).not.toHaveBeenCalled();
+    expect(sendPortalWelcomeEmail).not.toHaveBeenCalled();
+    const admins = await rows("SELECT workos_user_id, status FROM church_admins");
+    expect(admins[0]?.["workos_user_id"]).toBe(WORKOS_ID);
+    expect(admins[0]?.["status"]).toBe("active");
   });
 
   it("adopts the existing identity instead of creating a second one", async () => {
@@ -175,10 +198,10 @@ describe("adding an admin WorkOS has never seen", () => {
     vi.mocked(sendPortalWelcomeEmail).mockResolvedValue({ ok: true } as never);
   });
 
-  it("creates exactly one login with a password, and invites nobody", async () => {
+  it("creates exactly one login with a password, and mails it instead of inviting", async () => {
     await inviteChurchAdmin(CHURCH.id, ADMIN_INPUT);
     expect(createHeadlessWorkosUser).toHaveBeenCalledTimes(1);
-    expect(inviteAdmin).not.toHaveBeenCalled();
+    expect(sendPortalWelcomeEmail).toHaveBeenCalledTimes(1);
     const created = vi.mocked(createHeadlessWorkosUser).mock.calls[0]?.[0];
     expect(created?.email).toBe(EMAIL);
     expect((created?.password ?? "").length).toBeGreaterThanOrEqual(8);
@@ -223,7 +246,7 @@ describe("adding an admin WorkOS has never seen", () => {
       expect.objectContaining({ id: "workos-identity", status: "warning" }),
     );
     expect(createHeadlessWorkosUser).toHaveBeenCalledTimes(1);
-    expect(inviteAdmin).not.toHaveBeenCalled();
+    expect(sendPortalWelcomeEmail).toHaveBeenCalledTimes(1);
   });
 });
 

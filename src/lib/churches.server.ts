@@ -17,17 +17,17 @@ import {
   type ChurchStatus,
   type ServiceTime,
 } from "./church-directory";
+import { lockSeatRefusal, removeSeatRefusal, type AdminSourceRow } from "./admin-directory";
 import {
   createHeadlessWorkosUser,
   createWorkosOrganization,
   findWorkosStaff,
-  revokeInvitation,
   updateHeadlessWorkosPassword,
   updateWorkosUserProfile,
 } from "./workos.server";
 import { enrollAdminAsMember, findAdminMember, splitMemberName } from "./admin-enrollment.server";
 import { generatePassword } from "./credential-password";
-import { sendPortalWelcomeEmail } from "./credential-email.server";
+import { sendGeneratedPasswordEmail, sendPortalWelcomeEmail } from "./credential-email.server";
 import {
   claimLoginForEmail,
   linkLoginIdentity,
@@ -38,6 +38,7 @@ import { groupAddresses } from "./login-identity-directory";
 import { skippedStep, stepsWarning, type ProvisionStep } from "./provisioning-steps";
 import { seedTenantFinance, sendChurchWelcomeEmail } from "./tenant-provisioning.server";
 import { saveChurchDomain } from "./church-domains.server";
+import { DEFAULT_PLATFORM_DOMAIN } from "./platform-domain";
 import { provisionDefaultRoles } from "@/features/permissions/default-roles.server";
 import { formatPersonId } from "@/features/people/people-directory";
 
@@ -83,7 +84,17 @@ export type ChurchChange = {
 };
 
 export type ChurchResult =
-  | { ok: true; church: ChurchRecord; warning?: string; steps?: ProvisionStep[] }
+  | {
+      ok: true;
+      church: ChurchRecord;
+      warning?: string;
+      steps?: ProvisionStep[];
+      /**
+       * A password an operator just generated. It is handed back so the console
+       * can read it out when the credential email is slow; it is never stored.
+       */
+      password?: string;
+    }
   | { ok: false; error: string };
 
 function parseModules(value: string): string[] {
@@ -445,8 +456,14 @@ async function provisionFirstAdmin(
     });
   }
 
-  const found = await findWorkosStaff(email);
-  if (!found.ok) {
+  // The registry is asked FIRST, because it already knows this address — including
+  // a platform operator who never ran a church of their own. Adopting that id is
+  // the whole point: the new church is joined to the login that already exists,
+  // nothing is invited, nothing is created, and the same password opens both.
+  // It also keeps linking working when the WorkOS lookup itself is unavailable.
+  const registeredId = claim.ok ? (claim.workosUserId ?? "").trim() : "";
+  const found = registeredId ? null : await findWorkosStaff(email);
+  if (found && !found.ok) {
     steps.push({
       id: "workos-identity",
       label: "Existing identity",
@@ -454,7 +471,11 @@ async function provisionFirstAdmin(
       detail: `could not look it up (${found.error}).`,
     });
   }
-  const linked = found.ok ? found.data.data.find((row) => row.id) : undefined;
+  const linked = registeredId
+    ? { id: registeredId }
+    : found?.ok
+      ? found.data.data.find((row) => row.id)
+      : undefined;
 
   const { firstName, lastName } = splitMemberName(admin.fullName);
   let workosUserId = linked?.id ?? null;
@@ -1117,31 +1138,21 @@ export async function setTenantAdminPassword(
       }
     }
 
-    // A working password and an open invitation cannot both be right. WorkOS kept
-    // the unaccepted invitation pending, and the console read that as "invited" —
-    // the state that made an admin who could sign in look like she had no account
-    // at all. Withdrawing it leaves one truth: this admin signs in with a password.
+    // Invitations are retired: this platform never sends one, so there is nothing
+    // at WorkOS to withdraw. A legacy `workos_invitation_id` left on an old row is
+    // cleared here so no screen can read it as a live invitation. The password is
+    // the only way in, and that is now the only truth the console reports.
     if (admin.workosInvitationId) {
-      const revoked = await revokeInvitation(admin.workosInvitationId);
-      if (revoked.ok) {
-        await db
-          .update(churchAdmins)
-          .set({ workosInvitationId: null })
-          .where(eq(churchAdmins.id, adminId));
-        steps.push({
-          id: "workos-invitation",
-          label: "Invitation",
-          status: "ok",
-          detail: "the unaccepted invitation was withdrawn — the password replaces it.",
-        });
-      } else {
-        steps.push({
-          id: "workos-invitation",
-          label: "Invitation",
-          status: "warning",
-          detail: `the old invitation is still open (${revoked.error}); the password works regardless.`,
-        });
-      }
+      await db
+        .update(churchAdmins)
+        .set({ workosInvitationId: null })
+        .where(eq(churchAdmins.id, adminId));
+      steps.push({
+        id: "workos-invitation",
+        label: "Invitation",
+        status: "ok",
+        detail: "the old invitation reference was cleared — invitations are retired.",
+      });
     }
 
     const admins = await listChurchAdmins(churchId);
@@ -1222,4 +1233,319 @@ export async function syncAdminsIntoMemberRoll(churchId: string): Promise<Church
   } catch (error) {
     return { ok: false, error: friendlyError(error) };
   }
+}
+
+/**
+ * Lock or unlock one church seat.
+ *
+ * The login is platform-wide, so this closes one door and not the account: the
+ * same password still opens every other church that person runs. That is the whole
+ * multi-church model — one login, many seats, each seat opened or shut on its own.
+ *
+ * The lock is real because both server gates already require
+ * `people.status = "active"` for THIS church: `membershipsFor` never offers a
+ * locked seat, and `verifyChurchSession` refuses a live session on its next
+ * request. `people` is the portal row, not the member roll, so a lock never
+ * touches someone's membership history.
+ *
+ * Refused when it would leave the church with no open admin — the same lockout
+ * rule that governs removing a seat.
+ */
+export async function setTenantAdminLock(
+  churchId: string,
+  adminId: string,
+  locked: boolean,
+): Promise<ChurchResult> {
+  try {
+    const db = await getDb();
+    const [church] = await db.select().from(churches).where(eq(churches.id, churchId)).limit(1);
+    if (!church) return adminRefusal("That church no longer exists.");
+
+    const siblings = await db
+      .select()
+      .from(churchAdmins)
+      .where(eq(churchAdmins.churchId, churchId));
+    const [admin] = siblings.filter((row) => row.id === adminId);
+    if (!admin) return adminRefusal("That admin is no longer on this church.");
+
+    if (locked) {
+      // The same rule and the same sentence the console prints, so the operator is
+      // never shown one thing and refused for another.
+      const rows: AdminSourceRow[] = siblings.map((row) => ({
+        churchId,
+        churchName: church.name,
+        admin: {
+          id: row.id,
+          email: row.email,
+          ...(row.fullName ? { fullName: row.fullName } : {}),
+          ...(row.phone ? { phone: row.phone } : {}),
+          ...(row.avatarUrl ? { avatarUrl: row.avatarUrl } : {}),
+          ...(row.title ? { title: row.title } : {}),
+          status: row.status,
+          ...(row.workosUserId ? { workosUserId: row.workosUserId } : {}),
+        },
+      }));
+      const refusal = lockSeatRefusal(rows, adminId);
+      if (refusal) return adminRefusal(refusal);
+    }
+
+    const email = admin.email.trim().toLowerCase();
+    const status = locked ? "locked" : "active";
+    await db.update(churchAdmins).set({ status }).where(eq(churchAdmins.id, adminId));
+
+    // The row the portal actually reads. Writing it here is what turns a label into
+    // a refusal; leaving it alone would leave the door open with a "locked" badge on
+    // it. Only this church's row is touched, so other churches are unaffected.
+    if (email) {
+      await db
+        .update(people)
+        .set({ status })
+        .where(and(eq(people.churchId, churchId), sql`lower(trim(${people.email})) = ${email}`));
+    }
+
+    return {
+      ok: true,
+      church: toRecord(church, await listChurchAdmins(churchId)),
+      steps: [
+        {
+          id: "admin-lock",
+          label: locked ? "Seat locked" : "Seat unlocked",
+          status: "ok",
+          detail: locked
+            ? `${email || "that admin"} can no longer enter ${church.name}. Their login and every other church they run are untouched.`
+            : `${email || "that admin"} can sign in to ${church.name} again with the password they already have.`,
+        },
+      ],
+    };
+  } catch (error) {
+    return { ok: false, error: friendlyError(error) };
+  }
+}
+
+/**
+ * Remove one admin seat from one church.
+ *
+ * Deliberately NOT a WorkOS deletion. The address is a platform-wide login, and
+ * a person may run three churches — deleting the identity here would lock them
+ * out of the other two. What is removed is this church's seat: the admin row, and
+ * the portal row that only existed because of that seat.
+ *
+ * The member roll row is left in place. An admin is also a member of the church,
+ * and removing their seat must not erase their membership history.
+ *
+ * Refused when it would leave a church with no admin at all: nobody could then
+ * sign in to grant the next person access, which is a real lockout.
+ */
+export async function removeTenantAdmin(
+  churchId: string,
+  adminId: string,
+): Promise<ChurchResult> {
+  try {
+    const db = await getDb();
+    const [church] = await db.select().from(churches).where(eq(churches.id, churchId)).limit(1);
+    if (!church) return adminRefusal("That church no longer exists.");
+
+    const siblings = await db.select().from(churchAdmins).where(eq(churchAdmins.churchId, churchId));
+    const [admin] = siblings.filter((row) => row.id === adminId);
+    if (!admin) return adminRefusal("That admin is no longer on this church.");
+
+    // The same rule the console board prints. Sharing it keeps the sentence and
+    // the refusal identical, so the operator is never told one thing and refused
+    // for another.
+    const rows: AdminSourceRow[] = siblings.map((row) => ({
+      churchId,
+      churchName: church.name,
+      admin: {
+        id: row.id,
+        email: row.email,
+        ...(row.fullName ? { fullName: row.fullName } : {}),
+        ...(row.phone ? { phone: row.phone } : {}),
+        ...(row.avatarUrl ? { avatarUrl: row.avatarUrl } : {}),
+        ...(row.title ? { title: row.title } : {}),
+        status: row.status,
+        ...(row.workosUserId ? { workosUserId: row.workosUserId } : {}),
+      },
+    }));
+    const refusal = removeSeatRefusal(rows, adminId);
+    if (refusal) return adminRefusal(refusal);
+
+    const email = admin.email.trim().toLowerCase();
+    await db.delete(churchAdmins).where(eq(churchAdmins.id, adminId));
+
+    // The portal row belongs to this church and this seat. It is removed only
+    // when the address holds no other seat here, so a person who is somehow both
+    // an admin twice in one church is not silently stripped of their access.
+    if (email) {
+      const stillHere = siblings.some(
+        (row) => row.id !== adminId && row.email.trim().toLowerCase() === email,
+      );
+      if (!stillHere) {
+        await db
+          .delete(people)
+          .where(
+            and(eq(people.churchId, churchId), sql`lower(trim(${people.email})) = ${email}`),
+          );
+      }
+    }
+
+    return {
+      ok: true,
+      church: toRecord(church, await listChurchAdmins(churchId)),
+      steps: [
+        {
+          id: "admin-remove",
+          label: "Seat removed",
+          status: "ok",
+          detail: `${email || "that admin"} no longer administers ${church.name}. Their login and any other church they run are untouched.`,
+        },
+      ],
+      warning: "Their login stays in place, so any other church they run still works.",
+    };
+  } catch (error) {
+    return { ok: false, error: friendlyError(error) };
+  }
+}
+
+/**
+ * Give an admin a fresh password and mail it to them, in one press.
+ *
+ * The console used to make the operator copy a password out by hand. This does
+ * what the portal does: generate one, set it in WorkOS, and send it through
+ * Resend so the person has it in their inbox. The password is also returned so
+ * the operator can read it out immediately if the mail is slow.
+ *
+ * The mail is a report about a change WorkOS already accepted, so a send failure
+ * is recorded as a warning — never thrown, or the operator would be told nothing
+ * happened while the old password no longer works.
+ */
+export async function resetTenantAdminPassword(
+  churchId: string,
+  adminId: string,
+  actor: string,
+): Promise<ChurchResult> {
+  try {
+    const db = await getDb();
+    const [church] = await db.select().from(churches).where(eq(churches.id, churchId)).limit(1);
+    if (!church) return adminRefusal("That church no longer exists.");
+    const [admin] = await db
+      .select()
+      .from(churchAdmins)
+      .where(and(eq(churchAdmins.id, adminId), eq(churchAdmins.churchId, churchId)))
+      .limit(1);
+    if (!admin) return adminRefusal("That admin is no longer on this church.");
+
+    const password = generatePassword();
+    const set = await setTenantAdminPassword(churchId, adminId, password);
+    if (!set.ok) return set;
+
+    const email = admin.email.trim().toLowerCase();
+    const fullName = admin.fullName?.trim() || email;
+    const link = loginUrlForChurch(church);
+    const sent = await sendGeneratedPasswordEmail({
+      to: email,
+      churchName: church.name,
+      fullName,
+      password,
+      loginUrl: link,
+      generatedBy: actor,
+    });
+
+    const steps: ProvisionStep[] = [
+      ...(set.steps ?? []),
+      {
+        id: "credential-mail",
+        label: "Email",
+        status: sent.ok ? ("ok" as const) : ("warning" as const),
+        detail: sent.ok
+          ? `the password was emailed to ${email}.`
+          : `the password is set, but the email did not send: ${sent.error ?? "unknown"}. Read it out from here.`,
+      },
+    ];
+
+    return {
+      ok: true,
+      church: set.church,
+      steps,
+      // The operator needs the value on screen: the mail may be delayed, and
+      // reading it out is the fallback that keeps somebody from waiting.
+      password,
+      ...(sent.ok ? {} : { warning: "The password is set but the email did not send." }),
+    };
+  } catch (error) {
+    return { ok: false, error: friendlyError(error) };
+  }
+}
+
+/**
+ * Point one church's admin seat at the login that is kept.
+ *
+ * This is the per-seat version of the Logins repair: an operator who sees a seat
+ * sitting on a stale second account can fix that one seat without touching the
+ * other churches the person runs. Additive — the row keeps its seat, its access
+ * and its member number.
+ */
+export async function linkTenantAdminIdentity(
+  churchId: string,
+  adminId: string,
+  workosUserId: string,
+): Promise<ChurchResult> {
+  const keep = (workosUserId ?? "").trim();
+  if (!keep) return adminRefusal("Choose the login to keep.");
+  try {
+    const db = await getDb();
+    const [church] = await db.select().from(churches).where(eq(churches.id, churchId)).limit(1);
+    if (!church) return adminRefusal("That church no longer exists.");
+    const [admin] = await db
+      .select()
+      .from(churchAdmins)
+      .where(and(eq(churchAdmins.id, adminId), eq(churchAdmins.churchId, churchId)))
+      .limit(1);
+    if (!admin) return adminRefusal("That admin is no longer on this church.");
+
+    const email = admin.email.trim().toLowerCase();
+    await db
+      .update(churchAdmins)
+      .set({ workosUserId: keep, status: "active" })
+      .where(eq(churchAdmins.id, adminId));
+    if (email) {
+      await db
+        .update(people)
+        .set({ workosUserId: keep, status: "active" })
+        .where(and(eq(people.churchId, churchId), sql`lower(trim(${people.email})) = ${email}`));
+    }
+
+    return {
+      ok: true,
+      church: toRecord(church, await listChurchAdmins(churchId)),
+      steps: [
+        {
+          id: "admin-identity",
+          label: "Login",
+          status: "ok",
+          detail: `${email} now signs in with ${keep}, so one password opens every church they run.`,
+        },
+      ],
+    };
+  } catch (error) {
+    return { ok: false, error: friendlyError(error) };
+  }
+}
+
+/** The address a fresh password is handed over at: the church's own sign-in page. */
+function loginUrlForChurch(church: {
+  slug: string;
+  customDomain: string | null;
+  dnsStatus: string | null;
+  sslStatus: string | null;
+}): string {
+  const custom = (church.customDomain ?? "").trim();
+  if (custom && church.dnsStatus === "verified" && church.sslStatus === "verified") {
+    return `https://${custom}/login`;
+  }
+  const base = (process.env["PLATFORM_DOMAIN"] ?? DEFAULT_PLATFORM_DOMAIN)
+    .trim()
+    .replace(/^['\"]|['\"]$/g, "")
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  return `https://${church.slug}.${base}/login`;
 }

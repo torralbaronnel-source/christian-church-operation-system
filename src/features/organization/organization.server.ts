@@ -1071,6 +1071,167 @@ export async function setChurchOrganization(input: {
 }
 
 /**
+ * Change an organization's name, model or description after it exists.
+ *
+ * The governance model decides whether a unit may set its own policy, so it must
+ * be changeable — locking it at creation means a network that reorganises has to
+ * be deleted and rebuilt. `slug` is deliberately not editable here: it is the
+ * address churches are reached by, and moving it would break live links.
+ *
+ * A name clash is refused against the other organizations only, so renaming an
+ * organization to its own name is not treated as a duplicate.
+ */
+export async function updateOrganization(input: {
+  organizationId: string;
+  name?: string;
+  governance?: string;
+  description?: string | null;
+  actor?: string;
+}): Promise<{ id: string; name: string; governance: string }> {
+  const db = await getDb();
+  const found = await db
+    .select({
+      id: organizations.id,
+      name: organizations.name,
+      governance: organizations.governance,
+      description: organizations.description,
+    })
+    .from(organizations)
+    .where(eq(organizations.id, input.organizationId))
+    .limit(1);
+  if (found.length === 0) throw new Error("That organization was not found.");
+  const current = found[0]!;
+
+  const nextName = input.name === undefined ? current.name : input.name.trim();
+  if (nextName.length < 2) throw new Error("An organization name is required.");
+
+  if (nextName !== current.name) {
+    const clash = await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.name, nextName))
+      .limit(1);
+    if (clash.length > 0 && clash[0]!.id !== input.organizationId) {
+      throw new Error("An organization with that name already exists. Choose another name.");
+    }
+  }
+
+  let nextGovernance = current.governance;
+  if (input.governance !== undefined) {
+    if (!isGovernanceModel(input.governance)) {
+      throw new Error("Choose centralized, federated or independent.");
+    }
+    nextGovernance = input.governance;
+  }
+
+  const nextDescription =
+    input.description === undefined ? current.description : input.description?.trim() || null;
+
+  const unchanged =
+    nextName === current.name &&
+    nextGovernance === current.governance &&
+    nextDescription === current.description;
+  if (unchanged) return { id: input.organizationId, name: nextName, governance: nextGovernance };
+
+  await db
+    .update(organizations)
+    .set({ name: nextName, governance: nextGovernance, description: nextDescription, updatedAt: now() })
+    .where(eq(organizations.id, input.organizationId));
+
+  await writeAudit({
+    action: "update",
+    entity: "organizations",
+    entityId: input.organizationId,
+    ...auditActor(input.actor),
+    summary: `Updated organization ${nextName}.`,
+    before: { name: current.name, governance: current.governance },
+    after: { name: nextName, governance: nextGovernance },
+  });
+  return { id: input.organizationId, name: nextName, governance: nextGovernance };
+}
+
+/**
+ * Link many churches into one organization in a single call.
+ *
+ * One read to name them, one update for the whole set, one audit entry — rather
+ * than a round trip per church, which is what grouping a district by hand costs
+ * today. Churches already inside this organization are skipped and counted, so a
+ * repeat press changes nothing. A church moving from another organization is
+ * reported by name, because that is a real decision and not a silent steal.
+ */
+export async function setChurchesOrganization(input: {
+  churchIds: readonly string[];
+  organizationId: string | null;
+  actor?: string;
+}): Promise<{
+  linked: number;
+  alreadyHere: number;
+  movedFrom: { churchId: string; name: string; fromOrganizationId: string | null }[];
+}> {
+  const wanted = Array.from(new Set(input.churchIds.map((id) => id.trim()).filter(Boolean)));
+  if (wanted.length === 0) return { linked: 0, alreadyHere: 0, movedFrom: [] };
+
+  const db = await getDb();
+  if (input.organizationId) {
+    const org = await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.id, input.organizationId))
+      .limit(1);
+    if (org.length === 0) throw new Error("That organization was not found.");
+  }
+
+  const rows = await db
+    .select({
+      id: churches.id,
+      name: churches.name,
+      organizationId: churches.organizationId,
+    })
+    .from(churches)
+    .where(inArray(churches.id, wanted));
+
+  if (rows.length !== wanted.length) {
+    throw new Error("One of those churches was not found. Reload and try again.");
+  }
+
+  const toLink = rows.filter((row) => (row.organizationId ?? null) !== input.organizationId);
+  const alreadyHere = rows.length - toLink.length;
+  if (toLink.length === 0) return { linked: 0, alreadyHere, movedFrom: [] };
+
+  await db
+    .update(churches)
+    .set({ organizationId: input.organizationId, updatedAt: now() })
+    .where(
+      inArray(
+        churches.id,
+        toLink.map((row) => row.id),
+      ),
+    );
+
+  const movedFrom = toLink
+    .filter((row) => Boolean(row.organizationId))
+    .map((row) => ({ churchId: row.id, name: row.name, fromOrganizationId: row.organizationId ?? null }));
+
+  await writeAudit({
+    action: "update",
+    entity: "organizations",
+    entityId: input.organizationId ?? "none",
+    ...auditActor(input.actor),
+    summary: input.organizationId
+      ? `Linked ${toLink.length} ${toLink.length === 1 ? "church" : "churches"} to an organization.`
+      : `Detached ${toLink.length} ${toLink.length === 1 ? "church" : "churches"} from their organization.`,
+    // One key per church, holding the organization it left, so the audit row reads
+    // as a flat map and every church's previous owner is still recoverable.
+    before: Object.fromEntries(
+      toLink.map((row) => [row.id, row.organizationId ?? null] as const),
+    ),
+    after: { organizationId: input.organizationId },
+  });
+
+  return { linked: toLink.length, alreadyHere, movedFrom };
+}
+
+/**
  * Name a church as the organization's mother church / headquarters, or clear it.
  *
  * The headquarters must belong to the organization: naming a church it does not

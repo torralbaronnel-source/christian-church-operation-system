@@ -114,7 +114,7 @@ platformApi.post("/churches/invite-admin", async (c) => {
   );
 });
 
-const adminStatuses = ["invited", "pending", "active", "revoked"] as const;
+const adminStatuses = ["invited", "pending", "active", "revoked", "locked"] as const;
 
 /** Edit one admin across the admin row, the portal row, the roll and WorkOS. */
 platformApi.post("/churches/update-admin", async (c) => {
@@ -182,6 +182,98 @@ platformApi.post("/churches/sync-admin-members", async (c) => {
       await syncAdminsIntoMemberRoll(data.churchId),
       "update",
       "Enrolled church admins on the member roll",
+    ),
+  );
+});
+
+/**
+ * Lock or unlock one church seat.
+ *
+ * Real, not a label: the seat's portal row is written too, so the sign-in list
+ * stops offering this church and any live session dies on its next request. The
+ * login itself is untouched and still opens every other church.
+ */
+platformApi.post("/churches/lock-admin", async (c) => {
+  const data = z
+    .object({
+      churchId: z.string().min(1, "Choose a church."),
+      adminId: z.string().min(1, "Choose an admin."),
+      locked: z.boolean(),
+    })
+    .parse(await readBody(c));
+  await requireDevAccess("write");
+  const { setTenantAdminLock } = await import("@/lib/churches.server");
+  return c.json(
+    await auditChurch(
+      await setTenantAdminLock(data.churchId, data.adminId, data.locked),
+      "update",
+      data.locked ? "Locked a church admin seat" : "Unlocked a church admin seat",
+    ),
+  );
+});
+
+/**
+ * Remove one admin seat from one church.
+ *
+ * Not a WorkOS deletion: the address is a platform-wide login and may run other
+ * churches. The seat goes, the login stays, and the audit line names both.
+ */
+platformApi.post("/churches/remove-admin", async (c) => {
+  const data = z
+    .object({
+      churchId: z.string().min(1, "Choose a church."),
+      adminId: z.string().min(1, "Choose an admin."),
+    })
+    .parse(await readBody(c));
+  await requireDevAccess("write");
+  const { removeTenantAdmin } = await import("@/lib/churches.server");
+  return c.json(
+    await auditChurch(await removeTenantAdmin(data.churchId, data.adminId), "update", "Removed a church admin seat"),
+  );
+});
+
+/** Generate a password, set it in WorkOS and mail it to the admin, in one press. */
+platformApi.post("/churches/reset-admin-password", async (c) => {
+  const data = z
+    .object({
+      churchId: z.string().min(1, "Choose a church."),
+      adminId: z.string().min(1, "Choose an admin."),
+    })
+    .parse(await readBody(c));
+  await requireDevAccess("write");
+  const { resetTenantAdminPassword } = await import("@/lib/churches.server");
+  const { getDevStaff } = await import("@/lib/dev-access.server");
+  const staff = await getDevStaff();
+  return c.json(
+    await auditChurch(
+      await resetTenantAdminPassword(
+        data.churchId,
+        data.adminId,
+        staff?.fullName ?? "a platform operator",
+      ),
+      "update",
+      // The password itself is never written to the audit trail.
+      "Generated and emailed a church admin password",
+    ),
+  );
+});
+
+/** Point one admin seat at the login that is kept, so one password opens every church. */
+platformApi.post("/churches/link-admin-identity", async (c) => {
+  const data = z
+    .object({
+      churchId: z.string().min(1, "Choose a church."),
+      adminId: z.string().min(1, "Choose an admin."),
+      workosUserId: z.string().trim().min(1, "Choose the login to keep."),
+    })
+    .parse(await readBody(c));
+  await requireDevAccess("write");
+  const { linkTenantAdminIdentity } = await import("@/lib/churches.server");
+  return c.json(
+    await auditChurch(
+      await linkTenantAdminIdentity(data.churchId, data.adminId, data.workosUserId),
+      "update",
+      "Linked a church admin seat to one login",
     ),
   );
 });
