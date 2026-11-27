@@ -88,6 +88,17 @@ export function notAMemberMessage(churchName: string): string {
 }
 
 /**
+ * The person is known and was on this church's roll, but that roll row is closed.
+ *
+ * Said out loud rather than dressed up as "no membership": an usher holding a
+ * card for a real member needs to know the office has to restore it, not be told
+ * the person was never here.
+ */
+export function endedMembershipMessage(churchName: string): string {
+  return `This person's membership in ${churchName} is not active, so they were not recorded. The church office can restore it.`;
+}
+
+/**
  * Decide what the scanner says, from facts a caller has already established.
  *
  * Pure on purpose: the caller does the lookups, this decides the sentence, so
@@ -105,6 +116,8 @@ export function scanOutcome(input: {
   credentialKnown?: boolean;
   identityFound: boolean;
   membershipFound: boolean;
+  /** The person is on the roll, but that row is closed (left, or archived). */
+  membershipEnded?: boolean;
   churchName: string;
 }): ScanOutcome {
   if (!input.tokenUsable) {
@@ -114,7 +127,12 @@ export function scanOutcome(input: {
   }
   if (!input.identityFound) return { kind: "unknown", message: unknownScanMessage };
   if (!input.membershipFound) {
-    return { kind: "not_a_member", message: notAMemberMessage(input.churchName) };
+    return {
+      kind: "not_a_member",
+      message: input.membershipEnded
+        ? endedMembershipMessage(input.churchName)
+        : notAMemberMessage(input.churchName),
+    };
   }
   return { kind: "matched", message: "" };
 }

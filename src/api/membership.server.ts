@@ -27,10 +27,12 @@ import {
   mergeDaughterRoll,
   renumberRoll,
   memberAttendanceRecency,
+  memberAttendanceHistory,
   nextMemberNo,
   searchMembers,
   updateMember,
   type AttendanceRecency,
+  type MemberAttendanceHistory,
   type MembershipResult,
 } from "@/features/membership/membership.server";
 import { messageFor, readBody, refusalStatus } from "./route-helpers";
@@ -241,6 +243,14 @@ membershipApi.post("/attendance-recency", async (c) => {
   const data = membershipScopeInputSchema.parse((await readBody(c)) || {});
   const access = await requirePortalAccess(data.churchId, "membership", "read");
   return c.json(await memberAttendanceRecency(access.churchId));
+});
+
+// How active one person is, for the profile. Held to the same "read the roll"
+// grant that opened the record it sits in.
+membershipApi.post("/attendance-history", async (c) => {
+  const data = memberIdInputSchema.parse((await readBody(c)) || {});
+  const access = await requirePortalAccess(data.churchId, "membership", "read");
+  return c.json(await memberAttendanceHistory(data.id, access.churchId));
 });
 
 membershipApi.post("/next-no", async (c) => {

@@ -7,6 +7,7 @@ import { platformAuthApi } from "./platform-auth.server";
 import { authApi } from "./auth.server";
 import { guardApi } from "./guards.server";
 import { membershipApi } from "./membership.server";
+import { dashboardApi } from "./dashboard.server";
 import { householdsApi } from "./households.server";
 import { peopleApi } from "./people.server";
 import { eventsApi } from "./events.server";
@@ -131,6 +132,7 @@ apiApp.route("/public/consent", publicConsentApi);
 // close a door or move an address; it can never open one.
 apiApp.route("/public/workos-events", publicWorkosEventsApi);
 apiApp.route("/membership", membershipApi);
+apiApp.route("/dashboard", dashboardApi);
 apiApp.route("/households", householdsApi);
 apiApp.route("/people", peopleApi);
 apiApp.route("/events", eventsApi);

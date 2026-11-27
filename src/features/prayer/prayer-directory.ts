@@ -110,6 +110,14 @@ export type PrayerStatus = (typeof prayerStatuses)[number];
 export type PrayerRecord = {
   id: string;
   churchId: string;
+  /**
+   * The church a shared request came from, for the tag beside a row.
+   *
+   * Absent on a list that reads one church only, and absent on the warriors and
+   * pastors walls, which are never shared: printing a church name when there is
+   * only one is noise, not information.
+   */
+  churchName?: string | undefined;
   personId?: string | undefined;
   memberNo?: string | undefined;
   requesterName: string;

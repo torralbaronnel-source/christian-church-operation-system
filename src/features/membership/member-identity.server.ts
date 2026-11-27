@@ -16,6 +16,7 @@ import {
   type MemberIdentityRow,
 } from "@/lib/schema";
 import { resolveTenant } from "@/lib/tenant.server";
+import { memberCanAttend } from "@/features/membership/membership-directory";
 import {
   effectiveIdentityId,
   qrPayloadFor,
@@ -396,19 +397,26 @@ export async function resolveMemberScan(
         eq(churchMembers.globalPersonId, identity.id),
       ),
     );
-  const roll = rolls.find((row) => row.churchId === church.id) ?? rolls[0];
+  // A permanent pass belongs to a person, but a roll row can be closed. Only a
+  // row that is still part of the church answers the door: an `archived` row is
+  // a tombstone kept for history, and an `inactive` one is somebody who has
+  // left. Without this, a card kept after a member left still counted them
+  // present and inflated the service.
+  const live = rolls.filter((row) => memberCanAttend(row.status));
+  const roll = live.find((row) => row.churchId === church.id) ?? live[0];
 
   if (!roll) {
     await noteScan({
       churchId: church.id,
       credentialId: credential.id,
       outcome: "not_a_member",
-      reasonCode: "no_membership_here",
+      reasonCode: rolls.length > 0 ? "membership_not_active" : "no_membership_here",
     });
     return scanOutcome({
       tokenUsable: true,
       identityFound: true,
       membershipFound: false,
+      membershipEnded: rolls.length > 0,
       churchName,
     });
   }

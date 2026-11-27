@@ -20,14 +20,15 @@ import {
 //   - a unit's choice that loses is reported as overruled, not silently ignored
 
 describe("policy catalogue", () => {
-  it("keeps the seven rules the governance document lists", () => {
-    expect(policyKeys).toHaveLength(7);
+  it("keeps the eight rules the governance document lists", () => {
+    expect(policyKeys).toHaveLength(8);
     expect(policyKeys).toEqual([
       "member_registry",
       "member_registration",
       "member_transfers",
       "attendance",
       "events",
+      "prayer",
       "finance",
       "leadership",
     ]);

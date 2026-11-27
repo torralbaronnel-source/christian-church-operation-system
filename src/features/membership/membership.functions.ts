@@ -1,6 +1,6 @@
 import { apiRequest } from "@/lib/api-client";
 import type { MemberChange, MemberDraft, MemberRecord } from "./membership-directory";
-import type { MembershipResult, AttendanceRecency } from "./membership.server";
+import type { MembershipResult, AttendanceRecency, MemberAttendanceHistory } from "./membership.server";
 import type { SharedScope } from "@/features/organization/shared-scope";
 
 // Client-callable membership functions.
@@ -83,6 +83,15 @@ export const memberAttendanceFn = (input: { data: ChurchRef }) =>
   apiRequest<MembershipResult<AttendanceRecency>>("/api/membership/attendance-recency", {
     method: "POST",
     body: input.data ?? {},
+  });
+
+/** One person's own attendance, opened from their record. */
+export const memberAttendanceHistoryFn = (input: {
+  data: { id: string } & { churchId?: string | undefined };
+}) =>
+  apiRequest<MembershipResult<MemberAttendanceHistory>>("/api/membership/attendance-history", {
+    method: "POST",
+    body: input.data,
   });
 
 export const nextMemberNoFn = (input: { data: ChurchRef }) =>

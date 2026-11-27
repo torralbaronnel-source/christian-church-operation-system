@@ -412,7 +412,15 @@ export async function markPresent(input: CheckinInput): Promise<EventsResult<Che
     // never be marked present here by accident, and a membership is never
     // created on the strength of a scan.
     if (tokenFromScan(input.memberRef)) {
-      const scan = await resolveMemberScan(input.memberRef, eventChurch.id, scopeIds);
+      // Which rolls a pass may be answered from is the *register's* rule, not the
+      // schedule's. The two are separate policies (`member_registry` versus
+      // `events`), so reading the span off the shared calendar let a church that
+      // had closed its register still have its members marked present through a
+      // sister church's event. The event above is already resolved against the
+      // schedule; the person is resolved against the register.
+      const register = await readScope(church.id, "membership");
+      const registerIds = register.churchIds.length > 0 ? register.churchIds : [church.id];
+      const scan = await resolveMemberScan(input.memberRef, church.id, registerIds);
       if (scan.kind !== "matched" || !scan.match) return { ok: false, error: scan.message };
       const memberName = input.memberName?.trim() || scan.match.name;
       const memberNo = scan.match.memberNo;

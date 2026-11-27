@@ -668,6 +668,7 @@ export const policyKeys = [
   "member_transfers",
   "attendance",
   "events",
+  "prayer",
   "finance",
   "leadership",
 ] as const;
@@ -679,6 +680,7 @@ export const policyKeyLabels: Record<PolicyKey, string> = {
   member_transfers: "Transferring members",
   attendance: "Attendance",
   events: "Events",
+  prayer: "Prayer requests",
   finance: "Finance",
   leadership: "Leadership assignment",
 };
@@ -690,6 +692,8 @@ export const policyKeyDescriptions: Record<PolicyKey, string> = {
   member_transfers: "Whether a unit may move a person to another church, or only ask for the move.",
   attendance: "Whether the parent sees every unit's attendance, or each unit keeps its own.",
   events: "Whether events are network-wide or each unit's own.",
+  prayer:
+    "Whether a church's prayer wall is read across the network, or each church keeps its own requests.",
   finance: "Whether giving is centrally overseen or each unit keeps its own books.",
   leadership: "Whether the parent appoints a unit's leaders, or the unit appoints its own.",
 };

@@ -331,6 +331,11 @@ function PrayerCard({
     <Card className={answered ? "border-emerald-300" : undefined}>
       <CardHeader className="pb-2">
         <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+          {record.churchName ? (
+            <span className="rounded-full border border-border bg-background px-2 py-0.5 font-medium text-muted-foreground">
+              {record.churchName}
+            </span>
+          ) : null}
           <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">{categoryLabel(record.category)}</span>
           {isUrgent(record.urgency) ? (
             <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-900">

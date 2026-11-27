@@ -91,6 +91,11 @@ export async function organizationReach(input: {
  * was never about it.
  */
 export function policyKeyForResource(resource: string): PolicyKey | null {
+  // The prayer agreement is about the *public wall* only. The warriors wall and
+  // the pastors' vault name their own resource, and their confidence is per
+  // church, so an agreement about the wall never carries those two into a sister
+  // church.
+  if (resource.startsWith("prayer.")) return null;
   const root = resource.split(".")[0] ?? resource;
   const exact: Record<string, PolicyKey> = {
     membership: "member_registry",
@@ -100,6 +105,7 @@ export function policyKeyForResource(resource: string): PolicyKey | null {
     finance: "finance",
     leadership: "leadership",
     transfers: "member_transfers",
+    prayer: "prayer",
   };
   const key = exact[root] ?? exact[resource];
   return key && isPolicyKey(key) ? key : null;

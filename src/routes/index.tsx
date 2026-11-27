@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { demoDashboardStats } from "@/features/membership/demo-membership";
 import { pageDescription, pageTitle, siteUrl, socialImage, socialImageAlt } from "@/lib/seo";
 import { ConsoleSite } from "@/features/console-site/ConsoleSite";
+import { ChurchDashboard } from "@/features/dashboard/DashboardPage";
 import { currentHostResolution } from "@/lib/host-resolution";
 
 export const Route = createFileRoute("/")({
@@ -52,7 +53,18 @@ const kpis = [
   { label: "Upcoming events", icon: CalendarDays },
 ];
 
+/**
+ * A signed-in person gets the church dashboard. A visitor keeps the tour, with
+ * the sample numbers it already showed: the branch sits here rather than inside
+ * the dashboard so a visitor never pays for a read they cannot make.
+ */
 function Dashboard() {
+  const auth = useAuth();
+  if (auth.authenticated) return <ChurchDashboard />;
+  return <VisitorDashboard />;
+}
+
+function VisitorDashboard() {
   // The route head describes the product page, because that is what this address
   // shows a visitor. Once the dashboard is really on screen, the tab should say so.
   useEffect(() => {

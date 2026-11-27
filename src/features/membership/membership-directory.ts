@@ -20,6 +20,24 @@ export const memberStatuses = [
 ] as const;
 export type MemberStatus = (typeof memberStatuses)[number];
 
+/**
+ * A roll row a permanent pass may still open.
+ *
+ * Every status on the roll is somebody a church would happily count on a
+ * Sunday - a visitor and a new convert most of all, since that is exactly who
+ * turns up. Two are not: `inactive` is a person who has left, and `archived` is
+ * a row kept as a tombstone (or folded into the mother church's roll). Counting
+ * either one present would inflate a service with people who were not there.
+ *
+ * A whitelist, not a list of two exclusions: a status added later has to be
+ * considered on purpose instead of quietly letting strangers through a door.
+ */
+const attendableStatuses = new Set<string>(["active", "new_convert", "visitor", "under_care"]);
+
+export function memberCanAttend(status: string): boolean {
+  return attendableStatuses.has(status);
+}
+
 export const memberStatusLabels: Record<MemberStatus, string> = {
   active: "Active",
   new_convert: "New Convert",

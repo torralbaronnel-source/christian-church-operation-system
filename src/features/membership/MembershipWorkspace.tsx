@@ -55,6 +55,7 @@ import {
 import { HouseholdsPanel } from "@/features/households/HouseholdsPanel";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { MemberGivingPanel } from "@/features/finance/MemberGivingPanel";
+import { MemberAttendancePanel } from "./MemberAttendancePanel";
 
 type Pane =
   | { kind: "none" }
@@ -860,6 +861,13 @@ export function MembershipWorkspace({ role }: { role: string }) {
                   )
                 }
               />
+              {/* How active they are, on the record itself: a pastor opens one
+                  person and sees a regular from someone slipping away. */}
+              {!demo && (
+                <div className="border-t border-border px-4 py-3">
+                  <MemberAttendancePanel memberId={pane.member.id} churchId={churchId} />
+                </div>
+              )}
               {/* Their year of giving, opened from the record the spec names. */}
               {!demo && (
                 <div className="border-t border-border px-4 py-3">

@@ -4,6 +4,8 @@ import { churchAdmins, churches, people, prayerInteractions, prayerRequests } fr
 import { emailConfigured, sendTransactionalEmail } from "@/lib/email.server";
 import { buildPrayerCrisisAlertEmail, prayerCrisisAlertSubject } from "@/lib/email-templates";
 import { portalUrlForSlug } from "@/lib/portal-requests-directory";
+import { readScope } from "@/lib/church-scope.server";
+import { churchTagFor } from "@/features/organization/shared-scope";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import {
   displayNameFor,
@@ -106,11 +108,17 @@ async function pastorNames(ids: string[]): Promise<Map<string, string>> {
   return new Map(rows.map((row) => [row.id, row.fullName]));
 }
 
-function toRecord(row: Row, pastors?: Map<string, string>, prayed?: Set<string>): PrayerRecord {
+function toRecord(
+  row: Row,
+  pastors?: Map<string, string>,
+  prayed?: Set<string>,
+  churchName?: string | null,
+): PrayerRecord {
   const pastorId = row.assignedPastorId ?? undefined;
   return {
     id: row.id,
     churchId: row.churchId,
+    churchName: churchName ?? undefined,
     personId: row.personId ?? undefined,
     requesterName: row.requesterName,
     requesterEmail: row.requesterEmail ?? undefined,
@@ -159,6 +167,43 @@ async function findRequest(churchId: string, id: string): Promise<Row | null> {
 }
 
 /**
+ * One request the open church may actually reach, or null.
+ *
+ * Its own requests always answer. A sister church's answer only through the
+ * public wall, and only when the organization's prayer agreement includes this
+ * church — the same rule the list read uses, so a screen can never act on a row
+ * it was not allowed to see.
+ *
+ * The warriors wall and the pastors' vault are never reached from here: the
+ * cross-church branch filters on the public wall, so an agreement about the wall
+ * cannot open the two cabinets told to one church in confidence.
+ */
+async function findRequestForReader(churchId: string, id: string): Promise<Row | null> {
+  const own = await findRequest(churchId, id);
+  if (own) return own;
+  const requestId = id?.trim() ?? "";
+  if (!requestId) return null;
+
+  const scope = await readScope(churchId, "prayer");
+  const sisters = scope.churchIds.filter((entry) => entry !== churchId);
+  if (!scope.shared || sisters.length === 0) return null;
+
+  const db = await getDb();
+  const [row] = await db
+    .select()
+    .from(prayerRequests)
+    .where(
+      and(
+        eq(prayerRequests.id, requestId),
+        inArray(prayerRequests.churchId, sisters),
+        eq(prayerRequests.confidentiality, "public"),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/**
  * One wall of one church.
  *
  * A quarantined public request is only returned when the reader may moderate, so
@@ -173,32 +218,45 @@ export async function listPrayerTab(
   try {
     const tier = tierOfTab(tab);
     const db = await getDb();
+    // The public wall is the one wall an organization may read together. The
+    // warriors wall and the pastors' vault stay with the church they were told
+    // to, whatever the organization agreed about the wall.
+    const scope = tier === "public" ? await readScope(churchId, "prayer") : null;
+    const churchIds = scope && scope.churchIds.length > 0 ? scope.churchIds : [churchId];
     const rows = await db
       .select()
       .from(prayerRequests)
-      .where(and(eq(prayerRequests.churchId, churchId), eq(prayerRequests.confidentiality, tier)))
+      .where(and(inArray(prayerRequests.churchId, churchIds), eq(prayerRequests.confidentiality, tier)))
       .orderBy(desc(prayerRequests.createdAt))
       .limit(300);
 
     const visible = tier === "public" && !options.canModerate ? rows.filter((row) => Boolean(row.isApproved)) : rows;
     const prayed = await prayersByViewer(
-      churchId,
       options.viewerPersonId ?? null,
       visible.map((row) => row.id),
     );
     const pastors = await pastorNames(visible.map((row) => row.assignedPastorId ?? "").filter(Boolean));
-    return { ok: true, data: sortForTab(visible.map((row) => toRecord(row, pastors, prayed))) };
+    return {
+      ok: true,
+      data: sortForTab(
+        visible.map((row) =>
+          toRecord(row, pastors, prayed, scope ? churchTagFor(scope, row.churchId) : null),
+        ),
+      ),
+    };
   } catch {
     return { ok: false, error: "Could not load the prayer requests." };
   }
 }
 
-/** Which of these requests this member has already prayed for. */
-async function prayersByViewer(
-  churchId: string,
-  personId: string | null,
-  requestIds: string[],
-): Promise<Set<string>> {
+/**
+ * Which of these requests this member has already prayed for.
+ *
+ * The open church is not part of the filter: one request id belongs to exactly
+ * one church, and a shared wall puts a sister church's requests in front of the
+ * same person — filtering by the open church would hide their own "you prayed".
+ */
+async function prayersByViewer(personId: string | null, requestIds: string[]): Promise<Set<string>> {
   if (!personId || requestIds.length === 0) return new Set();
   const db = await getDb();
   const rows = await db
@@ -206,7 +264,6 @@ async function prayersByViewer(
     .from(prayerInteractions)
     .where(
       and(
-        eq(prayerInteractions.churchId, churchId),
         eq(prayerInteractions.personId, personId),
         inArray(prayerInteractions.prayerRequestId, requestIds),
       ),
@@ -426,7 +483,7 @@ export async function prayForRequest(
   options: { personId?: string | null | undefined; meta?: PrayerMeta | undefined } = {},
 ): Promise<PrayerResult<{ prayerCount: number; alreadyPrayed: boolean }>> {
   try {
-    const row = await findRequest(churchId, requestId);
+    const row = await findRequestForReader(churchId, requestId);
     if (!row) return { ok: false, error: "That prayer request was not found." };
     if (!row.isApproved) return { ok: false, error: "That request is still waiting for review." };
 
@@ -453,7 +510,7 @@ export async function prayForRequest(
     try {
       await db.insert(prayerInteractions).values({
         id: interactionId(),
-        churchId,
+        churchId: row.churchId,
         prayerRequestId: requestId,
         personId,
         visitorHash: hash,
@@ -466,7 +523,7 @@ export async function prayForRequest(
     await db
       .update(prayerRequests)
       .set({ prayerCount: sql`${prayerRequests.prayerCount} + 1`, updatedAt: sqlTimestamp(new Date()) })
-      .where(and(eq(prayerRequests.churchId, churchId), eq(prayerRequests.id, requestId)));
+      .where(and(eq(prayerRequests.churchId, row.churchId), eq(prayerRequests.id, requestId)));
 
     return { ok: true, data: { prayerCount: row.prayerCount + 1, alreadyPrayed: false } };
   } catch {
@@ -503,7 +560,7 @@ export async function recordPraiseReport(
   try {
     const text = praiseReport.trim();
     if (text.length < 3) return { ok: false, error: "Write a line about how God answered." };
-    const row = await findRequest(churchId, requestId);
+    const row = await findRequestForReader(churchId, requestId);
     if (!row) return { ok: false, error: "That prayer request was not found." };
     if (row.status === "answered") return { ok: false, error: "That request is already marked as answered." };
 
@@ -516,13 +573,13 @@ export async function recordPraiseReport(
         answeredAt: sqlTimestamp(new Date()),
         updatedAt: sqlTimestamp(new Date()),
       })
-      .where(and(eq(prayerRequests.churchId, churchId), eq(prayerRequests.id, requestId)));
+      .where(and(eq(prayerRequests.churchId, row.churchId), eq(prayerRequests.id, requestId)));
 
     await writeAudit({
       action: "update",
       entity: "prayer-request",
       entityId: requestId,
-      churchId,
+      churchId: row.churchId,
       summary: `Prayer marked as answered: ${row.title}`,
       ...(options.actor ? { actor: options.actor } : {}),
     }).catch(() => undefined);
@@ -540,19 +597,19 @@ export async function setPrayerApproval(
   approved: boolean,
 ): Promise<PrayerResult<PrayerRecord>> {
   try {
-    const row = await findRequest(churchId, requestId);
+    const row = await findRequestForReader(churchId, requestId);
     if (!row) return { ok: false, error: "That prayer request was not found." };
     const db = await getDb();
     await db
       .update(prayerRequests)
       .set({ isApproved: approved, updatedAt: sqlTimestamp(new Date()) })
-      .where(and(eq(prayerRequests.churchId, churchId), eq(prayerRequests.id, requestId)));
+      .where(and(eq(prayerRequests.churchId, row.churchId), eq(prayerRequests.id, requestId)));
 
     await writeAudit({
       action: "update",
       entity: "prayer-request",
       entityId: requestId,
-      churchId,
+      churchId: row.churchId,
       summary: approved ? `Prayer request allowed onto the wall: ${row.title}` : `Prayer request hidden from the wall: ${row.title}`,
     }).catch(() => undefined);
 
@@ -654,7 +711,7 @@ export { displayNameFor };
  * not otherwise reach the pastors' vault.
  */
 export async function prayerTierOf(churchId: string, requestId: string): Promise<PrayerTier | null> {
-  const row = await findRequest(churchId, requestId);
+  const row = await findRequestForReader(churchId, requestId);
   return row ? toTier(row.confidentiality) : null;
 }
 

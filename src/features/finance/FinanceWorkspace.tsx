@@ -143,6 +143,16 @@ export function FinanceWorkspace({
     state: "loading" | "ready" | "unavailable";
   } | null>(null);
   const openReference = drawer.kind === "transaction" ? drawer.transaction.reference : undefined;
+  // The tax door lives inside Financial Reports, so it needs no section of its own
+  // and no permission of its own — only a door that lands straight on it.
+  //
+  // This hook sits here, above every early return below, on purpose: a hook placed
+  // after `return` is skipped on the render that has no snapshot yet, and React then
+  // aborts the whole page with "Rendered more hooks than during the previous render"
+  // the moment the data arrives.
+  const [reportsTab, setReportsTab] = useState<"statements" | "accounts" | "journal" | "bir">(
+    focus === "tax" ? "bir" : "statements",
+  );
 
   useEffect(() => {
     if (!openReference) return;
@@ -226,11 +236,6 @@ export function FinanceWorkspace({
     );
   }
 
-  // The tax door lives inside Financial Reports, so it needs no section of its own
-  // and no permission of its own — only a door that lands straight on it.
-  const [reportsTab, setReportsTab] = useState<"statements" | "accounts" | "journal" | "bir">(
-    focus === "tax" ? "bir" : "statements",
-  );
   const summary = summarizePeriod(snapshot, periodRange(period));
   const reportSummary = summarize(snapshot);
   const activeFunds = snapshot.funds;

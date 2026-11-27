@@ -1,9 +1,15 @@
-import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { ownsRecordOf, readScope } from "@/lib/church-scope.server";
 import { mergeNumberPlan, mergeRollSplit, mergeSummary } from "@/features/organization/record-ownership";
 import type { SharedScope } from "@/features/organization/shared-scope";
-import { churchMembers, churches, eventCheckins, memberIdentities, memberNumberCounters } from "@/lib/schema";
+import { churchEvents, churchMembers, churches, eventCheckins, memberIdentities, memberNumberCounters } from "@/lib/schema";
+import {
+  attendanceWindowWeeks,
+  summarizeAttendance,
+  type AttendanceSummary,
+  type AttendanceVisit,
+} from "./attendance-history-directory";
 import { effectiveIdentitiesOf, identityIdForMember } from "@/features/membership/member-identity.server";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { authorizeRequest } from "@/api/guards.server";
@@ -1277,6 +1283,81 @@ export async function memberAttendanceRecency(
     return { ok: true, data: latest };
   } catch (error) {
     return fail(error, "Could not read the attendance history. Try again.");
+  }
+}
+
+/**
+ * One member's own attendance, so a pastor can see how active they really are.
+ *
+ * The roll holds a last-seen date; this answers the next question the profile
+ * was asked and could not answer: is this person in church every week, now and
+ * then, or slipping away? The counts come from the check-in rows on the same
+ * roll the person stands on, so a sister church's identical number can never
+ * inflate it.
+ */
+export type MemberAttendanceHistory = {
+  memberNo: string;
+  memberName: string;
+  /** The most recent visits, newest first - the list under the strip. */
+  visits: AttendanceVisit[];
+  summary: AttendanceSummary;
+};
+
+export async function memberAttendanceHistory(
+  memberId: string,
+  churchId?: string | null,
+): Promise<MembershipResult<MemberAttendanceHistory>> {
+  try {
+    const church = await resolveChurch(churchId);
+    if (!church) return { ok: false, error: "Create a church in the platform portal first." };
+    const db = await getDb();
+    const [member] = await db.select().from(churchMembers).where(eq(churchMembers.id, memberId)).limit(1);
+    if (!member) return { ok: false, error: "That member could not be found." };
+
+    // A record opened from a shared roll may live on a sister church's roll. It
+    // is readable only through the same rule that let the roll show it, so this
+    // read cannot become a side door into another church's people.
+    const scope = await readScope(church.id, "membership");
+    if (member.churchId !== church.id && !scope.churchIds.includes(member.churchId)) {
+      return { ok: false, error: otherChurchMessage };
+    }
+
+    // Rows written before the roll was stored on a check-in have no roll, so the
+    // event's own church answers for those instead of dropping them.
+    const rows = await db
+      .select({ at: eventCheckins.checkedInAt, method: eventCheckins.method, eventTitle: churchEvents.title })
+      .from(eventCheckins)
+      .leftJoin(churchEvents, eq(churchEvents.id, eventCheckins.eventId))
+      .where(
+        and(
+          eq(eventCheckins.memberNo, member.permanentMemberNo),
+          or(
+            eq(eventCheckins.memberChurchId, member.churchId),
+            and(isNull(eventCheckins.memberChurchId), eq(churchEvents.churchId, member.churchId)),
+          ),
+        ),
+      )
+      .orderBy(desc(eventCheckins.checkedInAt))
+      .limit(60);
+
+    const visits: AttendanceVisit[] = rows.map((row) => ({
+      at: row.at,
+      eventTitle: row.eventTitle ?? undefined,
+      method: row.method,
+    }));
+    const summary = summarizeAttendance(visits, localDateIso(), attendanceWindowWeeks, member.createdAt ?? null);
+
+    return {
+      ok: true,
+      data: {
+        memberNo: member.permanentMemberNo,
+        memberName: [member.firstName, member.lastName].filter(Boolean).join(" "),
+        visits: visits.slice(0, 8),
+        summary,
+      },
+    };
+  } catch (error) {
+    return fail(error, "Could not read this member's attendance. Try again.");
   }
 }
 
