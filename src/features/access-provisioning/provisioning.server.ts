@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { getCookie } from "@tanstack/react-start/server";
 import { getDb } from "@/lib/db.server";
 import { DEFAULT_PLATFORM_DOMAIN } from "@/lib/platform-domain";
@@ -22,6 +22,8 @@ import {
 import { writeAudit } from "@/features/audit-log/audit.server";
 import { claimLoginForEmail, linkLoginIdentity } from "@/lib/login-identity.server";
 import { requestIdentity } from "@/lib/auth-session.server";
+import { ownsRecordOf, readScope } from "@/lib/church-scope.server";
+import { churchTagFor } from "@/features/organization/shared-scope";
 import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { emailConfigured, sendTransactionalEmail } from "@/lib/email.server";
 import {
@@ -74,6 +76,15 @@ export type UnlinkedMember = {
   email: string | null;
   phone: string | null;
   status: string;
+  /** The church whose roll this member stands on, which is where their seat is filed. */
+  churchId: string;
+  /** That church's name, so a mother church's picker says whose roll a person is on. */
+  churchName: string | null;
+  /**
+   * True when the member stands on a daughter church rather than the open one.
+   * False for the church's own members, so a single-church picker reads as before.
+   */
+  fromDaughter: boolean;
 };
 
 export type PasswordChangeInput = {
@@ -171,20 +182,33 @@ async function nextPersonId(churchId: string, slug: string): Promise<string> {
  */
 export async function listUnlinkedMembers(churchId: string, query = ""): Promise<UnlinkedMember[]> {
   const db = await getDb();
+  // The roll a mother church works on is not only its own: it reads its daughters'
+  // rolls too, so it must be able to see them here in order to give them portal
+  // access. The churches come from the stored organization policy and relationship
+  // rows, never from the request, so naming a church cannot widen the picker.
+  const scope = await readScope(churchId, "membership");
+  const scopeIds = scope.churchIds.length > 0 ? scope.churchIds : [churchId];
   const [memberRows, personRows] = await Promise.all([
-    db.select().from(churchMembers).where(eq(churchMembers.churchId, churchId)),
     db
-      .select({ email: people.email, workosUserId: people.workosUserId })
+      .select()
+      .from(churchMembers)
+      .where(and(inArray(churchMembers.churchId, scopeIds), ne(churchMembers.status, "archived"))),
+    db
+      .select({ churchId: people.churchId, email: people.email, workosUserId: people.workosUserId })
       .from(people)
-      .where(eq(people.churchId, churchId)),
+      .where(inArray(people.churchId, scopeIds)),
   ]);
   // Only a row that points at an identity counts as linked. Counting a bare
   // email hid exactly the people who needed help: an invited row with no
   // identity made the member invisible here and refused a password over there.
+  //
+  // The set is keyed by church as well as address, because a seat is per church:
+  // an admin who already signs in at the mother church still has no seat at her
+  // daughter's, and the daughter's roll must offer her once.
   const taken = new Set(
     personRows
       .filter((row) => (row.workosUserId ?? "").trim().length > 0)
-      .map((row) => normalizeEmail(row.email)),
+      .map((row) => `${row.churchId}|${normalizeEmail(row.email)}`),
   );
   const needle = query.trim().toLowerCase();
 
@@ -193,12 +217,20 @@ export async function listUnlinkedMembers(churchId: string, query = ""): Promise
     .filter((member) => {
       const email = (member.email ?? "").trim();
       // No email on file cannot be matched, so the member stays offerable.
-      return !email || !taken.has(normalizeEmail(email));
+      return !email || !taken.has(`${member.churchId}|${normalizeEmail(email)}`);
     })
     .filter((member) => {
       if (!needle) return true;
       const name = `${member.firstName} ${member.lastName}`.toLowerCase();
       return name.includes(needle) || member.permanentMemberNo.toLowerCase().includes(needle);
+    })
+    // The open church's own roll first, so the common case is never pushed down
+    // by a daughter's people who happen to sort earlier by name.
+    .sort((a, b) => {
+      const own = Number(b.churchId === churchId) - Number(a.churchId === churchId);
+      if (own) return own;
+      const byName = `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`);
+      return byName || a.permanentMemberNo.localeCompare(b.permanentMemberNo);
     })
     .slice(0, 40)
     .map((member) => ({
@@ -208,6 +240,9 @@ export async function listUnlinkedMembers(churchId: string, query = ""): Promise
       email: member.email,
       phone: member.phone,
       status: member.status,
+      churchId: member.churchId,
+      churchName: churchTagFor(scope, member.churchId),
+      fromDaughter: member.churchId !== churchId,
     }));
 }
 
@@ -231,10 +266,37 @@ export async function provisionMemberAccess(
   const church = await churchById(churchId);
   if (!church) throw new Error("Church not found");
 
+  // The member may stand on a daughter church's roll. A mother church owns
+  // everything below it, so it grants access to those people too. The ownership
+  // rule reads the stored relationship rows, never the request, so a caller
+  // cannot claim a church by naming it.
+  const [onRoll] = await db
+    .select({ id: churchMembers.id, churchId: churchMembers.churchId })
+    .from(churchMembers)
+    .where(eq(churchMembers.id, input.memberId))
+    .limit(1);
+  if (!onRoll) throw new Error("That member is not on any roll.");
+
+  const owned = await ownsRecordOf({
+    viewerChurchId: churchId,
+    recordChurchId: onRoll.churchId,
+    viewerName: church.name,
+  });
+  if (!owned.owns) throw new Error(owned.reason);
+
+  // The seat is filed where the person actually stands, so their password opens
+  // the church whose roll they are on. Filing a daughter's member under her
+  // mother would hand them a login to a church they are not a member of, and the
+  // roll merge taught us what relabelling somebody's church costs.
+  const seatChurchId = onRoll.churchId;
+  const seatChurch = seatChurchId === churchId ? church : await churchById(seatChurchId);
+  if (!seatChurch) throw new Error("Church not found");
+  const grantedFromMother = seatChurchId !== churchId;
+
   const [member] = await db
     .select()
     .from(churchMembers)
-    .where(and(eq(churchMembers.id, input.memberId), eq(churchMembers.churchId, churchId)));
+    .where(and(eq(churchMembers.id, input.memberId), eq(churchMembers.churchId, seatChurchId)));
   if (!member) throw new Error("That member belongs to another church.");
 
   const email = normalizeEmail(input.email ?? member.email ?? "");
@@ -249,7 +311,7 @@ export async function provisionMemberAccess(
   const password = typed || generateTempPassword();
 
   const roleSlug = (input.roleSlug ?? "").trim() || "member";
-  const coworkers = await db.select().from(people).where(eq(people.churchId, churchId));
+  const coworkers = await db.select().from(people).where(eq(people.churchId, seatChurchId));
   const sameEmail = coworkers.filter((row) => normalizeEmail(row.email) === email);
   const alreadySignsIn = sameEmail.find((row) => (row.workosUserId ?? "").trim().length > 0);
   if (alreadySignsIn) {
@@ -269,7 +331,7 @@ export async function provisionMemberAccess(
   // sign in?", and its unique index refuses a second claim. Asking it here is
   // what stops a church from minting a duplicate account for someone another
   // church already granted.
-  const claim = await claimLoginForEmail(email, churchId);
+  const claim = await claimLoginForEmail(email, seatChurchId);
   if (!claim.ok) throw new Error(claim.refusal);
 
   let workosUserId: string;
@@ -301,15 +363,15 @@ export async function provisionMemberAccess(
 
   // The address is now a real login: record the identity so every later church
   // links to it instead of inviting or creating again.
-  await linkLoginIdentity({ email, workosUserId, churchId });
+  await linkLoginIdentity({ email, workosUserId, churchId: seatChurchId });
 
-  const personId = unfinished?.id ?? (await nextPersonId(churchId, church.slug));
+  const personId = unfinished?.id ?? (await nextPersonId(seatChurchId, seatChurch.slug));
   const title = (input.title ?? member.title ?? "").trim() || null;
   const fullName = `${member.firstName} ${member.lastName}`.trim();
   const roleRows = await db
     .select({ id: roles.id })
     .from(roles)
-    .where(and(eq(roles.churchId, churchId), eq(roles.slug, roleSlug)))
+    .where(and(eq(roles.churchId, seatChurchId), eq(roles.slug, roleSlug)))
     .limit(1);
   const roleId = roleRows[0]?.id;
 
@@ -333,14 +395,14 @@ export async function provisionMemberAccess(
         .delete(personRoleAssignments)
         .where(
           and(
-            eq(personRoleAssignments.churchId, churchId),
+            eq(personRoleAssignments.churchId, seatChurchId),
             eq(personRoleAssignments.personId, unfinished.id),
           ),
         );
     } else {
       await tx.insert(people).values({
         id: personId,
-        churchId,
+        churchId: seatChurchId,
         workosUserId,
         fullName,
         email,
@@ -355,7 +417,7 @@ export async function provisionMemberAccess(
     if (roleId) {
       await tx
         .insert(personRoleAssignments)
-        .values({ id: crypto.randomUUID(), churchId, personId, roleId });
+        .values({ id: crypto.randomUUID(), churchId: seatChurchId, personId, roleId });
     }
     // The email is now the login, so the CRM record must carry it too — otherwise
     // the member list would still show them as having no address on file.
@@ -367,8 +429,10 @@ export async function provisionMemberAccess(
       action: "create",
       entity: "people",
       entityId: personId,
-      churchId,
-      summary: `Gave ${fullName} portal access (${roleSlug}) from CRM member ${member.permanentMemberNo}`,
+      churchId: seatChurchId,
+      summary: grantedFromMother
+        ? `Gave ${fullName} portal access (${roleSlug}) from CRM member ${member.permanentMemberNo} at ${seatChurch.name}, granted by ${church.name}`
+        : `Gave ${fullName} portal access (${roleSlug}) from CRM member ${member.permanentMemberNo}`,
       beforeJson: JSON.stringify({ portalAccess: false }),
       afterJson: JSON.stringify({ portalAccess: true, email, roleSlug, workosUserId }),
     });
@@ -377,12 +441,12 @@ export async function provisionMemberAccess(
   return {
     person: { id: personId, fullName, email, roleSlug, title },
     credentials: await withWelcomeEmail({
-      churchName: church.name,
-      loginUrl: loginUrlFor(church),
+      churchName: seatChurch.name,
+      loginUrl: loginUrlFor(seatChurch),
       email,
       password: passwordSet ? password : "",
       passwordSet,
-      roleName: await roleName(churchId, roleSlug),
+      roleName: await roleName(seatChurchId, roleSlug),
       fullName,
     }),
   };

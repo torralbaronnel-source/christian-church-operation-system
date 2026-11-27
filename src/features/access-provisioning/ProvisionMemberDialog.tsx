@@ -244,6 +244,9 @@ export function ProvisionMemberDialog({
                         <span className="block truncate font-medium">{member.fullName}</span>
                         <span className="block truncate text-[10px] text-muted-foreground">
                           {member.permanentMemberNo} · {member.email ?? "no email on file"}
+                          {member.fromDaughter && member.churchName
+                            ? ` · ${member.churchName}`
+                            : ""}
                         </span>
                       </span>
                       {active && <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary" />}
@@ -254,6 +257,13 @@ export function ProvisionMemberDialog({
 
             {selected && (
               <>
+                {selected.fromDaughter && (
+                  <p className="rounded-md border border-dashed bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+                    {selected.fullName} stands on the roll of{" "}
+                    {selected.churchName ?? "a daughter church"}, so the seat, the role and the sign-in
+                    link are all filed there. They will sign in to that church, not this one.
+                  </p>
+                )}
                 <label className="block space-y-1 text-xs">
                   <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                     Member email (their login)
