@@ -8,8 +8,10 @@ import {
   ChevronDown,
   ChevronRight,
   Crown,
+  ExternalLink,
   GitBranch,
   History,
+  KeyRound,
   Layers,
   Link2,
   Plus,
@@ -22,6 +24,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   EmptyState,
   Field,
@@ -115,6 +118,23 @@ import {
   type OrganizationView,
   type PoliciesPayload,
 } from "./organization.functions";
+import {
+  connectionFacts,
+  independentChurches,
+  organizationTabs,
+  platformOnlyLogins,
+  plural,
+  portalOpenings,
+  sharedLogins,
+  structureGaps,
+  tabFacts,
+  tabMeta,
+  type OrganizationTab,
+} from "./organization-tabs";
+import {
+  duplicateLoginsFn,
+  type LoginRow,
+} from "@/features/access-provisioning/login-identity.functions";
 
 // Console → Organization, drawn as a directory rather than a set of forms.
 //
@@ -141,6 +161,8 @@ type Selection =
   | { level: "church"; id: string }
   | null;
 
+const tabIcons = { layers: Layers, shield: ShieldCheck, key: KeyRound } as const;
+
 export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
   const [hierarchy, setHierarchy] = useState<HierarchyPayload | null>(null);
   const [relationships, setRelationships] = useState<ChurchRelationshipView[]>([]);
@@ -156,6 +178,15 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
   const [organizations, setOrganizations] = useState<OrganizationView[]>([]);
   /** The organization whose detail is open, or null for the list. */
   const [organizationFocus, setOrganizationFocus] = useState<string | null>(null);
+  /** Which of the module's three jobs is open. */
+  const [tab, setTab] = useState<OrganizationTab>("structure");
+  /**
+   * Every address and the churches it opens. Read the first time the access tab is
+   * opened, never on the first paint: it scans the admin tables, and someone
+   * reading the structure has no reason to pay for that.
+   */
+  const [logins, setLogins] = useState<LoginRow[] | null>(null);
+  const [loginsError, setLoginsError] = useState("");
 
   const staff = useQuery(platformStaffQuery());
 
@@ -187,6 +218,24 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
   useEffect(() => {
     void reload();
   }, []);
+
+  useEffect(() => {
+    if (tab !== "access" || logins !== null) return;
+    let live = true;
+    duplicateLoginsFn()
+      .then((payload) => {
+        if (live) setLogins(payload.all);
+      })
+      .catch((failure: unknown) => {
+        if (live)
+          setLoginsError(
+            failure instanceof Error ? failure.message : "Could not read the login registry.",
+          );
+      });
+    return () => {
+      live = false;
+    };
+  }, [tab, logins]);
 
   /** Every write goes through one wrapper, so a refusal reads as a sentence. */
   async function run(action: () => Promise<unknown>, done: string) {
@@ -261,6 +310,27 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
     members: membersOf(churches),
   };
 
+  const gaps = useMemo(() => structureGaps(churches), [churches]);
+  const connections = useMemo(
+    () => connectionFacts(organizations, churches),
+    [organizations, churches],
+  );
+  const independent = useMemo(() => independentChurches(churches), [churches]);
+  const openings = useMemo(
+    () => portalOpenings(churches, organizations),
+    [churches, organizations],
+  );
+  const shared = useMemo(() => sharedLogins(logins ?? []), [logins]);
+  const consoleOnly = useMemo(() => platformOnlyLogins(logins ?? []), [logins]);
+  const facts = tabFacts({
+    regions: counts.regions,
+    districts: counts.districts,
+    churches: counts.churches,
+    organizations: organizations.length,
+    seats: seats.length,
+    sharedLogins: shared.length,
+  });
+
   const selected = useMemo(() => {
     if (!selection) return null;
     if (selection.level === "region") {
@@ -315,6 +385,65 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
           {notice}
         </p>
       )}
+
+      <Tabs
+        value={tab}
+        onValueChange={(next) => setTab(next as OrganizationTab)}
+        className="space-y-3"
+      >
+        <TabsList className="h-auto w-full flex-wrap justify-start gap-1 bg-muted/60 p-1">
+          {organizationTabs.map((name) => {
+            const Icon = tabIcons[tabMeta[name].icon];
+            const blocked = gaps.filter((gap) => gap.blocksSeat).length;
+            return (
+              <TabsTrigger key={name} value={name} className="h-8 gap-1.5 px-3 text-[11px]">
+                <Icon className="h-3.5 w-3.5" aria-hidden />
+                {tabMeta[name].label}
+                {name === "structure" && blocked > 0 && (
+                  <span className="ml-0.5 rounded-full bg-amber-100 px-1.5 text-[10px] font-semibold text-amber-700">
+                    {blocked}
+                  </span>
+                )}
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+
+        <TabsContent value="structure" className="mt-0 space-y-3">
+          <p className="text-[11px] text-muted-foreground">
+            {tabMeta.structure.purpose}{" "}
+            <span className="text-foreground">{facts.structure}</span>
+          </p>
+
+          {gaps.length > 0 && (
+            <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
+              <p className="flex items-center gap-1.5 text-[11px] font-medium text-amber-900">
+                <AlertTriangle className="h-3 w-3" aria-hidden />
+                {plural(gaps.length, "church needs", "churches need")} a decision
+              </p>
+              <ul className="mt-1 space-y-0.5">
+                {gaps.slice(0, 5).map((gap) => (
+                  <li
+                    key={gap.churchId}
+                    className="flex items-center justify-between gap-2 text-[10px] text-amber-800"
+                  >
+                    <span className="truncate">
+                      <span className="font-medium">{gap.name}</span> — {gap.reason}
+                    </span>
+                    <RowAction
+                      disabled={busy}
+                      onClick={() => setSelection({ level: "church", id: gap.churchId })}
+                    >
+                      Open
+                    </RowAction>
+                  </li>
+                ))}
+              </ul>
+              {gaps.length > 5 && (
+                <p className="mt-1 text-[10px] text-amber-800">Showing 5 of {gaps.length}.</p>
+              )}
+            </div>
+          )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Regions" value={counts.regions} icon={Layers} />
@@ -666,6 +795,73 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
         </div>
       )}
 
+        </TabsContent>
+
+        <TabsContent value="governance" className="mt-0 space-y-3">
+          <p className="text-[11px] text-muted-foreground">
+            {tabMeta.governance.purpose}{" "}
+            <span className="text-foreground">{facts.governance}</span>
+          </p>
+
+          <Panel
+            title="How these churches connect"
+            description="Three separate questions: where a church is grouped, whose records it keeps, and how it stands to a mother church. The model decides which of them the units below may answer themselves."
+          >
+            <div className="space-y-2">
+              {connections.length === 0 ? (
+                <EmptyState
+                  icon={Building2}
+                  title="No organization yet"
+                  text="Every church on the platform keeps its own records. Creating an organization is what lets two churches share a policy — never their records unless a rule says so."
+                />
+              ) : (
+                connections.map((fact) => (
+                  <div
+                    key={fact.organizationId}
+                    className="rounded-md border border-border px-3 py-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-medium">{fact.name}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <MetaPill>{fact.modelLabel}</MetaPill>
+                        <MetaPill>{plural(fact.churchCount, "church", "churches")}</MetaPill>
+                        <MetaPill>{plural(fact.memberCount, "person", "people")}</MetaPill>
+                      </div>
+                    </div>
+                    <p className="mt-1 text-[10px] text-muted-foreground">{fact.modelSentence}</p>
+                    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                      <span>
+                        {fact.unitsMayDiffer
+                          ? "Units may set their own policy."
+                          : "Units inherit the policy above."}
+                      </span>
+                      <span aria-hidden>·</span>
+                      <span>
+                        {fact.motherName
+                          ? `Mother church: ${fact.motherName}`
+                          : "No mother church named"}
+                      </span>
+                      {fact.unplaced > 0 && (
+                        <>
+                          <span aria-hidden>·</span>
+                          <span className="text-amber-700">
+                            {plural(fact.unplaced, "church sits", "churches sit")} in no district
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                ))
+              )}
+              {independent.length > 0 && (
+                <p className="text-[10px] text-muted-foreground">
+                  {plural(independent.length, "church keeps", "churches keep")} its own records,
+                  outside every policy above.
+                </p>
+              )}
+            </div>
+          </Panel>
+
       <OrganizationsPanel
         organizations={organizations}
         churches={churches}
@@ -784,6 +980,116 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
           )}
         </div>
       </Panel>
+
+        </TabsContent>
+
+        <TabsContent value="access" className="mt-0 space-y-3">
+          <p className="text-[11px] text-muted-foreground">
+            {tabMeta.access.purpose}{" "}
+            <span className="text-foreground">{facts.access}</span>
+          </p>
+
+          <Panel
+            title="Portal doors"
+            description="Every church's own address. A person signs in once and reaches the churches where they hold a seat — the address decides which church they land on, never which they may open."
+          >
+            {openings.length === 0 ? (
+              <EmptyState
+                icon={Building2}
+                title="No church yet"
+                text="Register a church on the structure tab and its address appears here."
+              />
+            ) : (
+              <ul className="divide-y divide-border rounded-md border border-border">
+                {openings.map((opening) => (
+                  <li
+                    key={opening.churchId}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-[11px] font-medium">{opening.name}</p>
+                      <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                        <Mono>{opening.address.replace(/^https?:\/\//, "")}</Mono>
+                        <MetaPill>{opening.place}</MetaPill>
+                        <span>{opening.records}</span>
+                        <span>
+                          {plural(opening.rollSize, "person on the roll", "people on the roll")}
+                        </span>
+                        {opening.status !== "active" && <MetaPill>{opening.status}</MetaPill>}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <RowAction
+                        disabled={busy}
+                        onClick={() =>
+                          window.open(opening.address, "_blank", "noopener,noreferrer")
+                        }
+                      >
+                        <ExternalLink className="h-3 w-3" aria-hidden /> Open portal
+                      </RowAction>
+                      <RowAction
+                        disabled={busy}
+                        onClick={() => setSelection({ level: "church", id: opening.churchId })}
+                      >
+                        Structure
+                      </RowAction>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+
+          <Panel
+            title="Shared logins"
+            description="The point of one login per address: these people reach more than one church with the same password. Their churches keep their own records — sharing a login is not sharing data."
+          >
+            <div className="space-y-2">
+              {loginsError && (
+                <p className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700">
+                  {loginsError}
+                </p>
+              )}
+              {logins === null && !loginsError ? (
+                <p className="text-[11px] text-muted-foreground">Reading the login registry…</p>
+              ) : shared.length === 0 ? (
+                <EmptyState
+                  icon={KeyRound}
+                  title="No shared login yet"
+                  text="Every address here opens exactly one church. Give a second church an admin who already signs in and it appears here."
+                />
+              ) : (
+                <>
+                  <ul className="divide-y divide-border rounded-md border border-border">
+                    {shared.map((row) => (
+                      <li
+                        key={row.email}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-[11px] font-medium">{row.email}</p>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                            <MetaPill>{plural(row.churchCount, "church", "churches")}</MetaPill>
+                            {row.platform && <MetaPill>platform console</MetaPill>}
+                            {row.logins > 1 && (
+                              <span className="text-amber-700">
+                                {plural(row.logins, "account", "accounts")} — repair on Logins
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-[10px] text-muted-foreground">
+                    {plural(shared.length, "address opens", "addresses open")} more than one church.
+                    {consoleOnly > 0 &&
+                      ` ${plural(consoleOnly, "address runs", "addresses run")} the console without a church.`}
+                  </p>
+                </>
+              )}
+            </div>
+          </Panel>
 
       <Panel
         title="Staff seats"
@@ -907,6 +1213,8 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
           )}
         </div>
       </Panel>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
