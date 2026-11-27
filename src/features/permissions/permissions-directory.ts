@@ -245,5 +245,85 @@ export function accessSummary(workspace: AccessWorkspace) {
   };
 }
 
+/**
+ * The three things a church office may do to somebody's portal access.
+ *
+ * `disable` shuts the door and keeps the person's seat, so a treasurer on study
+ * leave is not re-invited from scratch. `remove` takes the seat away. `enable`
+ * reopens a disabled door. None of them touches the member roll: a person whose
+ * portal access is gone is still a member of the church.
+ */
+export const portalActions = ["disable", "enable", "remove"] as const;
+export type PortalAction = (typeof portalActions)[number];
+
+/** The `people.status` an action leaves behind, or null when the row goes. */
+export function portalStatusFor(action: PortalAction): "suspended" | "active" | null {
+  if (action === "disable") return "suspended";
+  if (action === "enable") return "active";
+  return null;
+}
+
+/** Every action grant a module headship carries, as the resolver gives them. */
+const HEAD_ACTIONS = ["read", "write", "edit", "create", "approve", "verify", "export", "roster"] as const;
+
+/**
+ * Whether this person could still manage users, counting a module headship.
+ *
+ * Mirrors `effectivePersonAccess`: a suspended person is refused by that gate
+ * before any grant is read, so they only ever count while they stay active.
+ */
+function canManageUsers(
+  person: AccessPerson,
+  roles: AccessRole[],
+  enabledModules?: string[],
+): boolean {
+  const grants: Grant[] = [...(roles.find((role) => role.id === person.roleId)?.grants ?? [])];
+  for (const head of person.heads) {
+    for (const action of HEAD_ACTIONS) grants.push({ resource: head.resource, action });
+    if (head.canDelegate) grants.push({ resource: head.resource, action: "delegate" });
+  }
+  return resolveAccess(grants, person.overrides, "users-roles", "edit", enabledModules).allowed;
+}
+
+/**
+ * Refuse a portal-access change that must not happen.
+ *
+ * Two things are never allowed: somebody shutting their own door, and the last
+ * person who can manage users doing it — either one leaves a church that nobody
+ * can let anybody into, which only platform support could undo.
+ */
+export function portalChangeRefusal(params: {
+  workspace: AccessWorkspace;
+  personId: string;
+  action: PortalAction;
+  /** The signed-in person making the change, when that is a church person. */
+  viewerId?: string | null;
+  enabledModules?: string[];
+}): string | null {
+  const person = params.workspace.people.find((row) => row.id === params.personId);
+  if (!person) return "That person is no longer on this church.";
+
+  if (params.action === "enable") {
+    return person.status.toLowerCase() === "active"
+      ? "That person can already sign in."
+      : null;
+  }
+
+  if (params.viewerId && params.viewerId === person.id) {
+    return "That is your own access. Ask another administrator to change it.";
+  }
+
+  const survivors = params.workspace.people.filter(
+    (row) => row.id !== person.id && row.status.toLowerCase() === "active",
+  );
+  const stillManaged = survivors.some((row) =>
+    canManageUsers(row, params.workspace.roles, params.enabledModules),
+  );
+  if (!stillManaged) {
+    return "This is the last person who can manage users here. Give somebody else that role first, or nobody could let anyone back in.";
+  }
+  return null;
+}
+
 export const saveRoleSchema = z.object({ id: z.string().optional(), name: z.string().trim().min(1).max(80), description: z.string().max(500), grants: z.array(grantSchema).max(300) });
 export const savePersonAccessSchema = z.object({ roleId: z.string().nullable(), overrides: z.array(overrideSchema).max(300), heads: z.array(z.object({ resource: z.string().refine(v => permissionResources.some(r => r.id === v)), title: z.string().trim().min(1).max(80), canDelegate: z.boolean() })).max(40), reason: z.string().trim().min(3).max(500) });

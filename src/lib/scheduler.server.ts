@@ -10,7 +10,7 @@
 
 import { and, eq, lt, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { churchAuthSessions, churchEvents, churchMembers, notificationJobs, notifications, people, platformAuthSessions } from "@/lib/schema";
+import { churchAuthSessions, churchAuthThrottle, churchEvents, churchMembers, notificationJobs, notifications, people, platformAuthSessions } from "@/lib/schema";
 import { checkHealth, purgeExpiredAuditLogs } from "@/lib/health.server";
 import { runJob, recordJobRun } from "@/lib/job-runs.server";
 import { notify, pushInApp, retryDueNotifications } from "@/lib/notifications.server";
@@ -81,13 +81,22 @@ async function cleanup(): Promise<string> {
     .delete(notificationJobs)
     .where(and(eq(notificationJobs.status, "sent"), lt(notificationJobs.sentAt, ninetyDaysAgo)));
 
+  // Counters for sign-in attempts, password guesses and the request limiter. An
+  // expired window is only ever read again by the same caller, so a row nobody
+  // comes back to would otherwise sit there for good — and the public routes are
+  // keyed by caller address, so there are many of them.
+  const nowSeconds = Math.floor(nowMs / 1000);
+  const spentCounters = await db
+    .delete(churchAuthThrottle)
+    .where(lt(churchAuthThrottle.expiresAt, nowSeconds));
+
   // A month after its own day an event leaves the schedule. Done here as well as
   // on load, so a church that never opens the events page is still kept short.
   // The rows are retired, never deleted: their attendance is evidence.
   const { archiveOldEvents } = await import("@/features/events/events.server");
   const archived = await archiveOldEvents();
 
-  return `${churchSessions.rowsAffected ?? 0} expired church session(s), ${platformSessions.rowsAffected ?? 0} platform session(s), ${oldJobs.rowsAffected ?? 0} old message(s) cleared, ${archived} event(s) archived.`;
+  return `${churchSessions.rowsAffected ?? 0} expired church session(s), ${platformSessions.rowsAffected ?? 0} platform session(s), ${oldJobs.rowsAffected ?? 0} old message(s) cleared, ${spentCounters.rowsAffected ?? 0} spent counter(s) cleared, ${archived} event(s) archived.`;
 }
 
 /** Tell the pastors about services and events in three days. */

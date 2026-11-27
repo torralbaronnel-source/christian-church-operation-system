@@ -1,7 +1,7 @@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { useCookiePreferences, type CookieConsent } from "@/lib/cookie-consent";
+import { useCookiePreferences, type ConsentDecision, type CookieConsent } from "@/lib/cookie-consent";
 
 type RowProps = { title: string; detail: string } & (
   | { control: "always" }
@@ -37,14 +37,14 @@ export function CookiePreferences({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   consent: CookieConsent;
-  onSave: (next: Omit<CookieConsent, "necessary">) => void;
+  onSave: (next: Omit<CookieConsent, "necessary">, decision: ConsentDecision) => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Cookie Preferences</DialogTitle>
-          <DialogDescription>Manage how cookies and local storage are used in your CCOS session.</DialogDescription>
+          <DialogDescription>Manage how cookies and local storage are used on this site.</DialogDescription>
         </DialogHeader>
         <div className="mt-2">
           <ConsentRow
@@ -57,21 +57,57 @@ export function CookiePreferences({
             title="Functional Preferences"
             detail="Remembers your church UI customizations, sidebar display state, and pagination settings between sessions."
             checked={consent.functional}
-            onCheckedChange={(next) => onSave({ functional: next, analytics: consent.analytics })}
+            onCheckedChange={(next) =>
+              onSave(
+                { functional: next, analytics: consent.analytics, marketing: consent.marketing },
+                "custom",
+              )
+            }
           />
           <ConsentRow
             control="toggle"
             title="Anonymous Performance Diagnostics"
             detail="Helps CCOS identify slow load times and UI glitches without collecting personal or church identity details."
             checked={consent.analytics}
-            onCheckedChange={(next) => onSave({ functional: consent.functional, analytics: next })}
+            onCheckedChange={(next) =>
+              onSave(
+                { functional: consent.functional, analytics: next, marketing: consent.marketing },
+                "custom",
+              )
+            }
+          />
+          <ConsentRow
+            control="toggle"
+            title="Advertising and Remarketing"
+            detail="Would let us measure whether our posts bring people to a church page. Nothing is loaded today — saying yes records your permission so we do not have to ask again when we start."
+            checked={consent.marketing}
+            onCheckedChange={(next) =>
+              onSave(
+                { functional: consent.functional, analytics: consent.analytics, marketing: next },
+                "custom",
+              )
+            }
           />
         </div>
         <DialogFooter className="mt-4 gap-2">
-          <Button variant="outline" onClick={() => onSave({ functional: false, analytics: false })}>
+          <Button
+            variant="outline"
+            onClick={() => onSave({ functional: false, analytics: false, marketing: false }, "decline_all")}
+          >
             Reject non-essential
           </Button>
-          <Button onClick={() => onSave({ functional: consent.functional, analytics: consent.analytics })}>
+          <Button
+            onClick={() =>
+              onSave(
+                {
+                  functional: consent.functional,
+                  analytics: consent.analytics,
+                  marketing: consent.marketing,
+                },
+                "custom",
+              )
+            }
+          >
             Save my preferences
           </Button>
         </DialogFooter>

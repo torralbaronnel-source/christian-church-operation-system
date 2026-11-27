@@ -64,8 +64,21 @@ describe("public/robots.txt", () => {
     }
   });
 
-  it("does not point at a sitemap the site does not serve", () => {
-    expect(robots).not.toMatch(/Sitemap:/i);
+  it("points at a sitemap, and only one the site really serves", () => {
+    // A Sitemap line naming a file that does not exist is worse than no line at
+    // all: it tells a crawler the site is broken. This test used to forbid the
+    // line outright, because no sitemap was served. One is served now, so the
+    // rule it was protecting is checked directly — the file must exist, must be
+    // a real urlset, and must list the pages worth finding.
+    const declared = robots.match(/^Sitemap:\s*(\S+)$/m);
+    expect(declared).not.toBeNull();
+    expect(declared![1]).toBe("https://coss.life/sitemap.xml");
+
+    const sitemap = publicFile("sitemap.xml");
+    expect(sitemap).toContain("<urlset");
+    for (const page of ["https://coss.life/", "/platform", "/get-started"]) {
+      expect(sitemap).toContain(page);
+    }
   });
 });
 

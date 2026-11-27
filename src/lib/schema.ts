@@ -1634,6 +1634,44 @@ export const memberConsentRecords = sqliteTable(
 );
 
 /**
+ * A visitor's cookie choice, kept where it can be produced later.
+ *
+ * Deliberately platform-level and not church-scoped: the person answering a
+ * cookie banner on a public page has no church and no account, and attaching
+ * them to a tenant would invent a relationship that does not exist.
+ *
+ * Nothing identifying is stored. `subjectKey` is a random value the visitor's
+ * own browser makes up, so two rows from one browser can be told apart from two
+ * rows from two browsers without learning who either person is. No IP address
+ * and no user agent, because the proof does not need them. `createdAt` is our
+ * clock and is the one that stands up as evidence; `decidedAt` is the browser's
+ * and is kept only so the screen can say when the person believes they chose.
+ */
+export const cookieConsentRecords = sqliteTable(
+  "cookie_consent_records",
+  {
+    id: text("id").primaryKey(),
+    subjectKey: text("subject_key").notNull(),
+    bannerVersion: text("banner_version").notNull(),
+    // accept_all | decline_all | custom — how the decision was made, which
+    // answers a different question from which categories ended up on.
+    decision: text("decision").notNull(),
+    functional: integer("functional", { mode: "boolean" }).notNull().default(false),
+    analytics: integer("analytics", { mode: "boolean" }).notNull().default(false),
+    marketing: integer("marketing", { mode: "boolean" }).notNull().default(false),
+    siteHost: text("site_host"),
+    decidedAt: text("decided_at").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (table) => [
+    uniqueIndex("cookie_consent_subject_idx").on(table.subjectKey, table.bannerVersion, table.decidedAt),
+    index("cookie_consent_created_idx").on(table.createdAt),
+  ],
+);
+
+/**
  * A read of sensitive records, kept for the same reason a ledger is kept.
  *
  * `audit_logs` already records changes; this table records looking, because the

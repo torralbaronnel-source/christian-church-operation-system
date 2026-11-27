@@ -26,6 +26,8 @@ import { platformMembershipApi } from "./platform-membership.server";
 import { prayerApi, publicPrayerApi } from "./prayer.server";
 import { publicEventsApi } from "./public-events.server";
 import { publicPassApi } from "./public-pass.server";
+import { publicConsentApi } from "./public-consent.server";
+import { publicWorkosEventsApi } from "./public-workos-events.server";
 import { platformIdentitiesApi } from "./platform-identities.server";
 import { platformLoginsApi } from "./platform-logins.server";
 import { privacyApi } from "./privacy.server";
@@ -34,6 +36,14 @@ import { docsApi } from "./docs.server";
 import { inboundEmailApi } from "./inbound-email.server";
 import { reportError } from "@/lib/monitoring.server";
 import { corsDecision } from "@/lib/api-cors-directory";
+import {
+  RATE_LIMIT_MESSAGE,
+  RATE_LIMIT_UNAVAILABLE_MESSAGE,
+  rateLimitClientKey,
+  rateLimitRetryAfterSeconds,
+  rateLimitRuleFor,
+} from "@/lib/rate-limit-directory";
+import { takeRateLimit } from "@/lib/rate-limit.server";
 
 // The CCOS API: one modular Hono app that owns all REST endpoints.
 // It runs inside the app (TanStack Start routes hand requests here) and as the
@@ -69,6 +79,31 @@ apiApp.use("*", async (c, next) => {
   await next();
   return undefined;
 });
+// Every request to one of the essential routes is counted against the caller's
+// address before the route runs (rules in `@/lib/rate-limit-directory`).
+//
+// This sits after the CORS middleware on purpose: a refusal has to carry the same
+// CORS headers as an answer, or the browser shows a network error instead of the
+// sentence. A preflight never counts — the middleware above has already answered
+// it. Requests to any other route leave here untouched and pay only a path match.
+apiApp.use("*", async (c, next) => {
+  const request = c.req.raw;
+  const rule = rateLimitRuleFor(request.method, new URL(request.url).pathname);
+  if (!rule) return next();
+  const client = rateLimitClientKey((name) => c.req.header(name));
+  // Nobody to count against: no address header at all. See the note on
+  // `rateLimitClientKey` — a shared bucket here would refuse real people.
+  if (!client) return next();
+  const decision = await takeRateLimit(rule, client);
+  if (decision.allowed) return next();
+  if ("unavailable" in decision) {
+    // Fail closed, and say the real reason. These routes are the ones worth
+    // refusing when the counter cannot be trusted.
+    return c.json({ error: RATE_LIMIT_UNAVAILABLE_MESSAGE }, 503);
+  }
+  c.header("Retry-After", String(rateLimitRetryAfterSeconds(rule)));
+  return c.json({ error: RATE_LIMIT_MESSAGE }, 429);
+});
 apiApp.route("/churches", accessApi);
 apiApp.route("/auth", authApi);
 apiApp.route("/platform-auth", platformAuthApi);
@@ -87,6 +122,14 @@ apiApp.route("/public/churches", publicEventsApi);
 // nothing more. It is here rather than under `/membership` because the person
 // holding the card has no account, and it reveals no contact details.
 apiApp.route("/public/pass", publicPassApi);
+// A visitor's cookie choice. Public by necessity: the person answering a banner
+// on a public page has no account. It stores a random browser key and the
+// choice, never an IP address or a user agent.
+apiApp.route("/public/consent", publicConsentApi);
+// Where the identity provider reports a changed or deleted login. Public because
+// the caller is a machine, proved by its signature rather than a cookie. It may
+// close a door or move an address; it can never open one.
+apiApp.route("/public/workos-events", publicWorkosEventsApi);
 apiApp.route("/membership", membershipApi);
 apiApp.route("/households", householdsApi);
 apiApp.route("/people", peopleApi);

@@ -46,22 +46,42 @@ export async function attemptBlocked(
   return false;
 }
 
-/** Records one attempt against each key. `churchId` lets a tenant purge find it. */
-export async function recordAttempt(keys: string[], churchId: string | null): Promise<void> {
+/**
+ * Records one attempt against each key. `churchId` lets a tenant purge find it.
+ *
+ * `windowSeconds` is the length of the counting window; it defaults to the
+ * credential window so every existing caller behaves exactly as before. The
+ * request limiter (`src/lib/rate-limit.server.ts`) passes its own, because a
+ * card check and a password reset are not the same kind of traffic — and both go
+ * through this one statement instead of a second copy of it.
+ *
+ * Returns the count now held against the key, so a caller can refuse *after* the
+ * increment without a second read.
+ */
+export async function recordAttempt(
+  keys: string[],
+  churchId: string | null,
+  windowSeconds: number = PASSWORD_ATTEMPT_WINDOW_SECONDS,
+): Promise<number> {
   const db = await getDb();
   const now = Math.floor(Date.now() / 1000);
+  let count = 0;
   for (const id of keys) {
-    await db
+    const [row] = await db
       .insert(churchAuthThrottle)
-      .values({ id, churchId, attempts: 1, expiresAt: now + PASSWORD_ATTEMPT_WINDOW_SECONDS })
+      .values({ id, churchId, attempts: 1, expiresAt: now + windowSeconds })
       .onConflictDoUpdate({
         target: churchAuthThrottle.id,
         set: {
+          // A fresh window starts once the old one has run out.
           attempts: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.attempts} + 1 else 1 end`,
-          expiresAt: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.expiresAt} else ${now + PASSWORD_ATTEMPT_WINDOW_SECONDS} end`,
+          expiresAt: sql`case when ${churchAuthThrottle.expiresAt} > ${now} then ${churchAuthThrottle.expiresAt} else ${now + windowSeconds} end`,
         },
-      });
+      })
+      .returning({ attempts: churchAuthThrottle.attempts });
+    count = Math.max(count, row?.attempts ?? 1);
   }
+  return count;
 }
 
 export async function clearAttempts(keys: string[]): Promise<void> {

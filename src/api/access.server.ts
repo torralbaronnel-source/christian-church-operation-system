@@ -11,6 +11,7 @@ import {
 } from "@/features/permissions/permissions.server";
 import {
   createResourceSchema,
+  portalActions,
   savePersonAccessSchema,
   saveRoleSchema,
 } from "@/features/permissions/permissions-directory";
@@ -34,6 +35,13 @@ const provisionMemberSchema = z.object({
 const resetPasswordSchema = z
   .object({ customPassword: z.string().nullish() })
   .catch({ customPassword: null });
+
+// Disable, restore or remove one person's portal access. The action is a closed
+// list, so a typo cannot quietly mean "remove".
+const portalAccessSchema = z.object({
+  action: z.enum(portalActions),
+  reason: z.string().max(300).nullish(),
+});
 
 export const accessApi = new Hono<{
   Variables: { actor: string; platform: boolean; personId: string };
@@ -108,6 +116,22 @@ accessApi.post("/:churchId/access/provision-member", async (c) => {
   return c.json(await provisionMemberAccess(c.req.param("churchId"), parsed.data, c.get("actor")));
 });
 
+accessApi.post("/:churchId/access/people/:personId/portal-access", async (c) => {
+  const parsed = portalAccessSchema.safeParse(await readBody(c));
+  if (!parsed.success)
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Choose what to do" }, 400);
+  const { changePortalAccess } =
+    await import("@/features/access-provisioning/portal-access.server");
+  const result = await changePortalAccess(
+    c.req.param("churchId"),
+    c.req.param("personId"),
+    parsed.data,
+    c.get("actor"),
+    c.get("personId"),
+  );
+  if (!result.ok) return c.json({ error: result.error }, 400);
+  return c.json(result);
+});
 accessApi.post("/:churchId/access/people/:personId/reset-password", async (c) => {
   const parsed = resetPasswordSchema.safeParse((await readBody(c)) ?? {});
   if (!parsed.success)

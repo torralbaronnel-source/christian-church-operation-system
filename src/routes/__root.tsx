@@ -15,6 +15,7 @@ import appCss from "../styles.css?url";
 import { AppShell } from "@/components/AppShell";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { PortalSession } from "@/components/PortalSession";
+import { CookieConsentBanner } from "@/components/legal/CookieConsentBanner";
 import { isPlatformLevelPath } from "@/lib/platform-routes";
 import { currentHostResolution } from "@/lib/host-resolution";
 
@@ -152,6 +153,9 @@ function RootComponent() {
           <Outlet />
         </AppShell></PortalSession>
       )}
+      {/* Every page, signed in or not: the choice is about this browser, not
+          about who is using it. */}
+      <CookieConsentBanner />
     </QueryClientProvider>
   );
 }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, KeyRound, Plus, ShieldCheck, Save, UserRound, UsersRound } from "lucide-react";
+import { Ban, Check, KeyRound, MoreHorizontal, Plus, RotateCcw, ShieldCheck, Save, Trash2, UserRound, UsersRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AccessSkeleton } from "@/components/portal-skeletons";
 import { useLoadingGate } from "@/lib/use-loading-gate";
@@ -49,6 +49,41 @@ import {
 } from "./permissions-directory";
 
 import { ResetPasswordDialog } from "@/features/access-provisioning/ResetPasswordDialog";
+import {
+  PortalAccessDialog,
+  type PortalAccessAction,
+} from "@/features/access-provisioning/PortalAccessDialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+
+/**
+ * How a portal status reads to a treasurer, and its tone.
+ *
+ * `suspended` is the row the sign-in gate actually refuses, so it says
+ * "Disabled" rather than showing a database word. Same emerald/amber pairs the
+ * login repair screen already uses, so the portal speaks one colour language.
+ */
+function portalStatusLabel(status: string): string {
+  const key = status.trim().toLowerCase();
+  if (key === "active") return "Active";
+  if (key === "suspended" || key === "inactive") return "Disabled";
+  if (key === "invited") return "Invited";
+  return status;
+}
+
+function portalStatusTone(status: string): string {
+  const key = status.trim().toLowerCase();
+  if (key === "active") return "border-emerald-200 bg-emerald-50 text-emerald-800";
+  if (key === "suspended" || key === "inactive")
+    return "border-amber-200 bg-amber-50 text-amber-800";
+  return "border-border bg-muted/50 text-muted-foreground";
+}
 
 /** The shared matrix: same columns, same order, same help on both screens. */
 function PermissionMatrix({
@@ -826,6 +861,11 @@ export function AccessWorkspace({
   const [adding, setAdding] = useState(false);
   const [provisioning, setProvisioning] = useState(false);
   const [resetFor, setResetFor] = useState<AccessPerson | null>(null);
+  const [portalChange, setPortalChange] = useState<{
+    person: AccessPerson;
+    action: PortalAccessAction;
+  } | null>(null);
+  const [portalNotice, setPortalNotice] = useState("");
   const [peopleFilter, setPeopleFilter] = useState("");
   // The access records are the screen's own wait, so they are held under the same
   // gate as every other portal screen instead of printing a bare sentence.
@@ -979,6 +1019,22 @@ export function AccessWorkspace({
               </Button>
             )}
           </div>
+          {portalNotice && (
+            <p
+              role="status"
+              className="flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-800"
+            >
+              <Check className="mt-px h-3.5 w-3.5 shrink-0" />
+              <span className="flex-1">{portalNotice}</span>
+              <button
+                type="button"
+                className="shrink-0 text-[10px] underline underline-offset-2"
+                onClick={() => setPortalNotice("")}
+              >
+                Dismiss
+              </button>
+            </p>
+          )}
           {filteredPeople.length ? (
             filteredPeople.map((person) => (
               <div
@@ -1006,8 +1062,10 @@ export function AccessWorkspace({
                           {person.heads.length} appointments
                         </span>
                       )}
-                      <span className="rounded-full border border-border px-1.5 py-0.5 text-[10px] capitalize">
-                        {person.status}
+                      <span
+                        className={`rounded-full border px-1.5 py-0.5 text-[10px] ${portalStatusTone(person.status)}`}
+                      >
+                        {portalStatusLabel(person.status)}
                       </span>
                     </p>
                   </div>
@@ -1021,6 +1079,45 @@ export function AccessWorkspace({
                     <KeyRound className="h-3.5 w-3.5" />
                     Reset password
                   </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`More access actions for ${person.fullName}`}
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52">
+                      <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                        Sign-in access
+                      </DropdownMenuLabel>
+                      {person.status.trim().toLowerCase() === "suspended" ? (
+                        <DropdownMenuItem
+                          onSelect={() => setPortalChange({ person, action: "enable" })}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Restore access
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem
+                          onSelect={() => setPortalChange({ person, action: "disable" })}
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          Disable access
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-destructive focus:text-destructive"
+                        onSelect={() => setPortalChange({ person, action: "remove" })}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove access
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
               </div>
             ))
@@ -1046,6 +1143,27 @@ export function AccessWorkspace({
         open={Boolean(resetFor)}
         onOpenChange={(open) => {
           if (!open) setResetFor(null);
+        }}
+      />
+      <PortalAccessDialog
+        churchId={churchId}
+        person={
+          portalChange
+            ? {
+                id: portalChange.person.id,
+                fullName: portalChange.person.fullName,
+                status: portalChange.person.status,
+              }
+            : null
+        }
+        action={portalChange?.action ?? "disable"}
+        open={Boolean(portalChange)}
+        onOpenChange={(open) => {
+          if (!open) setPortalChange(null);
+        }}
+        onDone={(message) => {
+          setPortalNotice(message);
+          void refresh();
         }}
       />
       <Dialog

@@ -1,4 +1,5 @@
 import apiApp from "../src/api/app";
+import { botRefusal } from "../src/lib/bot-guard.server";
 import { bindBucket, getObject, type ObjectBucket } from "../src/lib/storage.server";
 import { bindQueue } from "../src/lib/queue.server";
 import { runScheduled } from "../src/lib/scheduler.server";
@@ -90,6 +91,14 @@ async function fetchApp(
 export default instrumentWorker({
   async fetch(request: Request, env: Record<string, unknown>, ctx: ExecutionContext) {
     const url = new URL(request.url);
+
+    // Turned away before any route is reached: the tools that are here to guess
+    // passwords, hunt for open doors or copy the site, and a crawler's name used
+    // for something a crawler never does (rules in `src/lib/bot-policy-directory`).
+    // None of the work below is worth doing for a scanner, and this is the only
+    // place that sees a page request and an API request together.
+    const refused = botRefusal(request);
+    if (refused) return refused;
 
     // The bucket is bound to this worker, so uploads and downloads need no key
     // pair and cannot expire. Bindings are fixed for the isolate, so this is a

@@ -47,6 +47,17 @@ export const resetPersonPasswordFn = (input: {
     { method: "POST", body: { customPassword: input.customPassword ?? null } },
   );
 
+export const changePortalAccessFn = (input: {
+  churchId: string;
+  personId: string;
+  action: "disable" | "enable" | "remove";
+  reason?: string | null;
+}) =>
+  apiRequest<{ ok: true; message: string; action: string }>(
+    `/api/churches/${encodeURIComponent(input.churchId)}/access/people/${encodeURIComponent(input.personId)}/portal-access`,
+    { method: "POST", body: { action: input.action, reason: input.reason ?? null } },
+  );
+
 export const changeOwnPasswordFn = (input: {
   currentPassword: string;
   newPassword: string;

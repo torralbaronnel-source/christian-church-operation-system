@@ -36,3 +36,32 @@ Disallow: /branding
 Disallow: /dev
 Disallow: /api/
 Disallow: /*?section=
+# What a permanent pass opens. The address holds the card's own secret, and the
+# page shows whose card it is, so it must never be filed by a search engine.
+Disallow: /q/
+
+# Where the pages worth finding are listed. Good crawlers read this; the ones
+# that ignore it are turned away before they reach a route (see
+# `src/lib/bot-policy-directory.ts`).
+Sitemap: https://coss.life/sitemap.xml
+
+# SEO audit tools. They obey robots.txt, so asking politely is enough, and it
+# costs nothing to keep them off pages they would only re-crawl. They bring no
+# visitors, so there is nothing to lose by it.
+User-agent: AhrefsBot
+Disallow: /
+
+User-agent: SemrushBot
+Disallow: /
+
+User-agent: MJ12bot
+Disallow: /
+
+User-agent: DotBot
+Disallow: /
+
+User-agent: BLEXBot
+Disallow: /
+
+User-agent: DataForSeoBot
+Disallow: /
