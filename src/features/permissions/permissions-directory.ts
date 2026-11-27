@@ -159,5 +159,91 @@ export function resolveAccess(grants: Grant[], overrides: Override[], resource: 
   if (action !== "read" && !resolve("read").allowed) return { allowed: false, source: "Read required" };
   return result;
 }
+/* --------------------------------------------------- access governance views */
+
+/**
+ * Friendly names for the module families the catalogue already encodes in a
+ * resource id (`finance.records` belongs to Finance). Unknown families fall
+ * back to a capitalised first segment, so a church's own permission never
+ * shows up as a raw slug.
+ */
+const moduleGroupLabels: Record<string, string> = {
+  membership: "Membership",
+  finance: "Finance",
+  ministries: "Ministries",
+  prayer: "Prayer",
+  events: "Events",
+};
+
+/** The family a resource id belongs to, e.g. `finance` for `finance.records`. */
+export function resourceGroupId(id: string) {
+  return id.split(".")[0] ?? id;
+}
+
+/** The label shown for that family on the access directory. */
+export function resourceGroupLabel(id: string) {
+  const key = resourceGroupId(id);
+  return moduleGroupLabels[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+/**
+ * Column order for the access matrix: grouped the way an IAM console groups
+ * capabilities — visibility, data changes, then workflow and custody — with the
+ * legacy `write` synonym sitting beside `edit` where it belongs. Same 12
+ * actions, just ordered so a reader can scan one family of powers at a time.
+ */
+export const matrixColumns = permissionActionGroups.flatMap((group) => group.actions);
+
+export type ResourceGroup = { id: string; label: string; resources: AccessResource[] };
+
+/**
+ * Group the catalogue into families for the directory, keeping the order the
+ * catalogue already has so a family never jumps around between renders.
+ */
+export function groupResourcesByModule(resources: AccessResource[]): ResourceGroup[] {
+  const groups: ResourceGroup[] = [];
+  for (const resource of resources) {
+    const id = resourceGroupId(resource.id);
+    const existing = groups.find((group) => group.id === id);
+    if (existing) existing.resources.push(resource);
+    else groups.push({ id, label: resourceGroupLabel(resource.id), resources: [resource] });
+  }
+  return groups;
+}
+
+/**
+ * How much of the catalogue a role actually opens: the share of every module
+ * and action combination it may perform. A grant on a family id counts for its
+ * members, which is how `resolveAccess` already reads it — the meter never
+ * claims more reach than the engine would honour.
+ */
+export function roleCoverage(
+  role: AccessRole,
+  resources: AccessResource[],
+  actions: readonly PermissionAction[] = permissionActions,
+) {
+  if (!resources.length || !actions.length) return { granted: 0, possible: 0, percent: 0 };
+  let granted = 0;
+  for (const resource of resources) {
+    for (const action of actions) {
+      if (resolveAccess(role.grants, [], resource.id, action).allowed) granted += 1;
+    }
+  }
+  const possible = resources.length * actions.length;
+  return { granted, possible, percent: Math.round((granted / possible) * 100) };
+}
+
+/** One-line counts for the header of the access screen. */
+export function accessSummary(workspace: AccessWorkspace) {
+  return {
+    people: workspace.people.length,
+    activePeople: workspace.people.filter((person) => person.status.toLowerCase() === "active")
+      .length,
+    roles: workspace.roles.length,
+    exceptions: workspace.people.reduce((total, person) => total + person.overrides.length, 0),
+    custom: (workspace.resources ?? []).length,
+  };
+}
+
 export const saveRoleSchema = z.object({ id: z.string().optional(), name: z.string().trim().min(1).max(80), description: z.string().max(500), grants: z.array(grantSchema).max(300) });
 export const savePersonAccessSchema = z.object({ roleId: z.string().nullable(), overrides: z.array(overrideSchema).max(300), heads: z.array(z.object({ resource: z.string().refine(v => permissionResources.some(r => r.id === v)), title: z.string().trim().min(1).max(80), canDelegate: z.boolean() })).max(40), reason: z.string().trim().min(3).max(500) });

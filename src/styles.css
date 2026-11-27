@@ -1426,13 +1426,48 @@
   background-color: var(--border);
 }
 
+/* Same arrival as the event board: an 8px rise on first paint, nothing after.
+ * Lists of people and roles read as one block, so the stagger is short. */
+.access-card {
+  animation: access-card-in 240ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@keyframes access-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* A row lifts 2px under a real mouse only, so a phone never gets a stuck card. */
+@media (hover: hover) {
+  .access-card {
+    transition:
+      transform 150ms ease-out,
+      border-color 150ms ease-out,
+      box-shadow 150ms ease-out;
+  }
+
+  .access-card:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+    box-shadow: 0 10px 24px -20px rgba(15, 23, 42, 0.45);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .evt-card,
-  .evt-cover {
+  .evt-cover,
+  .access-card {
     animation: none;
   }
 
-  .evt-card:hover {
+  .evt-card:hover,
+  .access-card:hover {
     transform: none;
   }
 
