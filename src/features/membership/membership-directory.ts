@@ -73,6 +73,15 @@ export type MemberRecord = {
 
   /** NULL when the member serves in no ministry — rendered as a blank dash. */
   ministry: string | null;
+
+  /**
+   * How often this person has been marked present on their own roll, and when
+   * they last were. Filled only by the check-in desk's lookup, so the usher can
+   * see whether someone is a regular or a first-timer without opening anything
+   * else. Undefined everywhere else — a directory row does not pay for it.
+   */
+  attendanceCount?: number | undefined;
+  lastPresentAt?: string | undefined;
   servingTitle?: string | undefined;
 
   pastoralNotes?: string | undefined;

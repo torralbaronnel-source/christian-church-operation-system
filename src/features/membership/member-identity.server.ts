@@ -5,7 +5,7 @@
 // not to a person, so it cannot be the key a QR resolves through. Each person
 // therefore gets a `member_identities` row of their own, and the QR carries a
 // random token whose hash points at that identity.
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import { getActivityDb, getDb } from "@/lib/db.server";
 import {
@@ -199,6 +199,8 @@ export async function listMemberQr(memberId: string): Promise<
 /** A person as the scanning church is allowed to see them: its own roll row. */
 export type ScanMatch = {
   memberId: string;
+  /** The church whose roll this membership belongs to. */
+  churchId: string;
   memberNo: string;
   name: string;
   ministry?: string | undefined;
@@ -243,6 +245,7 @@ async function noteScan(entry: {
 export async function resolveMemberScan(
   raw: string,
   churchId?: string | null,
+  scopeIds?: readonly string[] | undefined,
 ): Promise<ScanResult> {
   const { church } = await resolveTenant(churchId);
   const churchName = church?.name ?? "this church";
@@ -296,11 +299,15 @@ export async function resolveMemberScan(
     });
   }
 
-  // The scanning church's own roll, reached by global identity. This is the
-  // lookup that keeps two churches' identical numbers from colliding.
-  const [roll] = await db
+  // The scanning church's own roll first, then any church the organization's
+  // rule puts in scope. Without this a member of the sister church was refused
+  // at this church's door even though the two are read as one register - and a
+  // person who holds both rolls still answers with the church they are in.
+  const scope = [church.id, ...(scopeIds ?? []).filter((id) => id && id !== church.id)];
+  const rolls = await db
     .select({
       id: churchMembers.id,
+      churchId: churchMembers.churchId,
       memberNo: churchMembers.permanentMemberNo,
       title: churchMembers.title,
       firstName: churchMembers.firstName,
@@ -311,11 +318,11 @@ export async function resolveMemberScan(
     .from(churchMembers)
     .where(
       and(
-        eq(churchMembers.churchId, church.id),
+        inArray(churchMembers.churchId, scope),
         eq(churchMembers.globalPersonId, identity.id),
       ),
-    )
-    .limit(1);
+    );
+  const roll = rolls.find((row) => row.churchId === church.id) ?? rolls[0];
 
   if (!roll) {
     await noteScan({
@@ -339,6 +346,7 @@ export async function resolveMemberScan(
     message: "",
     match: {
       memberId: roll.id,
+      churchId: roll.churchId,
       memberNo: roll.memberNo,
       name: [roll.title, roll.firstName, roll.lastName].filter((p) => p && p.trim()).join(" "),
       ministry: roll.ministry ?? undefined,

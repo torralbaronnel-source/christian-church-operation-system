@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
-import { readScope } from "@/lib/church-scope.server";
+import { ownsRecordOf, readScope } from "@/lib/church-scope.server";
 import type { SharedScope } from "@/features/organization/shared-scope";
 import { getDb } from "@/lib/db.server";
 import { churchEvents, eventCheckins } from "@/lib/schema";
@@ -29,6 +29,7 @@ import { archiveAfterDays,
   type EventRecord,
 } from "./events-directory";
 import { resolveMemberScan } from "@/features/membership/member-identity.server";
+import { findMemberByNo } from "@/features/membership/membership.server";
 import { tokenFromScan } from "@/features/membership/member-identity-directory";
 
 // Server-only database work for the Schedule Event + Attendance modules.
@@ -98,6 +99,8 @@ function toCheckin(row: CheckinRow): CheckinRecord {
   return {
     id: row.id,
     eventId: row.eventId,
+    churchId: row.churchId,
+    memberChurchId: row.memberChurchId ?? undefined,
     memberNo: row.memberNo,
     memberName: row.memberName,
     ministry: row.ministry ?? undefined,
@@ -228,7 +231,14 @@ export async function updateEvent(
     const [before] = await db.select().from(churchEvents).where(eq(churchEvents.id, id)).limit(1);
     if (!before) return { ok: false, error: "That event no longer exists." };
     const church = await resolveChurch(churchId ?? before.churchId);
-    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
+    // The open church must own this record: its own, or its daughter's.
+    if (church && before.churchId !== church.id) {
+      const owns = await ownsRecordOf({
+        viewerChurchId: church.id,
+        recordChurchId: before.churchId,
+      });
+      if (!owns.owns) return { ok: false, error: owns.reason };
+    }
 
     const set: Partial<typeof churchEvents.$inferInsert> = {};
     if (changes.title !== undefined) {
@@ -342,10 +352,14 @@ export async function loadAttendance(
   if (!church) return { checkins: [] };
 
   const db = await getDb();
+  // A sister church's event is part of one shared schedule when the
+  // organization's rule shares it, so the desk opens it exactly like its own.
+  const scope = await readScope(church.id, "events");
+  const scopeIds = scope.churchIds.length > 0 ? scope.churchIds : [church.id];
   const [event] = await db
     .select()
     .from(churchEvents)
-    .where(and(eq(churchEvents.id, eventId), eq(churchEvents.churchId, church.id)))
+    .where(and(eq(churchEvents.id, eventId), inArray(churchEvents.churchId, scopeIds)))
     .limit(1);
   if (!event) return { churchId: church.id, checkins: [] };
 
@@ -373,29 +387,44 @@ export async function markPresent(input: CheckinInput): Promise<EventsResult<Che
     if (!church) return { ok: false, error: "Create a church before taking attendance." };
 
     const db = await getDb();
+    // The event is looked up across the shared schedule, not against the open
+    // church alone: a usher standing in one church may count the sister
+    // church's service when the two are read as one register.
+    const scope = await readScope(church.id, "events");
+    const scopeIds = scope.churchIds.length > 0 ? scope.churchIds : [church.id];
     const [event] = await db
       .select()
       .from(churchEvents)
-      .where(and(eq(churchEvents.id, input.eventId), eq(churchEvents.churchId, church.id)))
+      .where(and(eq(churchEvents.id, input.eventId), inArray(churchEvents.churchId, scopeIds)))
       .limit(1);
     if (!event) return { ok: false, error: "That event no longer exists." };
     if (!checkinOpen(event)) return { ok: false, error: checkinClosedMessage };
+
+    // The check-in belongs to the church that ran the event, even when a sister
+    // church's portal is the one open - so a shared schedule never rewrites
+    // whose service this was. `resolveChurch` re-checks that the two really are
+    // sisters before it hands back the row.
+    const eventChurch = event.churchId === church.id ? church : await resolveChurch(event.churchId);
+    if (!eventChurch) return { ok: false, error: "That event's church no longer exists." };
 
     // A permanent pass carries a random token, not a number. It is resolved
     // inside this church, so the same "CCOS-2026-00001" in another church can
     // never be marked present here by accident, and a membership is never
     // created on the strength of a scan.
     if (tokenFromScan(input.memberRef)) {
-      const scan = await resolveMemberScan(input.memberRef, church.id);
+      const scan = await resolveMemberScan(input.memberRef, eventChurch.id, scopeIds);
       if (scan.kind !== "matched" || !scan.match) return { ok: false, error: scan.message };
       const memberName = input.memberName?.trim() || scan.match.name;
       const memberNo = scan.match.memberNo;
       return recordCheckin({
-        churchId: church.id,
-        churchSlug: church.slug,
+        churchId: eventChurch.id,
+        churchSlug: eventChurch.slug,
         event,
         memberNo,
         memberName,
+        // The roll her pass resolved on. At a shared service this is often the
+        // daughter church, not the church that ran the event.
+        memberChurchId: scan.match.churchId,
         ministry: input.ministry ?? scan.match.ministry,
         method: input.method,
         actorRole: input.actorRole,
@@ -404,15 +433,25 @@ export async function markPresent(input: CheckinInput): Promise<EventsResult<Che
 
     const memberNo = parseMemberScan(input.memberRef) ?? input.memberRef.trim().toUpperCase();
     if (!memberNo) return { ok: false, error: "Scan a member QR or enter a member number." };
-    const memberName = input.memberName?.trim() || memberNo;
+
+    // A typed number carries no church, and a shared register may print the same
+    // one twice. The roll is looked up across the same span the desk shows, so
+    // the check-in is filed against the roll the person is really on - otherwise
+    // a sister church's member was recorded under the church that ran the event,
+    // with her number standing in for her name.
+    const roll = await findMemberByNo(memberNo, church.id);
+    const memberName =
+      input.memberName?.trim() ||
+      (roll ? [roll.title, roll.firstName, roll.lastName].filter(Boolean).join(" ") : memberNo);
 
     return recordCheckin({
-      churchId: church.id,
-      churchSlug: church.slug,
+      churchId: eventChurch.id,
+      churchSlug: eventChurch.slug,
       event,
-      memberNo,
+      memberNo: roll?.permanentMemberNo ?? memberNo,
       memberName,
-      ministry: input.ministry,
+      memberChurchId: roll?.churchId ?? eventChurch.id,
+      ministry: input.ministry ?? roll?.ministry ?? undefined,
       method: input.method,
       actorRole: input.actorRole,
     });
@@ -433,11 +472,14 @@ async function recordCheckin(args: {
   event: EventRow;
   memberNo: string;
   memberName: string;
+  /** The roll the person was found on; defaults to the church that ran the event. */
+  memberChurchId?: string | undefined;
   ministry?: string | undefined;
   method: AttendanceMethod;
   actorRole: string;
 }): Promise<EventsResult<CheckinRecord>> {
   const { churchId, churchSlug, event, memberNo, memberName, actorRole } = args;
+  const memberChurchId = args.memberChurchId ?? churchId;
   const db = await getDb();
 
   const existing = await db
@@ -448,6 +490,7 @@ async function recordCheckin(args: {
         eq(eventCheckins.churchId, churchId),
         eq(eventCheckins.eventId, event.id),
         eq(eventCheckins.memberNo, memberNo),
+        eq(eventCheckins.memberChurchId, memberChurchId),
       ),
     )
     .limit(1);
@@ -483,6 +526,7 @@ async function recordCheckin(args: {
     eventId: event.id,
     memberNo,
     memberName,
+    memberChurchId,
     ministry: args.ministry?.trim() || null,
     method: args.method,
     checkedInAt,
@@ -521,7 +565,14 @@ export async function undoCheckin(
     const [before] = await db.select().from(eventCheckins).where(eq(eventCheckins.id, id)).limit(1);
     if (!before) return { ok: false, error: "That check-in no longer exists." };
     const church = await resolveChurch(churchId ?? before.churchId);
-    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
+    // The open church must own this record: its own, or its daughter's.
+    if (church && before.churchId !== church.id) {
+      const owns = await ownsRecordOf({
+        viewerChurchId: church.id,
+        recordChurchId: before.churchId,
+      });
+      if (!owns.owns) return { ok: false, error: owns.reason };
+    }
 
     await db.delete(eventCheckins).where(eq(eventCheckins.id, id));
     const warning = await audit({
@@ -559,7 +610,14 @@ export async function setCheckinOpen(
     const [before] = await db.select().from(churchEvents).where(eq(churchEvents.id, id)).limit(1);
     if (!before) return { ok: false, error: "That event no longer exists." };
     const church = await resolveChurch(churchId ?? before.churchId);
-    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
+    // The open church must own this record: its own, or its daughter's.
+    if (church && before.churchId !== church.id) {
+      const owns = await ownsRecordOf({
+        viewerChurchId: church.id,
+        recordChurchId: before.churchId,
+      });
+      if (!owns.owns) return { ok: false, error: owns.reason };
+    }
 
     const today = localDateIso();
     if (open && before.eventDate < today) {

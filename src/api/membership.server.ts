@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requirePortalAccess } from "@/lib/auth-session.server";
+import { daughterChurchesOf } from "@/lib/church-scope.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
 import { memberStatuses, inactivityWindowStart } from "@/features/membership/membership-directory";
 import {
@@ -23,6 +24,7 @@ import {
   getMember,
   listMembers,
   listMembersPage,
+  mergeDaughterRoll,
   renumberRoll,
   memberAttendanceRecency,
   nextMemberNo,
@@ -40,6 +42,7 @@ import {
   memberScanInputSchema,
   memberUpdateInputSchema,
   membershipActorInputSchema,
+  membershipMergeInputSchema,
   membershipScopeInputSchema,
 } from "@/schemas/membership.schema";
 
@@ -212,6 +215,23 @@ membershipApi.post("/renumber", async (c) => {
   const data = membershipActorInputSchema.parse((await readBody(c)) || {});
   const access = await requirePortalAccess(data.churchId, "membership", "write");
   return c.json(await renumberRoll(access.churchId, "church-admin"));
+});
+
+membershipApi.post("/merge-roll", async (c) => {
+  const data = membershipMergeInputSchema.parse((await readBody(c)) || {});
+  const access = await requirePortalAccess(data.churchId, "membership", "write");
+  return c.json(
+    await mergeDaughterRoll(
+      { churchId: access.churchId, daughterChurchId: data.daughterChurchId },
+      "church-admin",
+    ),
+  );
+});
+
+membershipApi.post("/daughters", async (c) => {
+  const data = membershipActorInputSchema.parse((await readBody(c)) || {});
+  const access = await requirePortalAccess(data.churchId, "membership", "read");
+  return c.json(await daughterChurchesOf(access.churchId));
 });
 
 membershipApi.post("/attendance-recency", async (c) => {

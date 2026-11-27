@@ -282,6 +282,12 @@ export const eventCheckins = sqliteTable(
       .references(() => churchEvents.id, { onDelete: "cascade" }),
     memberNo: text("member_no").notNull(),
     memberName: text("member_name").notNull(),
+    /**
+     * The roll the person was found on, which is not always the church that ran
+     * the event: a daughter-church member attending the mother church's service
+     * keeps her own roll and her own number. Always written by `recordCheckin`.
+     */
+    memberChurchId: text("member_church_id"),
     ministry: text("ministry"),
     /** qr-scan | manual — how the usher marked the member present */
     method: text("method").notNull().default("manual"),
@@ -290,7 +296,17 @@ export const eventCheckins = sqliteTable(
     ...timestamps,
   },
   (table) => [
-    uniqueIndex("event_checkins_event_member_idx").on(table.eventId, table.memberNo),
+    // One person may be present once per event, but a person is their number
+    // *plus* the roll it belongs to: two churches may each print
+    // "CCOS-2026-00001" and both be at the same shared service. The live index
+    // uses COALESCE(member_church_id, '') so a row written without a roll is
+    // still constrained - see db/changes/20261239-checkin-member-church.sql.
+    uniqueIndex("event_checkins_event_member_church_idx").on(
+      table.eventId,
+      table.memberNo,
+      table.memberChurchId,
+    ),
+    index("event_checkins_member_church_idx").on(table.memberChurchId, table.memberNo),
     index("event_checkins_event_time_idx").on(table.eventId, table.checkedInAt),
   ],
 );

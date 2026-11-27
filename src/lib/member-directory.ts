@@ -25,6 +25,15 @@ export type MemberRecord = {
   waterBaptism?: string;
   membershipClass?: string;
   pastoralNotes?: string;
+  /**
+   * Which church's roll this person was found on, and how often they have been
+   * marked present there. Both are optional because only the check-in desk asks
+   * for them — a demo roll has neither, and a directory row never pays for the
+   * history.
+   */
+  churchId?: string;
+  attendanceCount?: number;
+  lastPresentAt?: string;
 };
 
 export function normalizeMinistry(value: string | null | undefined): string | null {

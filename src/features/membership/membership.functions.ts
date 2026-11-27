@@ -60,6 +60,25 @@ export const renumberRollFn = (input: { data: ChurchRef }) =>
     { method: "POST", body: input.data ?? {} },
   );
 
+/**
+ * Move a daughter church's roll into this church.
+ *
+ * The server re-checks that this church is really the daughter's mother church,
+ * so passing a church id here cannot move a stranger's roll.
+ */
+export const mergeDaughterRollFn = (input: { data: { churchId?: string | undefined; daughterChurchId: string } }) =>
+  apiRequest<MembershipResult<{ moved: number; kept: number; changes: { from: string; to: string }[] }>>(
+    "/api/membership/merge-roll",
+    { method: "POST", body: input.data },
+  );
+
+/** The churches that record this one as their mother church. */
+export const daughterChurchesFn = (input: { data: ChurchRef }) =>
+  apiRequest<{ churchId: string; name: string; slug: string; members: number }[]>(
+    "/api/membership/daughters",
+    { method: "POST", body: input.data ?? {} },
+  );
+
 export const memberAttendanceFn = (input: { data: ChurchRef }) =>
   apiRequest<MembershipResult<AttendanceRecency>>("/api/membership/attendance-recency", {
     method: "POST",

@@ -931,7 +931,7 @@ export function OrganizationSection({ canWrite }: { canWrite: boolean }) {
             <EmptyState
               icon={GitBranch}
               title="No relationship recorded"
-              text="A daughter church keeps its own members, giving and administrators. Nothing here moves records between churches."
+              text="Record a mother church below to name who owns what. Until then each church owns only its own records. Once a mother link exists, the mother church may edit, archive and delete its daughter's records, and may move the daughter's roll onto its own in Church Membership."
             />
           ) : (
             <ul className="divide-y divide-border rounded-md border border-border">

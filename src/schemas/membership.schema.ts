@@ -109,6 +109,18 @@ export type MemberScanPayload = z.infer<typeof memberScanInputSchema>;
 /** The tenant an acting admin manages, with the legacy role field accepted. */
 export const membershipActorInputSchema = churchActorInputSchema;
 
+/**
+ * Moving a daughter church's roll into its mother church.
+ *
+ * `churchId` is the mother church whose portal is open; `daughterChurchId` is
+ * the roll being moved. The server re-checks the stored mother link, so naming a
+ * church here cannot grant ownership of it.
+ */
+export const membershipMergeInputSchema = churchActorInputSchema.extend({
+  daughterChurchId: z.string().trim().min(1, "Choose the daughter church."),
+});
+export type MembershipMergePayload = z.infer<typeof membershipMergeInputSchema>;
+
 export type MemberDraftPayload = z.infer<typeof memberDraftSchema>;
 export type MemberCreatePayload = z.infer<typeof memberCreateInputSchema>;
 export type MemberUpdatePayload = z.infer<typeof memberUpdateInputSchema>;

@@ -733,6 +733,33 @@ function readState(value: PolicyState | string | null | undefined): PolicyState 
 }
 
 /**
+ * One side's state for a policy, when more than one row exists for it.
+ *
+ * Two rows for the same key can be written, because a NULL `church_id` never
+ * matches itself in an upsert, and SQLite returns rows in no promised order - so
+ * "the first one wins" made sharing depend on storage layout. Live data had
+ * exactly that: `member_registry` carried both `inherited` and `customized` for
+ * the organization itself.
+ *
+ * Deny wins, as everywhere else: if any row closes the subject, it is closed;
+ * otherwise the most explicit open state stands.
+ */
+export function policyStateOf(
+  rows: readonly { churchId: string | null; state: string | null }[],
+  churchId: string | null,
+): PolicyState | null {
+  const wanted = (churchId ?? "").trim();
+  const states = rows
+    .filter((row) => (row.churchId ?? "").trim() === wanted)
+    .map((row) => readState(row.state))
+    .filter((state): state is PolicyState => state !== null);
+  if (states.includes("restricted")) return "restricted";
+  if (states.includes("customized")) return "customized";
+  if (states.includes("inherited")) return "inherited";
+  return null;
+}
+
+/**
  * What a unit is actually governed by, given the model and both sides' choices.
  *
  * The one distinction people get wrong is the order of precedence. A stronger

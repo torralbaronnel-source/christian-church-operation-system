@@ -57,7 +57,15 @@ export function fillPercent(
 }
 
 /** Who the roll says should be here, minus who actually arrived. */
-export type RosterEntry = { memberNo: string; name: string; ministry?: string | undefined };
+export type RosterEntry = {
+  memberNo: string;
+  name: string;
+  ministry?: string | undefined;
+  /** The church whose roll this entry belongs to, when the roll spans churches. */
+  churchId?: string | undefined;
+  /** The same church's name, for a row that has to say which one it is. */
+  church?: string | undefined;
+};
 
 /**
  * The people still missing from an event.
@@ -72,15 +80,49 @@ export type RosterEntry = { memberNo: string; name: string; ministry?: string | 
  */
 export function missingFromRoll(
   roll: readonly RosterEntry[],
-  checkins: readonly { memberNo: string }[],
+  checkins: readonly {
+    memberNo: string;
+    churchId?: string | undefined;
+    memberChurchId?: string | undefined;
+  }[],
   limit = 40,
 ): { missing: RosterEntry[]; total: number } {
-  const present = new Set(checkins.map((entry) => entry.memberNo.trim().toUpperCase()));
+  // A shared roll can hold two churches' `CCOS-2026-00001`, so a number alone is
+  // no longer an identity. A roll entry that names its church is matched by both
+  // parts, and the check-in says which roll its person came from - so a sister
+  // church's identical number never counts as this church's person, and a
+  // daughter member present at the mother church's service still leaves the
+  // missing list.
+  const present = new Set<string>();
+  for (const entry of checkins) {
+    const no = entry.memberNo.trim().toUpperCase();
+    if (!no) continue;
+    present.add(no);
+    // The roll the person came from, not the church that ran the event: a
+    // daughter member marked present at the mother church's service is on her
+    // own roll, and matching by the event's church would leave her missing.
+    const church = (entry.memberChurchId ?? entry.churchId ?? "").trim();
+    if (church) present.add(`${church}::${no}`);
+  }
+  // A roll entry that knows its church is matched by both parts only, so it can
+  // never be counted present by another church's identical number. An entry with
+  // no church (a single-church roll) keeps the plain number, as before.
+  const isPresent = (person: RosterEntry): boolean => {
+    const no = person.memberNo.trim().toUpperCase();
+    if (!no) return false;
+    const church = (person.churchId ?? "").trim();
+    return present.has(church ? `${church}::${no}` : no);
+  };
+  const keyOf = (person: RosterEntry): string => {
+    const no = person.memberNo.trim().toUpperCase();
+    const church = (person.churchId ?? "").trim();
+    return church ? `${church}::${no}` : no;
+  };
   const seen = new Set<string>();
   const missing: RosterEntry[] = [];
   for (const person of roll) {
-    const key = person.memberNo.trim().toUpperCase();
-    if (!key || seen.has(key) || present.has(key)) continue;
+    const key = keyOf(person);
+    if (!person.memberNo.trim() || seen.has(key) || isPresent(person)) continue;
     seen.add(key);
     missing.push(person);
     if (missing.length >= limit) break;
@@ -88,11 +130,8 @@ export function missingFromRoll(
   // Past the cap we stop collecting, so the true total is counted separately
   // rather than inferred from the trimmed list.
   if (missing.length >= limit) {
-    const rest = roll.filter((person) => {
-      const key = person.memberNo.trim().toUpperCase();
-      return key && !present.has(key);
-    });
-    const unique = new Set(rest.map((person) => person.memberNo.trim().toUpperCase()));
+    const rest = roll.filter((person) => person.memberNo.trim() && !isPresent(person));
+    const unique = new Set(rest.map((person) => keyOf(person)));
     return { missing, total: unique.size };
   }
   return { missing, total: missing.length };
@@ -116,6 +155,14 @@ export function headcountByMinistry(
 export type CheckinRecord = {
   id: string; // chk_<slug>_<nn>
   eventId: string;
+  /** The church that ran the event. Two churches may use the same member number. */
+  churchId: string;
+  /**
+   * The roll the person was found on. Usually the same church that ran the
+   * event, but at a shared service a daughter-church member keeps her own roll
+   * and her own number — so this, not `churchId`, decides who is present.
+   */
+  memberChurchId?: string | undefined;
   memberNo: string;
   memberName: string;
   ministry?: string | undefined;

@@ -1,0 +1,159 @@
+// Who owns a church's records, and what happens to the numbers when a daughter's
+// roll is merged into its mother church.
+//
+// Two things were missing and they are the reason the organization screen felt
+// like decoration:
+//
+//   - `shared-scope.ts` decided what a list *reads*. Nothing decided what the
+//     mother church may *write*. Every edit, archive and delete still refused
+//     the moment the record's church was not the open one, so the mother church
+//     could see its daughter's members and change none of them.
+//   - a number is unique only inside one church, so two rolls joined into one
+//     would collide. Nothing worked out which numbers adapt.
+//
+// The rule the church asked for, in its own words: the mother church is the
+// owner of everything below it. It may see, edit and archive a daughter's
+// records. A daughter may keep working its own roll, and may read what it is
+// allowed to read, but it does not own its mother's records.
+//
+// Numbers adapt; identity does not. A member number is a label a church prints,
+// so it may change when rolls are joined. The permanent QR hangs on the global
+// person identity, so the card in someone's hand keeps working through any
+// renumber.
+
+import { nextSequenceFrom } from "@/features/membership/membership-directory";
+
+/** Why a church may, or may not, change a record it is looking at. */
+export type Ownership = {
+  owns: boolean;
+  /** `own` — the record belongs to the open church. `mother` — it belongs to a
+   *  daughter church the open one is mother of. `none` — neither. */
+  via: "own" | "mother" | "none";
+  /** One plain sentence a server refusal can return as-is. */
+  reason: string;
+};
+
+/**
+ * Does the open church own this record?
+ *
+ * `recordMotherChurchId` is the id of the church that is mother of the *record's*
+ * church, or null when it is a daughter of nobody. Pass it from the stored
+ * relationship rows rather than from the request.
+ */
+export function recordOwnership(input: {
+  viewerChurchId: string;
+  recordChurchId: string;
+  recordMotherChurchId?: string | null;
+  viewerName?: string;
+}): Ownership {
+  const viewer = input.viewerChurchId?.trim() ?? "";
+  const record = input.recordChurchId?.trim() ?? "";
+  const mother = input.recordMotherChurchId?.trim() ?? "";
+  const name = input.viewerName?.trim() || "This church";
+
+  if (!viewer || !record) {
+    return { owns: false, via: "none", reason: "No church context for this record." };
+  }
+  if (viewer === record) {
+    return { owns: true, via: "own", reason: "This record belongs to this church." };
+  }
+  if (mother && mother === viewer) {
+    return {
+      owns: true,
+      via: "mother",
+      reason: `${name} is the mother church of this record's church.`,
+    };
+  }
+  return {
+    owns: false,
+    via: "none",
+    reason: "That record belongs to another church, and this church is not its mother church.",
+  };
+}
+
+/**
+ * Give every member of a merged roll a number nobody in the mother church holds.
+ *
+ * The mother church keeps every number it already prints — it is the owner, and
+ * its roll is the one being joined *to*. A daughter's member keeps their number
+ * when it is free, and moves to the next free number when it is not, keeping
+ * their own year so an older member still reads as older. Nothing is reused and
+ * nothing is deleted.
+ *
+ * Returns [] when the daughter's numbers are all free, so the caller can skip
+ * the renumbering write entirely.
+ */
+export function mergeNumberPlan(input: {
+  mother: readonly { id: string; permanentMemberNo: string }[];
+  daughter: readonly { id: string; permanentMemberNo: string }[];
+  format?: (sequence: number, year: number) => string;
+}): { id: string; from: string; to: string }[] {
+  const format = input.format ?? defaultFormat;
+  const clean = (value: string) => (value ?? "").trim().toUpperCase();
+
+  // The mother's roll is reserved in full, so no incoming member can be handed a
+  // number another row is still holding.
+  const motherNumbers = new Set<string>();
+  for (const row of input.mother) {
+    const value = clean(row.permanentMemberNo);
+    if (value) motherNumbers.add(value);
+  }
+  const taken = new Set<string>(motherNumbers);
+
+  // A daughter's number that is free in the mother church is reserved before any
+  // move is planned. Without this, a moved member could be handed 00003 and then
+  // push out the member who already prints 00003 — the list order deciding who
+  // keeps their number, which is not a rule anybody could defend.
+  for (const row of input.daughter) {
+    const value = clean(row.permanentMemberNo);
+    if (value && !motherNumbers.has(value)) taken.add(value);
+  }
+
+  let next = nextSequenceFrom([...taken]);
+  const plan: { id: string; from: string; to: string }[] = [];
+
+  for (const row of input.daughter) {
+    const value = clean(row.permanentMemberNo);
+    // A free number is kept as it is: a member who prints 00003 still prints it.
+    if (value && !motherNumbers.has(value)) continue;
+
+    let candidate = format(next, yearOf(row.permanentMemberNo)).toUpperCase();
+    while (taken.has(candidate)) {
+      next += 1;
+      candidate = format(next, yearOf(row.permanentMemberNo)).toUpperCase();
+    }
+    next += 1;
+    taken.add(candidate);
+    plan.push({ id: row.id, from: row.permanentMemberNo, to: candidate });
+  }
+
+  return plan;
+}
+
+/** A grouped sentence for the console, without the screen inventing wording. */
+export function mergeSummary(input: {
+  daughterName: string;
+  motherName: string;
+  members: number;
+  kept: number;
+  moved: number;
+}): string {
+  const daughter = input.daughterName.trim() || "The daughter church";
+  const mother = input.motherName.trim() || "its mother church";
+  const people = input.members === 1 ? "1 member" : `${input.members} members`;
+
+  if (!input.members) return `${daughter} has nobody on its roll to move.`;
+  if (!input.moved) {
+    return `${people} moved into ${mother}; every number was already free there, so none changed.`;
+  }
+  const changes = input.moved === 1 ? "1 number changed" : `${input.moved} numbers changed`;
+  return `${people} moved into ${mother}; ${input.kept} kept their number and ${changes}. Their passes still work.`;
+}
+
+const defaultFormat = (sequence: number, year: number) =>
+  `CCOS-${year}-${String(sequence).padStart(5, "0")}`;
+
+function yearOf(memberNo: string): number {
+  const match = (memberNo ?? "").match(/CCOS-(\d{4})/);
+  return match?.[1] ? Number(match[1]) : 2026;
+}

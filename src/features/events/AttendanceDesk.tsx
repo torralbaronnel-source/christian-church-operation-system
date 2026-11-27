@@ -36,6 +36,7 @@ import {
   type HouseholdRecord,
 } from "@/features/households/households-directory";
 import { useActiveChurch } from "@/lib/active-church";
+import { churchTagFor, type SharedScope } from "@/features/organization/shared-scope";
 import { useAuth } from "@/lib/auth-query";
 import { Empty, Field, Modal, Notice, Panel, Pill } from "./events-ui";
 import { AttendanceHub } from "./AttendanceHub";
@@ -55,6 +56,9 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   // list of arrivals into a register: the people who did not come are the ones
   // a pastor follows up, and the desk only ever showed the arrivals.
   const [roll, setRoll] = useState<RosterEntry[]>([]);
+  // Which churches the roll actually covers, so the register can say so instead
+  // of quietly counting a sister church's members as its own.
+  const [rollScope, setRollScope] = useState<SharedScope | null>(null);
   const [companions, setCompanions] = useState<{ memberNo: string; fullName: string; role: string }[]>([]);
   const [companionPicks, setCompanionPicks] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -155,6 +159,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     if (!churchId) {
       setRoll([]);
       setRollTotal(0);
+      setRollScope(null);
       return;
     }
     // The demo church keeps its roll on this device and has none saved, so it
@@ -171,17 +176,28 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
       return;
     }
     let alive = true;
-    // One event belongs to one church, so its missing roster is that church's
-    // roll alone - never the shared organization scope.
-    listMembersPageFn({ data: { churchId, page: 1, pageSize: 500, view: "active", ownChurchOnly: true } })
+    // The roll follows the same organization rule as the member list and the
+    // schedule, so a centralized network is one register here too. It reads
+    // names, so it follows the member registry's rule rather than attendance's:
+    // a church may not chase people whose names it is not allowed to read.
+    listMembersPageFn({ data: { churchId, page: 1, pageSize: 500, view: "active" } })
       .then((result) => {
         if (!alive || !result.ok) return;
+        const scope = result.data.scope;
+        setRollScope(scope ?? null);
         setRoll(
-          result.data.members.map((row) => ({
-            memberNo: row.permanentMemberNo,
-            name: [row.title, row.firstName, row.lastName].filter(Boolean).join(" "),
-            ...(row.ministry ? { ministry: row.ministry } : {}),
-          })),
+          result.data.members.map((row) => {
+            // Null unless the roll really spans churches, so a single church
+            // never repeats its own name on every row.
+            const church = scope ? (churchTagFor(scope, row.churchId) ?? undefined) : undefined;
+            return {
+              memberNo: row.permanentMemberNo,
+              name: [row.title, row.firstName, row.lastName].filter(Boolean).join(" "),
+              ...(row.ministry ? { ministry: row.ministry } : {}),
+              ...(row.churchId ? { churchId: row.churchId } : {}),
+              ...(church ? { church } : {}),
+            };
+          }),
         );
         setRollTotal(result.data.total);
       })
@@ -460,6 +476,11 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
           status: "Active",
           ...(saved.title ? { title: saved.title } : {}),
           ...(saved.servingTitle ? { servingTitle: saved.servingTitle } : {}),
+          ...(saved.churchId ? { churchId: saved.churchId } : {}),
+          ...(saved.attendanceCount !== undefined
+            ? { attendanceCount: saved.attendanceCount }
+            : {}),
+          ...(saved.lastPresentAt ? { lastPresentAt: saved.lastPresentAt } : {}),
         };
       }
       if (ref && isPresent(ref)) {
@@ -635,7 +656,16 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
             </Button>
           }
         >
-          <MemberSummary member={pending.member} method={pending.method} event={event} />
+          <MemberSummary
+            member={pending.member}
+            method={pending.method}
+            event={event}
+            rollChurch={
+              rollScope && typeof pending.member !== "string" && pending.member.churchId
+                ? (churchTagFor(rollScope, pending.member.churchId) ?? undefined)
+                : undefined
+            }
+          />
           {companions.length > 0 && (
             <div className="mt-3 rounded-md border border-border bg-muted/30 p-2.5">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -781,7 +811,12 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
 
         <Panel
           title="Event register"
-          description={board === "missing" ? `${missing.total} of the roll not yet here.` : `${checkins.length} checked in — newest first.`}
+          description={
+          (board === "missing"
+            ? `${missing.total} of the roll not yet here.`
+            : `${checkins.length} checked in — newest first.`) +
+          (rollScope?.shared ? ` The roll covers ${rollScope.churchNames.join(", ")}.` : "")
+        }
           padded={false}
           actions={
             <div className="flex items-center gap-1 rounded-lg border border-border bg-muted/30 p-1">
@@ -889,6 +924,7 @@ function MissingList({
               <p className="truncate text-xs font-medium">{person.name}</p>
               <p className="truncate text-[10px] text-muted-foreground">
                 {person.memberNo}
+                {person.church ? ` · ${person.church}` : ""}
                 {person.ministry ? ` · ${person.ministry}` : ""}
               </p>
             </div>
@@ -917,10 +953,13 @@ function MemberSummary({
   member,
   method,
   event,
+  rollChurch,
 }: {
   member: MemberRecord | string;
   method: "qr-scan" | "manual";
   event: EventRecord;
+  /** The church whose roll the person was found on, when the register is shared. */
+  rollChurch?: string | undefined;
 }) {
   const isRecord = typeof member !== "string";
   const name = isRecord ? [member.title, member.firstName, member.lastName].filter(Boolean).join(" ") : member;
@@ -928,6 +967,9 @@ function MemberSummary({
   const initials = isRecord
     ? `${member.firstName.charAt(0)}${member.lastName.charAt(0)}`.toUpperCase()
     : memberNo.slice(-2).toUpperCase();
+  // How active this person is, from the lookup that found them. A first-timer
+  // reads differently from a regular, and the usher can tell at a glance.
+  const history = isRecord && member.attendanceCount !== undefined ? member.attendanceCount : undefined;
   return (
     <div className="space-y-3">
       <div className="flex items-start gap-3 rounded-md border border-border bg-muted/30 p-3">
@@ -941,8 +983,16 @@ function MemberSummary({
             {isRecord && member.servingTitle ? ` • ${member.servingTitle}` : ""}
             {isRecord && member.ministry ? ` • ${member.ministry}` : ""}
           </p>
-          <div className="mt-1.5">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <Pill tone="blue">{attendanceMethodLabels[method]}</Pill>
+            {rollChurch && <Pill tone="blue">On {rollChurch}&apos;s roll</Pill>}
+            {history !== undefined && (
+              <Pill tone={history === 0 ? "amber" : "green"}>
+                {history === 0
+                  ? "First service"
+                  : `Present ${history} ${history === 1 ? "time" : "times"} before`}
+              </Pill>
+            )}
           </div>
         </div>
       </div>

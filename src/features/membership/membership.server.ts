@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { readScope } from "@/lib/church-scope.server";
+import { ownsRecordOf, readScope } from "@/lib/church-scope.server";
+import { mergeNumberPlan, mergeSummary } from "@/features/organization/record-ownership";
 import type { SharedScope } from "@/features/organization/shared-scope";
 import { churchMembers, eventCheckins, memberIdentities, memberNumberCounters } from "@/lib/schema";
 import { identityIdForMember } from "@/features/membership/member-identity.server";
@@ -271,6 +272,160 @@ export async function renumberRoll(
     };
   } catch (error) {
     return fail(error, "Could not renumber this roll. Try again.");
+  }
+}
+
+/**
+ * Move a daughter church's roll into its mother church.
+ *
+ * A mother church owns everything below it, so when two churches become one the
+ * daughter's people belong on the mother's roll. The mother keeps every number
+ * it already prints; a daughter's member keeps theirs when it is free and takes
+ * the next free one when it is not. The member row's id never changes, and the
+ * permanent pass hangs on the global identity, so every card in a pocket keeps
+ * working straight through the move.
+ *
+ * Nothing is deleted: the daughter church itself stays, with an empty roll, and
+ * the moves are written to the audit log in one entry.
+ */
+export async function mergeDaughterRoll(
+  input: { churchId?: string | null; daughterChurchId: string },
+  roleSlug = "church-admin",
+): Promise<
+  MembershipResult<{ moved: number; kept: number; changes: { from: string; to: string }[] }>
+> {
+  try {
+    if (!canEditMember(roleSlug)) return { ok: false, error: editDeniedMessage };
+    const church = await resolveChurch(input.churchId);
+    if (!church) return { ok: false, error: "Create a church in the platform portal first." };
+
+    const daughter = await resolveChurch(input.daughterChurchId);
+    if (!daughter) return { ok: false, error: "That church no longer exists." };
+    if (daughter.id === church.id) {
+      return { ok: false, error: "A church cannot be merged into itself." };
+    }
+
+    // The open church must really be the daughter's mother church. Read from the
+    // stored relationship, never from the request.
+    const owns = await ownsRecordOf({
+      viewerChurchId: church.id,
+      recordChurchId: daughter.id,
+      viewerName: church.name,
+    });
+    if (!owns.owns) return { ok: false, error: owns.reason };
+
+    const db = await getDb();
+    const columns = {
+      id: churchMembers.id,
+      permanentMemberNo: churchMembers.permanentMemberNo,
+    };
+    const motherRows = await db
+      .select(columns)
+      .from(churchMembers)
+      .where(eq(churchMembers.churchId, church.id))
+      .orderBy(asc(churchMembers.createdAt));
+    const daughterRows = await db
+      .select(columns)
+      .from(churchMembers)
+      .where(eq(churchMembers.churchId, daughter.id))
+      .orderBy(asc(churchMembers.createdAt));
+
+    if (!daughterRows.length) {
+      return {
+        ok: true,
+        data: { moved: 0, kept: 0, changes: [] },
+        warning: mergeSummary({
+          daughterName: daughter.name,
+          motherName: church.name,
+          members: 0,
+          kept: 0,
+          moved: 0,
+        }),
+      };
+    }
+
+    const plan = mergeNumberPlan({ mother: motherRows, daughter: daughterRows });
+    const nextNumberFor = new Map(plan.map((move) => [move.id, move.to]));
+    const now = new Date().toISOString();
+
+    // Two steps: every changing row is parked first, so a swap can never collide
+    // halfway through the unique index on (church_id, permanent_member_no).
+    for (const [index, move] of plan.entries()) {
+      await db
+        .update(churchMembers)
+        .set({ permanentMemberNo: `TMP-MERGE-${index}`, updatedAt: now })
+        .where(and(eq(churchMembers.id, move.id), eq(churchMembers.churchId, daughter.id)));
+    }
+
+    // Then each row is filed into the mother church with its final number. A row
+    // whose number was already free simply carries it across unchanged.
+    for (const row of daughterRows) {
+      await db
+        .update(churchMembers)
+        .set({
+          churchId: church.id,
+          permanentMemberNo: nextNumberFor.get(row.id) ?? row.permanentMemberNo,
+          updatedAt: now,
+        })
+        .where(and(eq(churchMembers.id, row.id), eq(churchMembers.churchId, daughter.id)));
+    }
+
+    // The mother's counter must clear the highest number now on its roll, or the
+    // next registration would hand out a number a moved member already prints.
+    const onRoll = [
+      ...motherRows.map((row) => row.permanentMemberNo),
+      ...daughterRows.map((row) => nextNumberFor.get(row.id) ?? row.permanentMemberNo),
+    ];
+    const highest = nextSequenceFrom(onRoll) - 1;
+    const [counter] = await db
+      .select({ lastIssued: memberNumberCounters.lastIssued })
+      .from(memberNumberCounters)
+      .where(eq(memberNumberCounters.churchId, church.id))
+      .limit(1);
+    const lastIssued = Math.max(counter?.lastIssued ?? 0, highest);
+    if (counter) {
+      await db
+        .update(memberNumberCounters)
+        .set({ lastIssued, updatedAt: now })
+        .where(eq(memberNumberCounters.churchId, church.id));
+    } else {
+      await db.insert(memberNumberCounters).values({ churchId: church.id, lastIssued, updatedAt: now });
+    }
+
+    const summary = mergeSummary({
+      daughterName: daughter.name,
+      motherName: church.name,
+      members: daughterRows.length,
+      kept: daughterRows.length - plan.length,
+      moved: plan.length,
+    });
+
+    let warning: string | undefined;
+    try {
+      await writeAudit({
+        action: "update",
+        entity: "church_members",
+        entityId: daughter.id,
+        churchId: church.id,
+        summary: `Merged ${daughter.name}'s roll into ${church.name}: ${summary}`,
+        before: Object.fromEntries(plan.map((move) => [move.id, move.from])),
+        after: Object.fromEntries(daughterRows.map((row) => [row.id, nextNumberFor.get(row.id) ?? row.permanentMemberNo])),
+      });
+    } catch {
+      warning = "The roll was moved, but the audit entry could not be written.";
+    }
+
+    return {
+      ok: true,
+      data: {
+        moved: daughterRows.length,
+        kept: daughterRows.length - plan.length,
+        changes: plan.map((move) => ({ from: move.from, to: move.to })),
+      },
+      ...(warning ? { warning } : { warning: summary }),
+    };
+  } catch (error) {
+    return fail(error, "Could not merge that roll. Try again.");
   }
 }
 
@@ -683,7 +838,16 @@ export async function updateMember(
     // A member belongs to one church: the edit must name that church, so an id
     // belonging to another tenant cannot be changed through this desk.
     const church = await resolveChurch(churchId ?? before.churchId);
-    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
+    // The open church must own the record: its own, or one belonging to a
+    // daughter church it is mother of. Anything else names a stranger.
+    if (church && before.churchId !== church.id) {
+      const owns = await ownsRecordOf({
+        viewerChurchId: church.id,
+        recordChurchId: before.churchId,
+        viewerName: church.name,
+      });
+      if (!owns.owns) return { ok: false, error: owns.reason };
+    }
 
     const permitted = await allowedChanges(changes, roleSlug);
     if (Object.keys(permitted).length === 0) {
@@ -818,7 +982,16 @@ export async function archiveMember(
     const [before] = await db.select().from(churchMembers).where(eq(churchMembers.id, id)).limit(1);
     if (!before) return { ok: false, error: "That member no longer exists." };
     const church = await resolveChurch(churchId ?? before.churchId);
-    if (church && before.churchId !== church.id) return { ok: false, error: otherChurchMessage };
+    // The open church must own the record: its own, or one belonging to a
+    // daughter church it is mother of. Anything else names a stranger.
+    if (church && before.churchId !== church.id) {
+      const owns = await ownsRecordOf({
+        viewerChurchId: church.id,
+        recordChurchId: before.churchId,
+        viewerName: church.name,
+      });
+      if (!owns.owns) return { ok: false, error: owns.reason };
+    }
     const record = toRecord(before);
 
     await db.delete(churchMembers).where(eq(churchMembers.id, id));
@@ -853,7 +1026,14 @@ export async function getMember(
     const [row] = await db.select().from(churchMembers).where(eq(churchMembers.id, id)).limit(1);
     if (!row) return { ok: false, error: "That member no longer exists." };
     const church = await resolveChurch(churchId ?? row.churchId);
-    if (church && row.churchId !== church.id) return { ok: false, error: otherChurchMessage };
+    if (church && row.churchId !== church.id) {
+      const owns = await ownsRecordOf({
+        viewerChurchId: church.id,
+        recordChurchId: row.churchId,
+        viewerName: church.name,
+      });
+      if (!owns.owns) return { ok: false, error: owns.reason };
+    }
     const confidential = await authorizeRequest({
       churchId: row.churchId,
       resource: "membership.pastoral-notes",
@@ -934,12 +1114,49 @@ export async function findMemberByNo(
   const church = await resolveChurch(churchId);
   if (!church) return undefined;
   const db = await getDb();
-  const [row] = await db
+  // A shared register can hold two churches' "CCOS-2026-00001", and they are
+  // different people. The signed-in church's own roll answers first, so a
+  // number that exists here is never borrowed from a sister church; only after
+  // that does the organization's rule get a say. Without the second half, a
+  // daughter-church member was found by her permanent pass but reached the desk
+  // with no name, no ministry, and her number printed in place of them.
+  // Same subject as the roll this desk shows, so the two can never disagree.
+  const scope = await readScope(church.id, "membership");
+  const churchIds = scope.churchIds.length > 0 ? scope.churchIds : [church.id];
+  const rows = await db
     .select()
     .from(churchMembers)
-    .where(and(eq(churchMembers.churchId, church.id), eq(churchMembers.permanentMemberNo, memberNo.toUpperCase())))
-    .limit(1);
-  return row ? toRecord(row) : undefined;
+    .where(
+      and(
+        inArray(churchMembers.churchId, churchIds),
+        eq(churchMembers.permanentMemberNo, memberNo.toUpperCase()),
+      ),
+    );
+  const row = rows.find((entry) => entry.churchId === church.id) ?? rows[0];
+  if (!row) return undefined;
+
+  // How active this person is, asked in the same breath as finding them: the
+  // desk is about to confirm them, and an usher should see a regular from a
+  // first-timer without a second screen. Their own roll and their own number,
+  // so a sister church's identical number can never inflate it.
+  const [history] = await db
+    .select({
+      total: sql<number>`count(*)`,
+      lastAt: sql<string | null>`max(${eventCheckins.checkedInAt})`,
+    })
+    .from(eventCheckins)
+    .where(
+      and(
+        eq(eventCheckins.memberNo, row.permanentMemberNo),
+        eq(eventCheckins.memberChurchId, row.churchId),
+      ),
+    );
+
+  return {
+    ...toRecord(row),
+    attendanceCount: Number(history?.total ?? 0),
+    ...(history?.lastAt ? { lastPresentAt: history.lastAt } : {}),
+  };
 }
 
 /**
@@ -962,12 +1179,17 @@ export async function searchMembers(
   if (!needle) return { source: "empty", members: [] };
 
   const db = await getDb();
+  // The same span as the roll the desk shows. A shared register means a usher
+  // may look up a sister church's member by name as well as scan her pass; if
+  // the search stayed on one church, half the roll would be unsearchable.
+  const scope = await readScope(church.id, "membership");
+  const churchIds = scope.churchIds.length > 0 ? scope.churchIds : [church.id];
   const rows = await db
     .select()
     .from(churchMembers)
-    .where(eq(churchMembers.churchId, church.id));
-  // "empty" means this church has nothing saved yet. That answer is final:
-  // no caller may fill it in with anyone else's names.
+    .where(inArray(churchMembers.churchId, churchIds));
+  // "empty" means the whole visible roll has nothing saved yet. That answer is
+  // final: no caller may fill it in with anyone else's names.
   if (!rows.length) return { source: "empty", members: [] };
 
   const members = rows

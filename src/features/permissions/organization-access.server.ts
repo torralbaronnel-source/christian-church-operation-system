@@ -2,7 +2,7 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churches, organizations, organizationalPolicies, people } from "@/lib/schema";
 import { organizationAccess, type OrganizationAccessDecision } from "./organization-access-directory";
-import { isPolicyKey, resolvePolicy, type PolicyKey } from "@/features/organization/organization-directory";
+import { isPolicyKey, policyStateOf, resolvePolicy, type PolicyKey } from "@/features/organization/organization-directory";
 
 /**
  * Does this subject reach across the organization, or stay in its own church?
@@ -62,8 +62,8 @@ export async function organizationReach(input: {
           eq(organizationalPolicies.policyKey, policyKey),
         ),
       );
-    const parent = policyRows.find((row) => row.churchId === null)?.state ?? null;
-    const local = policyRows.find((row) => row.churchId === to)?.state ?? null;
+    const parent = policyStateOf(policyRows, null);
+    const local = policyStateOf(policyRows, to);
     const resolved = resolvePolicy({ governance: mine.governance ?? "centralized", parent, local });
     unitRestricted = resolved.effective === "restricted" && resolved.decidedBy !== "parent";
     parentRestricted = resolved.effective === "restricted" && resolved.decidedBy === "parent";
