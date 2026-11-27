@@ -71,6 +71,7 @@ beforeEach(async () => {
     CREATE TABLE church_auth_throttle ( id TEXT PRIMARY KEY NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL , church_id TEXT);
     CREATE TABLE church_auth_sessions ( id TEXT PRIMARY KEY NOT NULL, church_id TEXT NOT NULL, person_id TEXT NOT NULL, workos_user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, is_platform INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (current_timestamp) );
     CREATE TABLE \`platform_users\` ( \`id\` text PRIMARY KEY NOT NULL, \`workos_user_id\` text, \`email\` text NOT NULL, \`full_name\` text NOT NULL, \`platform_role\` text NOT NULL, \`status\` text DEFAULT 'active' NOT NULL, \`created_at\` text DEFAULT (current_timestamp) NOT NULL, \`updated_at\` text DEFAULT (current_timestamp) NOT NULL );
+    CREATE TABLE church_relationships ( id TEXT PRIMARY KEY NOT NULL, parent_church_id TEXT NOT NULL, child_church_id TEXT NOT NULL, relationship_type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', notes TEXT, created_by TEXT, ended_at TEXT, created_at TEXT NOT NULL DEFAULT (current_timestamp), updated_at TEXT NOT NULL DEFAULT (current_timestamp) );
     INSERT INTO churches(id,slug,name,status,enabled_modules) VALUES ('${CHURCH_A.id}','${CHURCH_A.slug}','${CHURCH_A.name}','active','*');
     INSERT INTO churches(id,slug,name,status,enabled_modules) VALUES ('${CHURCH_B.id}','${CHURCH_B.slug}','${CHURCH_B.name}','active','*');
     INSERT INTO people(id,church_id,full_name,email,status,workos_user_id,title,role_slug)
@@ -255,6 +256,19 @@ describe("the in-portal switcher", () => {
     expect(body.memberships.find((row) => row.churchId === CHURCH_B.id)?.isActive).toBe(false);
   });
 
+  it("carries the facts the menu needs: the mother flag and when each was opened", async () => {
+    // The switcher and the Hub read one builder on the server, so the menu can badge
+    // the mother church and point at the one last opened instead of keeping a second,
+    // drifting copy of the same question.
+    const cookie = await signedIntoA();
+    const response = await call("/api/auth/my-churches", { cookie });
+    const body = (await response.json()) as { memberships: { churchId: string; isMother: boolean; lastOpenedAt: string | null }[] };
+    expect(body.memberships.every((row) => typeof row.isMother === "boolean")).toBe(true);
+    expect(body.memberships.every((row) => row.lastOpenedAt === null || typeof row.lastOpenedAt === "string")).toBe(true);
+    // Signing in here made this the church last opened, which is what Continue says.
+    expect(body.memberships.find((row) => row.churchId === CHURCH_A.id)?.lastOpenedAt).toBeTruthy();
+  });
+
   it("answers a pass for the other church rather than a session for it", async () => {
     const cookie = await signedIntoA();
     const response = await call("/api/auth/switch-church", { cookie, body: { targetChurchId: CHURCH_B.id } });
@@ -281,5 +295,111 @@ describe("the in-portal switcher", () => {
     expect(list.status).toBe(401);
     const switchIt = await call("/api/auth/switch-church", { body: { targetChurchId: CHURCH_B.id } });
     expect(switchIt.status).toBe(401);
+  });
+});
+
+describe("signing in at the wrong church's door", () => {
+  // Phase 4 of `docs/church-hub.md`. A correct password typed on a sister church's
+  // address used to be answered with the sentence reserved for a wrong password,
+  // and the Church Hub — the one screen that could have helped — could not be
+  // reached from there at all. The password is proved before any of this runs, so
+  // the answer is now the seats it opens.
+  //
+  // The refusal must not soften: no seat anywhere keeps the identical sentence and
+  // status, because a door that answers differently for a real address and a
+  // made-up one tells strangers which addresses are real.
+
+  it("answers with the seat the login really holds instead of calling the password invalid", async () => {
+    // His only seat is at Grace; he is standing on Yes Team's address.
+    await client.execute(`delete from people where id = '${PERSON_A}'`);
+    const response = await call("/api/auth/login", { host: "yesteam.coss.life", body: { email: EMAIL, password: "Faith-8392-Praise!" } });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { status?: string; ticket?: string; churches?: { churchId: string }[] };
+    expect(body.status).toBe("requires_selection");
+    expect(body.ticket).toBeTruthy();
+    expect(body.churches?.map((row) => row.churchId)).toEqual([CHURCH_B.id]);
+    // Still no session here: a cookie belongs to one church and to one host, and
+    // this host is not the church that holds him.
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("carries every seat to the Hub when the address belongs to none of them", async () => {
+    await client.execute("INSERT INTO churches (id, slug, name, status, enabled_modules) VALUES ('cch_third_09','third','Third Church','active','*')");
+    const response = await call("/api/auth/login", { host: "third.coss.life", body: { email: EMAIL, password: "Faith-8392-Praise!" } });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { status?: string; churches?: { churchId: string }[] };
+    expect(body.status).toBe("requires_selection");
+    expect(body.churches?.map((row) => row.churchId).sort()).toEqual([CHURCH_A.id, CHURCH_B.id].sort());
+  });
+
+  it("keeps the identical refusal for a login with no seat anywhere", async () => {
+    await client.execute("delete from people");
+    const response = await call("/api/auth/login", { host: "yesteam.coss.life", body: { email: EMAIL, password: "Faith-8392-Praise!" } });
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ error: "Invalid email, password, or church access." });
+  });
+
+  it("never offers a suspended seat", async () => {
+    // His own seat is suspended and he holds nothing elsewhere, so the wrong door
+    // says exactly what it said before: nothing.
+    await client.execute(`update people set status = 'suspended' where id = '${PERSON_A}'`);
+    await client.execute(`delete from people where id = '${PERSON_B}'`);
+    const response = await call("/api/auth/login", { host: "yesteam.coss.life", body: { email: EMAIL, password: "Faith-8392-Praise!" } });
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ error: "Invalid email, password, or church access." });
+  });
+
+  it("still refuses a wrong password at the wrong door", async () => {
+    vi.mocked(authenticatePassword).mockResolvedValue({ ok: false } as never);
+    const response = await call("/api/auth/login", { host: "yesteam.coss.life", body: { email: EMAIL, password: "wrong-password" } });
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ error: "Invalid email, password, or church access." });
+  });
+
+  it("finishes the journey on the church's own address", async () => {
+    // The fix must not merely move the wall: the seat it offers has to be a seat he
+    // can actually open, with the session written on that church's own host.
+    await client.execute(`delete from people where id = '${PERSON_A}'`);
+    const started = await call("/api/auth/login", { host: "yesteam.coss.life", body: { email: EMAIL, password: "Faith-8392-Praise!" } });
+    const { ticket } = (await started.json()) as { ticket: string };
+    const chosen = await call("/api/auth/select-church", { body: { ticket, churchId: CHURCH_B.id } });
+    const { redirectUrl } = (await chosen.json()) as { redirectUrl: string };
+    expect(redirectUrl).toContain(CHURCH_B.slug);
+    const response = await call("/api/auth/switch-redeem", { host: "grace.coss.life", body: { code: passFrom(redirectUrl) } });
+    expect(response.status).toBe(200);
+    const row = await client.execute("select church_id, person_id from church_auth_sessions");
+    expect(row.rows[0]?.["church_id"]).toBe(CHURCH_B.id);
+    expect(row.rows[0]?.["person_id"]).toBe(PERSON_B);
+  });
+
+  it("hands the Hub the same seats from the ticket that door issued", async () => {
+    // The two halves have to agree: the ticket handed back at the wrong door is the
+    // same one the Hub spends, and the mother badge still comes from the stored
+    // link rather than from anything this flow passes along. He holds both seats,
+    // and Grace is recorded as Yes Team's mother, so Grace is badged and listed
+    // first — the badge marks a church that is somebody's mother here, not one that
+    // merely has a mother.
+    await client.execute("INSERT INTO churches (id, slug, name, status, enabled_modules) VALUES ('cch_third_09','third','Third Church','active','*')");
+    await client.execute(`INSERT INTO church_relationships (id, parent_church_id, child_church_id, relationship_type, status) VALUES ('rel_1','${CHURCH_B.id}','${CHURCH_A.id}','mother-daughter','active')`);
+    const started = await call("/api/auth/login", { host: "third.coss.life", body: { email: EMAIL, password: "Faith-8392-Praise!" } });
+    const { ticket } = (await started.json()) as { ticket: string };
+    const response = await call("/api/auth/hub-seats", { body: { ticket } });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { churches: { churchId: string; isMother: boolean }[] };
+    expect(body.churches.map((seat) => seat.churchId)).toEqual([CHURCH_B.id, CHURCH_A.id]);
+    expect(body.churches[0]?.isMother).toBe(true);
+    expect(body.churches[1]?.isMother).toBe(false);
+  });
+
+  it("still lets a platform owner through any church address", async () => {
+    // The owner's authority is above every tenant, so she is deliberately exempt
+    // from a church's own door and must never be caught by the wrong-door path.
+    await client.execute("INSERT INTO platform_users (id, workos_user_id, email, full_name, platform_role, status) VALUES ('pu_owner','user_owner','owner@coss.life','Platform Owner','owner','active')");
+    vi.mocked(authenticatePassword).mockResolvedValue({ ok: true, data: { user: { id: "user_owner", email: "owner@coss.life", email_verified: true } } } as never);
+    const response = await call("/api/auth/login", { host: "yesteam.coss.life", body: { email: "owner@coss.life", password: "Owner-8392-Praise!" } });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { ok?: boolean; status?: string };
+    expect(body.ok).toBe(true);
+    expect(body.status).toBeUndefined();
   });
 });

@@ -12,8 +12,6 @@ import {
   listMembersFn,
   listMembersPageFn,
   memberAttendanceFn,
-  mergeDaughterRollFn,
-  daughterChurchesFn,
   nextMemberNoFn,
   renumberRollFn,
   updateMemberFn,
@@ -110,10 +108,6 @@ export function MembershipWorkspace({ role }: { role: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  // Loaded only when someone asks: a church that is nobody's mother should not
-  // pay a read for the question on every visit.
-  const [daughters, setDaughters] = useState<{ churchId: string; name: string; members: number }[]>([]);
-  const [mergeTarget, setMergeTarget] = useState("");
   const [query, setQuery] = useState<string>(search.q ?? "");
   const [ministry, setMinistry] = useState<string>(search.ministry ?? "all");
   // The page the directory is showing. Held in the URL with the search text,
@@ -376,36 +370,6 @@ export function MembershipWorkspace({ role }: { role: string }) {
     await load(role, churchId, { page, query, ministry, view: activeTab, household: householdFilter });
   };
 
-  // A mother church owns everything below it, so joining two churches means
-  // moving the daughter's people onto this roll. The list is loaded on demand:
-  // most churches are nobody's mother, and paying a read for that on every visit
-  // would be a read spent on nothing.
-  const lookForDaughters = async () => {
-    setBusy(true);
-    setError(undefined);
-    const rows = await daughterChurchesFn({ data: { churchId } });
-    setBusy(false);
-    setDaughters(rows);
-    setMergeTarget(rows[0]?.churchId ?? "");
-    if (!rows.length) setNotice("No church records this one as its mother church.");
-  };
-
-  const mergeDaughter = async () => {
-    if (!mergeTarget) return;
-    setBusy(true);
-    setError(undefined);
-    const result = await mergeDaughterRollFn({ data: { churchId, daughterChurchId: mergeTarget } });
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    setNotice(result.warning ?? `Moved ${result.data.moved} members onto this roll.`);
-    setDaughters([]);
-    setMergeTarget("");
-    await load(role, churchId, { page, query, ministry, view: activeTab, household: householdFilter });
-  };
-
   const submitCreate = async (draft: MemberDraft) => {
     setBusy(true);
     setError(undefined);
@@ -489,13 +453,6 @@ export function MembershipWorkspace({ role }: { role: string }) {
           {notice}
         </Notice>
       )}
-      {sharedScope?.shared && (
-        <Notice tone="blue">
-          <strong>{sharedScope.label}.</strong> {" "}
-          This roll reads {sharedScope.churchNames.join(", ")} together, because their organization
-          shares its member register. Every new member is still filed in this church’s own record.
-        </Notice>
-      )}
       {duplicateNumbers > 0 && (
         <Notice tone="amber">
           {duplicateNumbers === 1
@@ -514,64 +471,6 @@ export function MembershipWorkspace({ role }: { role: string }) {
             {busy ? "Renumbering…" : "Renumber the roll"}
           </Button>
         </Notice>
-      )}
-      {canEdit && (
-        <section className="rounded-lg border border-border bg-card p-3">
-          <p className="text-[11px] font-medium">Daughter churches</p>
-          <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted-foreground">
-            This church owns everything below it. Moving a daughter&rsquo;s roll here files her
-            people on this roll: she keeps every number she already prints, and a member whose
-            number is already used here takes the next free one. Passes keep working.
-          </p>
-          {daughters.length === 0 ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="mt-2 h-7 text-[11px]"
-              disabled={busy}
-              onClick={() => void lookForDaughters()}
-            >
-              {busy ? "Checking…" : "Check for daughter churches"}
-            </Button>
-          ) : (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <select
-                value={mergeTarget}
-                onChange={(event) => setMergeTarget(event.target.value)}
-                className="h-7 rounded-md border border-border bg-background px-2 text-[11px]"
-              >
-                {daughters.map((daughter) => (
-                  <option key={daughter.churchId} value={daughter.churchId}>
-                    {daughter.name}
-                  </option>
-                ))}
-              </select>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-[11px]"
-                disabled={busy || !mergeTarget}
-                onClick={() => void mergeDaughter()}
-              >
-                {busy ? "Moving…" : "Move her roll here"}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 text-[11px]"
-                disabled={busy}
-                onClick={() => {
-                  setDaughters([]);
-                  setMergeTarget("");
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-          )}
-        </section>
       )}
       {error && (
         <Notice onDismiss={() => setError(undefined)}>

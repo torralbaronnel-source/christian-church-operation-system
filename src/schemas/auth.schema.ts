@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   loginSchema,
   selectChurchSchema,
+  hubSeatsSchema,
   switchChurchSchema,
   redeemHandoffSchema,
   sessionClaimsSchema,
@@ -15,7 +16,7 @@ import {
 // exact problem it exists to prevent. The path reset payloads, which were spelled
 // inside `auth.server.ts`, moved here for real.
 
-export { loginSchema, selectChurchSchema, switchChurchSchema, redeemHandoffSchema };
+export { loginSchema, selectChurchSchema, hubSeatsSchema, switchChurchSchema, redeemHandoffSchema };
 export { sessionClaimsSchema };
 
 /**

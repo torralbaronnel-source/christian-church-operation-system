@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 import { apiUrl } from "./api-base";
-import type { AuthState, ChurchBrand, Membership } from "./auth-directory";
+import type { AuthState, ChurchBrand, HubSeat } from "./auth-directory";
 import { parsePortalAuthState } from "./auth-directory";
 
 // The session token the server hands back on sign-in. It is kept in
@@ -94,13 +94,58 @@ export const churchBrandQuery = (slug: string) => queryOptions({ queryKey: ["chu
  * Read from the rolls by the session's own email, so the list is exactly what the
  * server would let this person open — the menu cannot offer a church that
  * `/switch-church` would then refuse.
+ *
+ * It answers with the same seats the Church Hub uses, already in the Hub's order:
+ * a mother church first, then by name. One builder on the server
+ * (`hubSeatsFor`) means the lobby and the mid-session menu can never disagree
+ * about which church is the mother, or about the order they appear in.
  */
 export const myChurchesQuery = queryOptions({
   queryKey: ["my-churches"],
-  queryFn: () => authRequest<{ activeChurchId: string; memberships: Membership[] }>("my-churches"),
+  queryFn: () => authRequest<{ activeChurchId: string; memberships: HubSeat[] }>("my-churches"),
   staleTime: 60_000,
   retry: false,
 });
+
+/**
+ * The Church Hub's ticket.
+ *
+ * Kept in sessionStorage, not in the address bar: the ticket is proof that this
+ * person signed in a moment ago, and a URL is copied, pasted and kept in history.
+ * It expires on the server after five minutes whatever this code does.
+ */
+const HUB_TICKET_KEY = "ccos_hub_ticket";
+
+export function setHubTicket(ticket: string) {
+  if (typeof window !== "undefined") window.sessionStorage.setItem(HUB_TICKET_KEY, ticket);
+}
+
+export function getHubTicket(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.sessionStorage.getItem(HUB_TICKET_KEY);
+}
+
+export function clearHubTicket() {
+  if (typeof window !== "undefined") window.sessionStorage.removeItem(HUB_TICKET_KEY);
+}
+
+/** One church card on the Hub: the seat type lives beside the rule that orders it. */
+export type { HubSeat };
+
+/**
+ * The seats a sign-in ticket opens, for the Church Hub.
+ *
+ * The ticket is deliberately not part of the query key: it is a short-lived
+ * credential, and a cache key is written to disk by some setups. One Hub visit
+ * holds one ticket, so a single key is enough.
+ */
+export const hubSeatsQuery = (ticket: string) =>
+  queryOptions({
+    queryKey: ["hub-seats"],
+    queryFn: () => authRequest<{ churches: HubSeat[] }>("hub-seats", { method: "POST", body: JSON.stringify({ ticket }) }),
+    staleTime: 60_000,
+    retry: false,
+  });
 
 /** The church whose own address this is, or null on the platform's own host. */
 export const domainChurchQuery = queryOptions({

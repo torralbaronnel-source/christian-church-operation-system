@@ -4,6 +4,9 @@ import { z } from "zod";
 // that identity may enter — the address bar no longer has to name one first.
 export const loginSchema = z.object({ churchId: z.string().trim().min(1).max(120).optional(), email: z.string().trim().email().max(254).transform(v => v.toLowerCase()), password: z.string().min(1).max(1024) });
 export const selectChurchSchema = z.object({ ticket: z.string().trim().min(1).max(4096), churchId: z.string().trim().min(1).max(120) });
+// The Church Hub lists the seats a sign-in ticket opens. It carries the ticket and
+// nothing else: the church to open is still named later, on `/select-church`.
+export const hubSeatsSchema = z.object({ ticket: z.string().trim().min(1).max(4096) });
 export const switchChurchSchema = z.object({ targetChurchId: z.string().trim().min(1).max(120) });
 export const redeemHandoffSchema = z.object({ code: z.string().trim().min(1).max(4096) });
 // A selection ticket only proves "this person really signed in" for the few minutes
@@ -100,6 +103,59 @@ export type SessionPerson = { id: string; churchId: string; workosUserId: string
 export type ChurchTerminology = { communityTerm: string; leaderTerm: string; financeTerm: string; ministryTerm: string; memberTerm: string; attendanceTerm: string };
 /** One church an identity may enter, as the picker and the switcher show it. */
 export type Membership = { churchId: string; name: string; slug: string; roleTitle: string; roleSlug: string; logoUrl: string | null; domain: string | null; isActive: boolean };
+
+/**
+ * The order a Church Hub lists its seats in.
+ *
+ * A mother church first, then by name. The rule is here, not in the screen, so
+ * the order can be pinned by a test without rendering a page — and so a reload
+ * can never reshuffle the cards under someone's finger.
+ */
+export function orderHubSeats<T extends { name: string; isMother: boolean }>(seats: T[]): T[] {
+  return [...seats].sort((a, b) => Number(b.isMother) - Number(a.isMother) || a.name.localeCompare(b.name));
+}
+/** One card on the Church Hub: a seat, plus the two facts read for the screen. */
+export type HubSeat = Membership & { isMother: boolean; lastOpenedAt: string | null };
+
+/**
+ * "Opened yesterday" — when this login last opened a church, or "" if never.
+ *
+ * The column is SQLite's `current_timestamp`: `YYYY-MM-DD HH:MM:SS` in UTC, so the
+ * space becomes the ISO separator and the trailing Z says which clock it was. An
+ * unreadable stamp reads as nothing rather than as a wrong date, because a church
+ * announcing "Opened 1970 days ago" is worse than announcing nothing.
+ */
+export function openedLine(stamp: string | null): string {
+  if (!stamp) return "";
+  const at = Date.parse(stamp.includes("T") ? stamp : `${stamp.replace(" ", "T")}Z`);
+  if (Number.isNaN(at)) return "";
+  const days = Math.floor((Date.now() - at) / 86_400_000);
+  if (days <= 0) return "Opened today";
+  if (days === 1) return "Opened yesterday";
+  if (days < 30) return `Opened ${days} days ago`;
+  const months = Math.floor(days / 30);
+  return months === 1 ? "Opened last month" : `Opened ${months} months ago`;
+}
+
+/**
+ * The seat this login was in most recently — where "Continue where you were" points.
+ *
+ * `excludeChurchId` is the church already open: continuing into the portal you are
+ * standing in would do nothing, so it never qualifies. The answer is null when no
+ * seat carries a stamp, which is the honest answer for a login that has never
+ * opened one — the screen then simply offers no Continue.
+ */
+export function continueSeatId(seats: HubSeat[], excludeChurchId?: string | null): string | null {
+  let best: { churchId: string; at: number } | null = null;
+  for (const seat of seats) {
+    if (excludeChurchId && seat.churchId === excludeChurchId) continue;
+    if (!seat.lastOpenedAt) continue;
+    const at = Date.parse(seat.lastOpenedAt.includes("T") ? seat.lastOpenedAt : `${seat.lastOpenedAt.replace(" ", "T")}Z`);
+    if (Number.isNaN(at)) continue;
+    if (!best || at > best.at) best = { churchId: seat.churchId, at };
+  }
+  return best?.churchId ?? null;
+}
 export type AuthState = { authenticated: false; developer?: boolean } | { authenticated: true; user: { id: string; churchId: string; email: string; name: string; title: string | null; role: string | null; roleSlug: string; platformRole?: PlatformTier | null; church: ChurchBrand; terminology: ChurchTerminology; permissions: Record<string, Record<string, boolean>> } };
 
 const portalAuthSchema = z.discriminatedUnion("authenticated", [

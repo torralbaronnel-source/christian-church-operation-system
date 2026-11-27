@@ -1,7 +1,8 @@
-import { and, eq, ne, or } from "drizzle-orm";
+import { eq, ne, or } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churches, churchMembers, memberMilestones, memberTransfers } from "@/lib/schema";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
+import { ownsRecordOf } from "@/lib/church-scope.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
 import {
   acceptanceRuleError,
@@ -149,15 +150,43 @@ export async function requestTransfer(
     const church = await actingChurch(churchId);
     const message = validateTransferDraft(draft);
     if (message) return { ok: false, error: message };
-    if (draft.toChurchId === church.id) return { ok: false, error: "A member cannot transfer to their own church." };
-
     const db = await getDb();
+    // The member may stand on this church's own roll, or on a daughter church's
+    // roll this church owns through the stored mother link. A church named in the
+    // request never widens that: the link is read from the database.
     const [member] = await db
       .select()
       .from(churchMembers)
-      .where(and(eq(churchMembers.churchId, church.id), eq(churchMembers.id, draft.memberId)))
+      .where(eq(churchMembers.id, draft.memberId))
       .limit(1);
-    if (!member) return { ok: false, error: "That member is not in this church." };
+    if (!member) return { ok: false, error: "That member is no longer on the platform." };
+    if (member.churchId !== church.id) {
+      const owns = await ownsRecordOf({
+        viewerChurchId: church.id,
+        recordChurchId: member.churchId,
+        viewerName: church.name,
+      });
+      if (!owns.owns) {
+        // Name the roll she stands on: "not in this church" is what left the
+        // office guessing which church actually holds her.
+        const [home] = await db
+          .select({ name: churches.name })
+          .from(churches)
+          .where(eq(churches.id, member.churchId))
+          .limit(1);
+        const who = [member.firstName, member.lastName].filter(Boolean).join(" ") || "That member";
+        return {
+          ok: false,
+          error: `${who} stands on ${home?.name ?? "another church"}'s roll, and ${church.name} is not that church's mother church.`,
+        };
+      }
+    }
+    if (draft.toChurchId === member.churchId) {
+      return { ok: false, error: "That person already belongs to that church." };
+    }
+    // The request belongs to the church the member stands on, so that church
+    // holds it and only that church can clear her.
+    const sending = member.churchId === church.id ? church : await actingChurch(member.churchId);
     const [target] = await db.select().from(churches).where(eq(churches.id, draft.toChurchId)).limit(1);
     if (!target) return { ok: false, error: "That church is not on this platform." };
 
@@ -171,10 +200,10 @@ export async function requestTransfer(
     }
 
     const existing = await db.select({ id: memberTransfers.id }).from(memberTransfers);
-    const id = formatTransferId(church.slug, existing.length + 1);
+    const id = formatTransferId(sending.slug, existing.length + 1);
     await db.insert(memberTransfers).values({
       id,
-      churchId: church.id,
+      churchId: sending.id,
       toChurchId: target.id,
       memberId: draft.memberId,
       reason: draft.reason?.trim() || null,

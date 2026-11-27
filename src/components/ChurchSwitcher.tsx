@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, Check, ChevronDown, LoaderCircle } from "lucide-react";
 import { authRequest, myChurchesQuery } from "@/lib/auth-query";
+import { continueSeatId, openedLine } from "@/lib/auth-directory";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -23,6 +24,10 @@ export function ChurchSwitcher({ activeChurchId }: { activeChurchId: string }) {
   const [error, setError] = useState("");
   const memberships = data?.memberships ?? [];
   if (memberships.length < 2) return null;
+  // "Continue where you were" points at the church this login opened most
+  // recently — never at the one already open, which would go nowhere. The rule
+  // lives in `auth-directory` so the Hub's card and this menu cannot disagree.
+  const continueId = continueSeatId(memberships, activeChurchId);
 
   async function switchTo(churchId: string) {
     setError("");
@@ -75,8 +80,13 @@ export function ChurchSwitcher({ activeChurchId }: { activeChurchId: string }) {
                   : <span className="text-[9px] font-semibold">{row.name.slice(0, 1).toUpperCase()}</span>}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium text-foreground">{row.name}</span>
+                <span className="flex items-center gap-1">
+                  <span className="truncate font-medium text-foreground">{row.name}</span>
+                  {row.isMother && <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1 py-px text-[9px] font-medium text-primary">Mother</span>}
+                  {row.churchId === continueId && <span className="shrink-0 rounded-full border border-border bg-muted px-1 py-px text-[9px] font-medium text-muted-foreground">Continue</span>}
+                </span>
                 <span className="block truncate text-[10px] text-muted-foreground">{row.roleTitle}</span>
+                {row.lastOpenedAt && <span className="block truncate text-[10px] text-muted-foreground/80">{openedLine(row.lastOpenedAt)}</span>}
               </span>
               {busy === row.churchId
                 ? <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" />
@@ -86,6 +96,7 @@ export function ChurchSwitcher({ activeChurchId }: { activeChurchId: string }) {
             </button>
           ))}
           {error && <p role="alert" className="px-2 py-1 text-[10px] text-destructive">{error}</p>}
+          <p className="mt-0.5 border-t border-border px-2 pb-0.5 pt-1 text-[10px] leading-snug text-muted-foreground">Switching never asks for your password again.</p>
         </div>
       )}
     </div>

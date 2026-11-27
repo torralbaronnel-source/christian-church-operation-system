@@ -649,3 +649,29 @@ export function formatDate(iso?: string | null): string {
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" });
 }
+
+/**
+ * Drop the folded copies of a person from the rows in view.
+ *
+ * Joining two records leaves the loser's roll row in place: archived, still
+ * pointing at the same person as the survivor, kept so nothing about the record
+ * is thrown away. It is not a second person. While that human is live on a roll
+ * already in view, the archived copy must not be listed beside them — which is
+ * exactly what made one member read as two.
+ *
+ * Only a copy is dropped. An archived record whose person is live nowhere in
+ * view is a real archive and stays, so the office keeps its history.
+ */
+export function dropFoldedTombstones<
+  T extends { id: string; status: string; globalPersonId?: string | null },
+>(rows: T[]): T[] {
+  const live = new Set(
+    rows
+      .filter((row) => row.status !== "archived" && row.globalPersonId)
+      .map((row) => row.globalPersonId as string),
+  );
+  return rows.filter(
+    (row) =>
+      !(row.status === "archived" && row.globalPersonId && live.has(row.globalPersonId)),
+  );
+}

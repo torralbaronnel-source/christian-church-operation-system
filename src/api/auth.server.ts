@@ -5,10 +5,10 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churchAuthSessions, churchAuthThrottle, churches, people, platformUsers } from "@/lib/schema";
-import { loginSchema, selectChurchSchema, switchChurchSchema, redeemHandoffSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, parseTerminology, sameOrigin, sameSiteRequest, type AuthState, type ChurchBrand, type ChurchTerminology } from "@/lib/auth-directory";
+import { loginSchema, selectChurchSchema, hubSeatsSchema, switchChurchSchema, redeemHandoffSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, parseTerminology, sameOrigin, sameSiteRequest, type AuthState, type ChurchBrand, type ChurchTerminology } from "@/lib/auth-directory";
 import { churchClosedMessage, type ChurchStatus } from "@/lib/church-directory";
 import { authenticatePassword, updateWorkosUserProfile } from "@/lib/workos.server";
-import { issueChurchSession, issuePersonSession, issueSelectionTicket, issueSwitchHandoff, membershipsFor, platformProfile, platformRoleLabels, platformRoles, readSelectionTicket, readSwitchHandoff, resolveIdentity, sessionCookieName, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
+import { hubSeatsFor, issueChurchSession, issuePersonSession, issueSelectionTicket, issueSwitchHandoff, membershipsFor, platformProfile, platformRoleLabels, platformRoles, readSelectionTicket, readSwitchHandoff, resolveIdentity, sessionCookieName, sessionTokenFrom, verifyChurchSession } from "@/lib/auth-session.server";
 import { platformDomain } from "@/lib/platform-domain";
 import { personPermissionSnapshot } from "@/features/permissions/permissions.server";
 import { platformOwnerMatrix } from "@/features/permissions/permissions-directory";
@@ -49,6 +49,9 @@ authApi.onError((error, c) => {
   return c.json({ error: "Sign-in is temporarily unavailable. Please try again." }, 503);
 });
 const generic = "Invalid email, password, or church access.";
+// Shown on the Church Hub when a login used to hold a seat and no longer does. It
+// names no church on purpose: what the person once had is not ours to reveal.
+const noSeatMessage = "This login no longer has a seat in any church. Ask your church admin to restore access.";
 
 /** The church a request's own address names, or null on the platform's own host. */
 async function churchIdForHost(host: ReturnType<typeof extractHost>) {
@@ -217,7 +220,28 @@ authApi.post("/login", async c => {
   const [operator] = person
     ? []
     : await db.select().from(platformUsers).where(and(eq(platformUsers.email, email), eq(platformUsers.status, "active"), eq(platformUsers.platformRole, "owner")));
-  if (!person && !operator) return c.json({ error: generic }, 401);
+  // Check 3: a right password at the wrong door.
+  //
+  // A shared admin who signs in on her sister church's address used to be told her
+  // password was invalid — the one screen that could have helped her, the Church
+  // Hub, was unreachable from there. The password is already proved above, so
+  // answer with the seats it opens instead of a wall. This is the bug phase 4 of
+  // `docs/church-hub.md` exists to fix.
+  //
+  // What must NOT change: a login with no seat anywhere still gets the identical
+  // sentence, byte for byte, with the same status. That is the case the tests pin,
+  // because a door that answers differently for a real address and a made-up one
+  // hands out which addresses are real.
+  if (!person && !operator) {
+    const seats = await membershipsFor(user.id, email);
+    if (seats.length === 0) return c.json({ error: generic }, 401);
+    // Same ticket as the platform host issues, and the same clearing of the
+    // attempt counter: the password was right, so nothing about it was a failure.
+    const ticket = await issueSelectionTicket(user.id, email);
+    await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, throttleId));
+    await db.delete(churchAuthThrottle).where(eq(churchAuthThrottle.id, ipId));
+    return c.json({ status: "requires_selection", ticket, churches: seats });
+  }
   // A link that drifted to an older identity for the same address used to refuse a
   // correct password for good. The row adopts the identity that really signed in.
   if (person && person.workosUserId && person.workosUserId !== user.id) {
@@ -269,11 +293,33 @@ authApi.get("/my-churches", async c => {
   const session = await verifyChurchSession(sessionTokenFrom(c.req.raw));
   if (!session) return c.json({ error: "Sign in required." }, 401);
   if (session.isPlatform) return c.json({ activeChurchId: session.church.id, memberships: [] });
-  const memberships = await membershipsFor(session.claims.sub, session.person.email);
+  const seats = await hubSeatsFor(session.claims.sub, session.person.email);
   return c.json({
     activeChurchId: session.church.id,
-    memberships: memberships.map(row => ({ ...row, isActive: row.churchId === session.church.id })),
+    memberships: seats.map(row => ({ ...row, isActive: row.churchId === session.church.id })),
   });
+});
+
+/**
+ * POST /api/auth/hub-seats — the list a Church Hub puts on screen.
+ *
+ * The sign-in answer carries its own copy of this list, but that copy dies on a
+ * refresh. The ticket is what survives, so this spends it on the same list.
+ *
+ * It issues no session, sets no cookie and writes no audit row: choosing still
+ * goes through `/select-church`, which re-reads the roll before any session is
+ * made. The one write is the identity adoption `membershipsFor` already does on
+ * sign-in, so a row that never held a link catches up here instead of later.
+ */
+authApi.post("/hub-seats", async c => {
+  if (!sameOrigin(c.req.raw)) return c.json({ error: "Request blocked." }, 403);
+  const parsed = hubSeatsSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "That sign-in expired. Enter your email and password again." }, 401);
+  const ticket = await readSelectionTicket(parsed.data.ticket);
+  if (!ticket) return c.json({ error: "That sign-in expired. Enter your email and password again." }, 401);
+  const seats = await hubSeatsFor(ticket.workosUserId, ticket.email);
+  if (seats.length === 0) return c.json({ error: noSeatMessage }, 403);
+  return c.json({ churches: seats });
 });
 
 /**

@@ -1,9 +1,9 @@
 import { SignJWT, jwtVerify } from "jose";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { getCookie, getRequest } from "@tanstack/react-start/server";
 import { getDb } from "./db.server";
-import { churchAuthSessions, churches, people, platformUsers } from "./schema";
-import { SESSION_SECONDS, SELECTION_TICKET_SECONDS, SWITCH_HANDOFF_SECONDS, sessionClaimsSchema, sameOrigin, tenantMatches, type Membership, type PlatformTier, type SessionPerson } from "./auth-directory";
+import { churchAuthSessions, churchRelationships, churches, people, platformUsers } from "./schema";
+import { SESSION_SECONDS, SELECTION_TICKET_SECONDS, SWITCH_HANDOFF_SECONDS, orderHubSeats, sessionClaimsSchema, sameOrigin, tenantMatches, type HubSeat, type Membership, type PlatformTier, type SessionPerson } from "./auth-directory";
 import { platformDomain } from "./platform-domain";
 import { devCookieName, getDevStaff } from "./dev-access.server";
 import { effectivePersonAccess } from "@/features/permissions/permissions.server";
@@ -101,6 +101,39 @@ export async function membershipsFor(workosUserId: string, email: string): Promi
     domain: churchDomain(row.slug, row.customDomain),
     isActive: false,
   }));
+}
+
+/**
+ * The Church Hub's list: every seat this identity opens, the mother first, and
+ * when each was last opened.
+ *
+ * One read, so the Hub screen and the API cannot disagree about what a login may
+ * enter. Two facts are added here and nowhere else:
+ *
+ * - **The mother church** comes from `church_relationships`, never from a
+ *   request, so no browser can promote a church by naming it.
+ * - **Last opened** comes from the session table, not the audit trail: audit rows
+ *   are pruned after 15 days, which would blank the line for an occasional user.
+ */
+export async function hubSeatsFor(workosUserId: string, email: string): Promise<HubSeat[]> {
+  const memberships = await membershipsFor(workosUserId, email);
+  if (memberships.length === 0) return [];
+  const db = await getDb();
+  const seatIds = memberships.map(row => row.churchId);
+  const links = await db
+    .select({ parentChurchId: churchRelationships.parentChurchId })
+    .from(churchRelationships)
+    .where(and(inArray(churchRelationships.childChurchId, seatIds), eq(churchRelationships.relationshipType, "mother-daughter"), eq(churchRelationships.status, "active")));
+  const motherIds = new Set(links.map(link => link.parentChurchId));
+  const seen = await db
+    .select({ churchId: churchAuthSessions.churchId, lastOpenedAt: sql<string>`max(${churchAuthSessions.createdAt})` })
+    .from(churchAuthSessions)
+    .where(and(eq(churchAuthSessions.workosUserId, workosUserId), inArray(churchAuthSessions.churchId, seatIds)))
+    .groupBy(churchAuthSessions.churchId);
+  const lastOpened = new Map(seen.map(row => [row.churchId, row.lastOpenedAt]));
+  return orderHubSeats(
+    memberships.map(row => ({ ...row, isMother: motherIds.has(row.churchId), lastOpenedAt: lastOpened.get(row.churchId) ?? null })),
+  );
 }
 
 /** "senior-pastor" reads as "Senior Pastor" when no title was typed. */

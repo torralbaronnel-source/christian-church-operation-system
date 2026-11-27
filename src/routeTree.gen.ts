@@ -18,6 +18,7 @@ import { Route as DevRouteImport } from './routes/dev'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as FinanceRouteImport } from './routes/finance'
 import { Route as GetStartedRouteImport } from './routes/get-started'
+import { Route as HubRouteImport } from './routes/hub'
 import { Route as LandingPageRouteImport } from './routes/landing-page'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MembersRouteImport } from './routes/members'
@@ -76,6 +77,11 @@ const FinanceRoute = FinanceRouteImport.update({
 const GetStartedRoute = GetStartedRouteImport.update({
   id: '/get-started',
   path: '/get-started',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HubRoute = HubRouteImport.update({
+  id: '/hub',
+  path: '/hub',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LandingPageRoute = LandingPageRouteImport.update({
@@ -159,6 +165,7 @@ export interface FileRoutesByFullPath {
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
   '/get-started': typeof GetStartedRoute
+  '/hub': typeof HubRoute
   '/landing-page': typeof LandingPageRoute
   '/login': typeof LoginRoute
   '/members': typeof MembersRoute
@@ -184,6 +191,7 @@ export interface FileRoutesByTo {
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
   '/get-started': typeof GetStartedRoute
+  '/hub': typeof HubRoute
   '/landing-page': typeof LandingPageRoute
   '/login': typeof LoginRoute
   '/members': typeof MembersRoute
@@ -210,6 +218,7 @@ export interface FileRoutesById {
   '/events': typeof EventsRoute
   '/finance': typeof FinanceRoute
   '/get-started': typeof GetStartedRoute
+  '/hub': typeof HubRoute
   '/landing-page': typeof LandingPageRoute
   '/login': typeof LoginRoute
   '/members': typeof MembersRoute
@@ -237,6 +246,7 @@ export interface FileRouteTypes {
     | '/events'
     | '/finance'
     | '/get-started'
+    | '/hub'
     | '/landing-page'
     | '/login'
     | '/members'
@@ -262,6 +272,7 @@ export interface FileRouteTypes {
     | '/events'
     | '/finance'
     | '/get-started'
+    | '/hub'
     | '/landing-page'
     | '/login'
     | '/members'
@@ -287,6 +298,7 @@ export interface FileRouteTypes {
     | '/events'
     | '/finance'
     | '/get-started'
+    | '/hub'
     | '/landing-page'
     | '/login'
     | '/members'
@@ -313,6 +325,7 @@ export interface RootRouteChildren {
   EventsRoute: typeof EventsRoute
   FinanceRoute: typeof FinanceRoute
   GetStartedRoute: typeof GetStartedRoute
+  HubRoute: typeof HubRoute
   LandingPageRoute: typeof LandingPageRoute
   LoginRoute: typeof LoginRoute
   MembersRoute: typeof MembersRoute
@@ -392,6 +405,13 @@ declare module '@tanstack/react-router' {
       path: '/get-started'
       fullPath: '/get-started'
       preLoaderRoute: typeof GetStartedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hub': {
+      id: '/hub'
+      path: '/hub'
+      fullPath: '/hub'
+      preLoaderRoute: typeof HubRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/landing-page': {
@@ -505,6 +525,7 @@ const rootRouteChildren: RootRouteChildren = {
   EventsRoute: EventsRoute,
   FinanceRoute: FinanceRoute,
   GetStartedRoute: GetStartedRoute,
+  HubRoute: HubRoute,
   LandingPageRoute: LandingPageRoute,
   LoginRoute: LoginRoute,
   MembersRoute: MembersRoute,

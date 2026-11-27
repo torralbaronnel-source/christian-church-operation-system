@@ -1541,3 +1541,48 @@
   }
 }
 
+/* ── Church Hub ─────────────────────────────────────────────────────────────
+ * A lobby, not a landing page: one short rise per card, a lift for a real mouse
+ * only, and nothing at all when the visitor asked for reduced motion. */
+.hub-card {
+  animation: hub-card-in 140ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+@keyframes hub-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* The lift needs a pointer that can hover: on a touch screen it would stick. */
+@media (hover: hover) and (pointer: fine) {
+  .hub-card {
+    transition: transform 140ms ease-out, border-color 140ms ease-out;
+  }
+
+  .hub-card:hover {
+    transform: translateY(-2px);
+  }
+}
+
+.hub-card:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-card {
+    animation: none;
+    transition: none;
+  }
+
+  .hub-card:hover,
+  .hub-card:active {
+    transform: none;
+  }
+}
+

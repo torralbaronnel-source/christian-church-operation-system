@@ -20,6 +20,7 @@ import {
   canViewPastoralNotes,
   clampPage,
   directoryDeniedMessage,
+  dropFoldedTombstones,
   editDeniedMessage,
   firstDraftError,
   formatMemberId,
@@ -112,6 +113,32 @@ async function sharedAddressWarning(
     return `${person} on this church's roll already uses ${mail}. If this is the same person, join the two records in Global Registry instead of keeping both.`;
   }
   return `${mail} is already on ${twin.churchName}'s roll (${person}). If this is the same person, join the two records in Global Registry instead of keeping one here as well.`;
+}
+
+/**
+ * The SQL half of `dropFoldedTombstones`: keeps a folded copy off the roll.
+ *
+ * Written as a condition rather than a filter after the fact, because the roll is
+ * paged and counted in SQL: dropping a row after the LIMIT would leave a short
+ * page and a tile that disagrees with the list it describes.
+ *
+ * The twin is looked for inside the churches already in view, so a real archive
+ * at a church with no shared register is never hidden from that church.
+ */
+export function foldedTombstoneExclusion(scopeIds: string[]): SQL {
+  const scope = sql.join(
+    scopeIds.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  return sql`not (${churchMembers.status} = 'archived'
+    and ${churchMembers.globalPersonId} is not null
+    and exists (
+      select 1 from church_members folded_live
+       where folded_live.global_person_id = ${churchMembers.globalPersonId}
+         and folded_live.id <> ${churchMembers.id}
+         and folded_live.status <> 'archived'
+         and folded_live.church_id in (${scope})
+    ))`;
 }
 
 function toRecord(row: MemberRow): MemberRecord {
@@ -367,6 +394,25 @@ export async function mergeDaughterRoll(
     if (!owns.owns) return { ok: false, error: owns.reason };
 
     const db = await getDb();
+
+    // A church that is still active keeps its own roll. Its people belong to it,
+    // and rewriting their rows puts the mother church's name on every one of their
+    // records — and leaves them unable to be sent anywhere, because a transfer is
+    // started by the church they stand on. Only a dissolved church hands its roll
+    // over; for everyone else, people move through Member transfers, where both
+    // churches agree.
+    const [daughterState] = await db
+      .select({ status: churches.status })
+      .from(churches)
+      .where(eq(churches.id, daughter.id))
+      .limit(1);
+    if ((daughterState?.status ?? "active") === "active") {
+      return {
+        ok: false,
+        error: `${daughter.name} is still an active church, so its people stay on its own roll. Move a member with Member transfers instead — both churches agree there.`,
+      };
+    }
+
     const columns = {
       id: churchMembers.id,
       permanentMemberNo: churchMembers.permanentMemberNo,
@@ -600,7 +646,11 @@ export async function listMembersPage(
       : scope.churchIds.length > 0
         ? scope.churchIds
         : [church.id];
-    const where: SQL[] = [inArray(churchMembers.churchId, scopeIds)];
+    const where: SQL[] = [
+      inArray(churchMembers.churchId, scopeIds),
+      // A folded copy is not a second person standing on this roll.
+      foldedTombstoneExclusion(scopeIds),
+    ];
 
     // Search runs over the whole roll, not the open page: a name typed here
     // finds its person wherever they sit in the count.
@@ -643,7 +693,7 @@ export async function listMembersPage(
         baptized: sql<number>`sum(case when nullif(trim(coalesce(${churchMembers.waterBaptismDate}, '')), '') is not null then 1 else 0 end)`,
       })
       .from(churchMembers)
-      .where(inArray(churchMembers.churchId, scopeIds));
+      .where(and(inArray(churchMembers.churchId, scopeIds), foldedTombstoneExclusion(scopeIds)));
     const total = Number(counted[0]?.total ?? 0);
     const counts: MemberCounts = {
       total,
@@ -665,7 +715,7 @@ export async function listMembersPage(
     const ministryRows = await db
       .select({ ministry: churchMembers.ministry })
       .from(churchMembers)
-      .where(inArray(churchMembers.churchId, scopeIds));
+      .where(and(inArray(churchMembers.churchId, scopeIds), foldedTombstoneExclusion(scopeIds)));
     // Two rolls joined into one can leave two members printing the same number.
     // Counting them here is what lets the screen say so and offer the fix.
     const duplicated = await db
@@ -1247,15 +1297,17 @@ export async function findMemberByNo(
   // Same subject as the roll this desk shows, so the two can never disagree.
   const scope = await readScope(church.id, "membership");
   const churchIds = scope.churchIds.length > 0 ? scope.churchIds : [church.id];
-  const rows = await db
-    .select()
-    .from(churchMembers)
-    .where(
-      and(
-        inArray(churchMembers.churchId, churchIds),
-        eq(churchMembers.permanentMemberNo, memberNo.toUpperCase()),
+  const rows = dropFoldedTombstones(
+    await db
+      .select()
+      .from(churchMembers)
+      .where(
+        and(
+          inArray(churchMembers.churchId, churchIds),
+          eq(churchMembers.permanentMemberNo, memberNo.toUpperCase()),
+        ),
       ),
-    );
+  );
   const row = rows.find((entry) => entry.churchId === church.id) ?? rows[0];
   if (!row) return undefined;
 
@@ -1308,10 +1360,9 @@ export async function searchMembers(
   // the search stayed on one church, half the roll would be unsearchable.
   const scope = await readScope(church.id, "membership");
   const churchIds = scope.churchIds.length > 0 ? scope.churchIds : [church.id];
-  const rows = await db
-    .select()
-    .from(churchMembers)
-    .where(inArray(churchMembers.churchId, churchIds));
+  const rows = dropFoldedTombstones(
+    await db.select().from(churchMembers).where(inArray(churchMembers.churchId, churchIds)),
+  );
   // "empty" means the whole visible roll has nothing saved yet. That answer is
   // final: no caller may fill it in with anyone else's names.
   if (!rows.length) return { source: "empty", members: [] };
