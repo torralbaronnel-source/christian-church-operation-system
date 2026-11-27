@@ -18,6 +18,8 @@ import {
   type MemberPageResult,
 } from "./membership.functions";
 import { useActiveChurch } from "@/lib/active-church";
+import type { SharedScope } from "@/features/organization/shared-scope";
+import { churchTagFor } from "@/features/organization/shared-scope";
 import { demoBadge, demoChurch, isDemoChurch } from "@/lib/demo-church";
 import { demoArchiveMember, demoCreateMember, demoHouseholds, demoLastCheckins, demoMemberRecords, demoNextMemberNo, demoUpdateMember } from "./demo-membership";
 import { isModuleActive } from "@/lib/auth-directory";
@@ -126,6 +128,13 @@ export function MembershipWorkspace({ role }: { role: string }) {
   // How many numbers two members share. Non-zero only after two rolls were
   // joined, and the button beside the notice settles it.
   const [duplicateNumbers, setDuplicateNumbers] = useState(0);
+  // Which churches this roll spans. A centralized organization reads its units as
+  // one register, and the screen has to say so — otherwise two people holding the
+  // same number look like a mistake instead of two members.
+  const [sharedScope, setSharedScope] = useState<SharedScope | undefined>(undefined);
+  // The church a row came from, printed only when the roll spans more than one.
+  // A single-church list stays quiet: repeating one name down the column is noise.
+  const churchTag = (rowChurchId: string | undefined) => churchTagFor(sharedScope ?? { churchIds: [], churchNames: [], shared: false, label: "", reason: "" }, rowChurchId);
   // The household filter lives in the URL, so a shared link and the back button
   // both bring the same list back. "all" means no family filter.
   const householdFilter = search.household ?? "all";
@@ -221,6 +230,7 @@ export function MembershipWorkspace({ role }: { role: string }) {
         setCounts(result.data.counts);
         setServerMinistries(result.data.ministries);
         setDuplicateNumbers(result.data.duplicates);
+        setSharedScope(result.data.scope);
         setTotalMembers(result.data.total);
         setTotalPages(Math.max(1, Math.ceil(result.data.total / result.data.pageSize)));
         setError(undefined);
@@ -234,6 +244,7 @@ export function MembershipWorkspace({ role }: { role: string }) {
         setCounts({ total: 0, active: 0, newConverts: 0, baptized: 0 });
         setTotalMembers(0);
         setTotalPages(1);
+        setSharedScope(undefined);
         setError(result.error);
       }
       if (church) setChurchName(church);
@@ -442,6 +453,13 @@ export function MembershipWorkspace({ role }: { role: string }) {
           {notice}
         </Notice>
       )}
+      {sharedScope?.shared && (
+        <Notice tone="blue">
+          <strong>{sharedScope.label}.</strong> {" "}
+          This roll reads {sharedScope.churchNames.join(", ")} together, because their organization
+          shares its member register. Every new member is still filed in this church’s own record.
+        </Notice>
+      )}
       {duplicateNumbers > 0 && (
         <Notice tone="amber">
           {duplicateNumbers === 1
@@ -627,6 +645,11 @@ export function MembershipWorkspace({ role }: { role: string }) {
                     >
                       <td className="whitespace-nowrap px-2.5 py-2">
                         <MemberNoBadge value={member.permanentMemberNo} onCopy={() => void copyNumber(member.permanentMemberNo)} />
+                        {churchTag(member.churchId) && (
+                          <span className="mt-1 block text-[10px] text-muted-foreground">
+                            {churchTag(member.churchId)}
+                          </span>
+                        )}
                       </td>
                       <td className="px-2.5 py-2">
                         <button

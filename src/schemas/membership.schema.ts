@@ -74,6 +74,8 @@ export const memberPageInputSchema = churchActorInputSchema.extend({
   ministry: z.string().trim().optional(),
   view: z.enum(lifecycleTabs).optional(),
   household: z.string().trim().optional(),
+  // One event's missing roster asks for its own church's roll only.
+  ownChurchOnly: z.boolean().optional(),
 });
 
 export type MemberPagePayload = z.infer<typeof memberPageInputSchema>;

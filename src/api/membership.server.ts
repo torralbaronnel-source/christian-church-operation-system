@@ -188,6 +188,7 @@ membershipApi.post("/page", async (c) => {
     inactiveBefore: view === "inactive_attendance" ? inactivityWindowStart() : undefined,
     householdId: data.household && data.household !== "none" ? data.household : undefined,
     noHousehold: data.household === "none",
+    ownChurchOnly: data.ownChurchOnly,
   });
   if (!result.ok) return c.json(result);
   const redacted = {

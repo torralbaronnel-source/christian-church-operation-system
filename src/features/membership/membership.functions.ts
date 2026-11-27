@@ -1,6 +1,7 @@
 import { apiRequest } from "@/lib/api-client";
 import type { MemberChange, MemberDraft, MemberRecord } from "./membership-directory";
 import type { MembershipResult, AttendanceRecency } from "./membership.server";
+import type { SharedScope } from "@/features/organization/shared-scope";
 
 // Client-callable membership functions.
 //
@@ -33,6 +34,8 @@ export type MemberPageResult = {
   counts: { total: number; active: number; newConverts: number; baptized: number };
   ministries: string[];
   duplicates: number;
+  /** Which churches this page spans; one church unless its organization shares. */
+  scope?: SharedScope;
 };
 
 export const listMembersPageFn = (input: {
@@ -43,6 +46,7 @@ export const listMembersPageFn = (input: {
     ministry?: string;
     view?: string;
     household?: string;
+    ownChurchOnly?: boolean;
   };
 }) =>
   apiRequest<MembershipResult<MemberPageResult>>("/api/membership/page", {

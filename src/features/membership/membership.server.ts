@@ -1,5 +1,7 @@
 import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
+import { readScope } from "@/lib/church-scope.server";
+import type { SharedScope } from "@/features/organization/shared-scope";
 import { churchMembers, eventCheckins, memberIdentities, memberNumberCounters } from "@/lib/schema";
 import { identityIdForMember } from "@/features/membership/member-identity.server";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
@@ -284,6 +286,14 @@ export type MemberPage = {
   ministries: string[];
   /** How many member numbers are shared by more than one row on this roll. */
   duplicates: number;
+  /**
+   * Which churches this page actually spans.
+   *
+   * A centralized organization reads its units as one register, so a screen has
+   * to say whose rows are on it — otherwise two people holding the same number in
+   * two churches look like a duplicate instead of two members.
+   */
+  scope: SharedScope;
 };
 
 export type MemberCounts = {
@@ -314,6 +324,14 @@ export async function listMembersPage(
     noHousehold?: boolean | undefined;
     inactiveBefore?: string | undefined;
     baptized?: boolean | undefined;
+    /**
+     * Read this church's roll alone, ignoring the shared organization scope.
+     *
+     * One event belongs to one church, so its missing roster must be that
+     * church's roll. Letting the shared scope reach it would list a sister
+     * church's members as "missing" from a service they were never expected at.
+     */
+    ownChurchOnly?: boolean | undefined;
   } = {},
 ): Promise<MembershipResult<MemberPage>> {
   try {
@@ -323,7 +341,15 @@ export async function listMembersPage(
 
     const db = await getDb();
     const pageSize = options.pageSize ?? memberPageSize;
-    const where: SQL[] = [eq(churchMembers.churchId, church.id)];
+    // The churches this page spans. One church unless a stored organization rule
+    // says its units are read together; the open church is always first.
+    const scope = await readScope(church.id, "membership");
+    const scopeIds = options.ownChurchOnly
+      ? [church.id]
+      : scope.churchIds.length > 0
+        ? scope.churchIds
+        : [church.id];
+    const where: SQL[] = [inArray(churchMembers.churchId, scopeIds)];
 
     // Search runs over the whole roll, not the open page: a name typed here
     // finds its person wherever they sit in the count.
@@ -366,7 +392,7 @@ export async function listMembersPage(
         baptized: sql<number>`sum(case when nullif(trim(coalesce(${churchMembers.waterBaptismDate}, '')), '') is not null then 1 else 0 end)`,
       })
       .from(churchMembers)
-      .where(eq(churchMembers.churchId, church.id));
+      .where(inArray(churchMembers.churchId, scopeIds));
     const total = Number(counted[0]?.total ?? 0);
     const counts: MemberCounts = {
       total,
@@ -388,7 +414,7 @@ export async function listMembersPage(
     const ministryRows = await db
       .select({ ministry: churchMembers.ministry })
       .from(churchMembers)
-      .where(eq(churchMembers.churchId, church.id));
+      .where(inArray(churchMembers.churchId, scopeIds));
     // Two rolls joined into one can leave two members printing the same number.
     // Counting them here is what lets the screen say so and offer the fix.
     const duplicated = await db
@@ -417,6 +443,9 @@ export async function listMembersPage(
         counts,
         ministries,
         duplicates: duplicated.length,
+        scope: options.ownChurchOnly
+          ? { ...scope, churchIds: scopeIds, churchNames: [church.name], shared: false, label: "This church only" }
+          : scope,
       },
     };
   } catch (error) {

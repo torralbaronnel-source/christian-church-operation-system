@@ -171,7 +171,9 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
       return;
     }
     let alive = true;
-    listMembersPageFn({ data: { churchId, page: 1, pageSize: 500, view: "active" } })
+    // One event belongs to one church, so its missing roster is that church's
+    // roll alone - never the shared organization scope.
+    listMembersPageFn({ data: { churchId, page: 1, pageSize: 500, view: "active", ownChurchOnly: true } })
       .then((result) => {
         if (!alive || !result.ok) return;
         setRoll(

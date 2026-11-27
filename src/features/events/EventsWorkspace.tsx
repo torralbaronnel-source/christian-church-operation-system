@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { archiveNotice, actingRoles, canCreateEvent, capacityFill, checkinToggle, dateChip, eventCounts, eventFilterLabels, eventFilters, eventStatusOf, filterEvents, formatEventDate, formatTimeRange, localDateIso, roleLabel, scheduleDeniedMessage, type EventFilter, type EventRecord } from "./events-directory";
 import { setCheckinOpenFn, createEventFn, loadEventsFn, updateEventFn, uploadEventCoverFn } from "./events.functions";
+import type { SharedScope } from "@/features/organization/shared-scope";
 import { useActiveChurch } from "@/lib/active-church";
 import { useAuth } from "@/lib/auth-query";
 import { Empty, Field, FormSection, Notice, Panel, Pill, SubmitButton, Modal } from "./events-ui";
@@ -203,6 +204,8 @@ export function EventsWorkspace({ role }: { role: string }) {
   const auth = useAuth();
   const canSchedule = auth.authenticated ? Boolean(auth.user.permissions["events"]?.["write"]) : canCreateEvent(role);
   const [events, setEvents] = useState<EventRecord[]>([]);
+  // Which churches this schedule spans; one church unless its organization shares.
+  const [sharedScope, setSharedScope] = useState<SharedScope | undefined>(undefined);
   const { churchId } = useActiveChurch();
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -221,6 +224,7 @@ export function EventsWorkspace({ role }: { role: string }) {
       .then((snapshot) => {
         if (!alive) return;
         setEvents(snapshot.events);
+        setSharedScope(snapshot.scope);
       })
       .catch(() => alive && setNotice("Could not load events. Reload the page to try again."))
       .finally(() => alive && setLoading(false));
@@ -235,6 +239,7 @@ export function EventsWorkspace({ role }: { role: string }) {
   async function refresh() {
     const snapshot = await loadEventsFn({ data: { churchId } });
     setEvents(snapshot.events);
+    setSharedScope(snapshot.scope);
   }
 
   function openCreate() {
@@ -303,6 +308,13 @@ export function EventsWorkspace({ role }: { role: string }) {
         </Notice>
       )}
       <p className="text-[10px] text-muted-foreground">{archiveNotice}</p>
+      {sharedScope?.shared && (
+        <Notice tone="blue">
+          <strong>{sharedScope.label}.</strong> This schedule shows the events of{" "}
+          {sharedScope.churchNames.join(", ")} together, because their organization shares its
+          calendar. A new event is still filed in this church’s own record.
+        </Notice>
+      )}
 
       {loading ? (
         <p className="rounded-lg border border-border bg-card px-4 py-10 text-center text-xs text-muted-foreground">

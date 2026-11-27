@@ -1,6 +1,7 @@
 import { apiRequest } from "@/lib/api-client";
 import type { AttendanceSnapshot, CheckinRecord, EventRecord } from "./events-directory";
 import type { EventsResult } from "./events.server";
+import type { SharedScope } from "@/features/organization/shared-scope";
 
 // Client-callable event and attendance functions.
 //
@@ -18,7 +19,7 @@ import type { EventsResult } from "./events.server";
 type ChurchRef = { churchId?: string | null | undefined };
 
 export const loadEventsFn = (input?: { data?: ChurchRef }) =>
-  apiRequest<{ events: EventRecord[]; source: "saved" | "empty" }>("/api/events/list", {
+  apiRequest<{ events: EventRecord[]; source: "saved" | "empty"; scope?: SharedScope }>("/api/events/list", {
     method: "POST",
     body: input?.data ?? {},
   });

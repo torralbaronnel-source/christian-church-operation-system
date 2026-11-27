@@ -1,4 +1,6 @@
-import { and, asc, desc, eq, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { readScope } from "@/lib/church-scope.server";
+import type { SharedScope } from "@/features/organization/shared-scope";
 import { getDb } from "@/lib/db.server";
 import { churchEvents, eventCheckins } from "@/lib/schema";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
@@ -108,12 +110,22 @@ function toCheckin(row: CheckinRow): CheckinRecord {
 export type EventsSnapshot = {
   churchId?: string | undefined;
   events: EventRecord[];
+  /**
+   * The churches this schedule spans. One church unless its organization reads
+   * its units as one register, in which case the screen names them.
+   */
+  scope?: SharedScope | undefined;
 };
 /** Every event for the church, soonest first, with its present count. */
 export async function loadEvents(churchId?: string | null): Promise<EventsSnapshot> {
   const church = await resolveChurch(churchId);
   if (!church) return { churchId: undefined, events: [] };
 
+  // A centralized organization schedules as one house, so the calendar spans the
+  // churches its rule puts in scope. Everything below still writes to the open
+  // church only - a shared read never relocates a record.
+  const scope = await readScope(church.id, "events");
+  const scopeIds = scope.churchIds.length > 0 ? scope.churchIds : [church.id];
   // No sweep here on purpose. The schedule shows what is not yet retired, and
   // the retiring itself belongs to the nightly pass — a page load that issued an
   // UPDATE every time would be exactly the unnecessary write this rule exists to
@@ -122,18 +134,19 @@ export async function loadEvents(churchId?: string | null): Promise<EventsSnapsh
   const rows = await db
     .select()
     .from(churchEvents)
-    .where(and(eq(churchEvents.churchId, church.id), isNull(churchEvents.archivedAt)))
+    .where(and(inArray(churchEvents.churchId, scopeIds), isNull(churchEvents.archivedAt)))
     .orderBy(asc(churchEvents.eventDate), asc(churchEvents.startsAt));
 
   const checkins = await db
     .select({ eventId: eventCheckins.eventId })
     .from(eventCheckins)
-    .where(eq(eventCheckins.churchId, church.id));
+    .where(inArray(eventCheckins.churchId, scopeIds));
   const counts = new Map<string, number>();
   for (const row of checkins) counts.set(row.eventId, (counts.get(row.eventId) ?? 0) + 1);
 
   return {
     churchId: church.id,
+    scope,
     events: rows.map((row) => toEvent(row, counts.get(row.id) ?? 0)),
   };
 }
