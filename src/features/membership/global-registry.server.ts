@@ -18,6 +18,7 @@ import {
   displayNameOf,
   passStateOf,
 } from "./identity-directory";
+import { effectiveIdentitiesOf } from "./member-identity.server";
 import {
   filterGlobalPeople,
   globalFilterFrom,
@@ -62,6 +63,12 @@ export async function readGlobalRegistry(
     .filter((id): id is string => Boolean(id));
   if (identityIds.length === 0) return [];
 
+  // When two records turn out to be one human, the losing identity points at the
+  // survivor. Folding here is what stops the same person being listed twice, once
+  // per church, as if they were two members.
+  const folded = await effectiveIdentitiesOf(identityIds);
+  const survivorIds = [...new Set(identityIds.map((id) => folded.get(id) ?? id))];
+
   const identityRows = await db
     .select({
       id: memberIdentities.id,
@@ -69,7 +76,7 @@ export async function readGlobalRegistry(
       mergedIntoId: memberIdentities.mergedIntoId,
     })
     .from(memberIdentities)
-    .where(inArray(memberIdentities.id, identityIds));
+    .where(inArray(memberIdentities.id, survivorIds));
 
   const tokens = await db
     .select({
@@ -106,9 +113,10 @@ export async function readGlobalRegistry(
   const liveTokensBy = new Map<string, string[]>();
   for (const token of tokens) {
     if (token.status !== "active") continue;
-    const held = liveTokensBy.get(token.identityId) ?? [];
+    const holder = folded.get(token.identityId) ?? token.identityId;
+    const held = liveTokensBy.get(holder) ?? [];
     held.push(token.id);
-    liveTokensBy.set(token.identityId, held);
+    liveTokensBy.set(holder, held);
   }
 
   // One person, however many churches hold a membership for them.
@@ -122,7 +130,7 @@ export async function readGlobalRegistry(
   >();
 
   for (const roll of rolls) {
-    const identityId = roll.identityId!;
+    const identityId = folded.get(roll.identityId!) ?? roll.identityId!;
     const entry = people.get(identityId) ?? {
       displayName: "",
       rolls: [] as typeof rolls,

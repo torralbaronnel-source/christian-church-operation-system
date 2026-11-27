@@ -130,6 +130,65 @@ export function mergeNumberPlan(input: {
   return plan;
 }
 
+/** A roll row, reduced to what deciding "is this person already here" needs. */
+export type RollRow = {
+  id: string;
+  permanentMemberNo: string;
+  globalPersonId?: string | null;
+  email?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  status?: string | null;
+};
+
+/**
+ * Split a daughter's roll into the people who must move and the people the
+ * mother church already holds.
+ *
+ * One human can be registered at both churches — the mother church's own admin
+ * who also serves at the daughter, for example. `folded` answers which identity
+ * each row really is, so a pair the platform already knows is one human is caught
+ * here instead of being moved across and appearing twice on one roll.
+ *
+ * A shared address is named but never acted on. Two records that merely look
+ * alike are the office's decision, never the platform's guess.
+ */
+export function mergeRollSplit(input: {
+  mother: RollRow[];
+  daughter: RollRow[];
+  folded: Map<string, string>;
+}): { moving: RollRow[]; alreadyHere: { row: RollRow; motherNo: string }[]; sameAddress: string[] } {
+  const identityOf = (row: RollRow) =>
+    row.globalPersonId ? (input.folded.get(row.globalPersonId) ?? row.globalPersonId) : null;
+
+  const motherByIdentity = new Map<string, RollRow>();
+  for (const row of input.mother) {
+    const identityId = identityOf(row);
+    if (identityId) motherByIdentity.set(identityId, row);
+  }
+
+  const alreadyHere: { row: RollRow; motherNo: string }[] = [];
+  const moving: RollRow[] = [];
+  for (const row of input.daughter) {
+    // A row an earlier merge already folded is neither moved again nor counted.
+    if (row.status === "archived") continue;
+    const identityId = identityOf(row);
+    const holder = identityId ? motherByIdentity.get(identityId) : undefined;
+    if (holder) alreadyHere.push({ row, motherNo: holder.permanentMemberNo });
+    else moving.push(row);
+  }
+
+  const sameAddress = moving
+    .filter((row) => {
+      const mail = row.email?.trim().toLowerCase();
+      if (!mail) return false;
+      return input.mother.some((mother) => mother.email?.trim().toLowerCase() === mail);
+    })
+    .map((row) => `${row.firstName ?? ""} ${row.lastName ?? ""}`.trim());
+
+  return { moving, alreadyHere, sameAddress };
+}
+
 /** A grouped sentence for the console, without the screen inventing wording. */
 export function mergeSummary(input: {
   daughterName: string;
@@ -137,17 +196,41 @@ export function mergeSummary(input: {
   members: number;
   kept: number;
   moved: number;
+  /** People the mother church already held: recorded once, not twice. */
+  folded?: number;
+  /** Records sharing one address with a row already on the mother's roll. */
+  sameAddress?: string[];
 }): string {
   const daughter = input.daughterName.trim() || "The daughter church";
   const mother = input.motherName.trim() || "its mother church";
   const people = input.members === 1 ? "1 member" : `${input.members} members`;
 
   if (!input.members) return `${daughter} has nobody on its roll to move.`;
+
+  const folded = input.folded ?? 0;
+  const foldedNote = folded
+    ? ` ${folded === 1 ? "1 person was" : `${folded} people were`} already on ${mother}'s roll, so they were kept once rather than added twice.`
+    : "";
+  const shared = input.sameAddress ?? [];
+  const sameNote = shared.length
+    ? ` ${shared.join(", ")} share an address with a record already on ${mother}'s roll — open Global Registry and join them if they are the same person.`
+    : "";
+
+  // `kept` means "moved across and kept the number they print"; `folded` means
+  // "never moved, because this church already holds them". Reading `moved` alone
+  // conflated the two: a merge where 14 people moved unchanged and 1 was folded
+  // claimed that all 15 were already here, which is the opposite of what happened.
+  const arriving = input.kept + input.moved;
+  if (!arriving) {
+    return `${people} on ${daughter}'s roll: all of them are already on ${mother}'s roll, so nobody was added twice.${sameNote}`;
+  }
+
+  const movedPhrase = arriving === 1 ? "1 member moved" : `${arriving} members moved`;
   if (!input.moved) {
-    return `${people} moved into ${mother}; every number was already free there, so none changed.`;
+    return `${movedPhrase} into ${mother}, each keeping the number they already print, so none changed.${foldedNote}${sameNote}`;
   }
   const changes = input.moved === 1 ? "1 number changed" : `${input.moved} numbers changed`;
-  return `${people} moved into ${mother}; ${input.kept} kept their number and ${changes}. Their passes still work.`;
+  return `${movedPhrase} into ${mother}; ${input.kept} kept their number and ${changes}. Their passes still work.${foldedNote}${sameNote}`;
 }
 
 const defaultFormat = (sequence: number, year: number) =>

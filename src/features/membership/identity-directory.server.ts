@@ -11,6 +11,7 @@ import {
   memberQrTokens,
 } from "@/lib/schema";
 import { writeAudit } from "@/features/audit-log/audit.server";
+import { adoptLinkedRecords } from "./member-identity.server";
 import {
   displayNameOf,
   filterFrom,
@@ -158,13 +159,24 @@ export async function linkIdentities(input: {
     decidedAt,
   });
 
+  // The identity alone is not the person: the roll rows and the printed passes
+  // point at it. Carrying them across is what makes the join real, otherwise the
+  // retired identity keeps answering scans that should now reach the survivor.
+  const adopted = await adoptLinkedRecords(source.identityId, target.identityId);
+
   await writeAudit({
     action: "update",
     entity: "member_identities",
     entityId: source.identityId,
     summary: `Joined identity ${source.identityId} into ${target.identityId}`,
     before: { identity: source.identityId, status: source.status },
-    after: { identity: source.identityId, mergedInto: target.identityId, reason: input.reason },
+    after: {
+      identity: source.identityId,
+      mergedInto: target.identityId,
+      reason: input.reason,
+      rolledRowsMoved: String(adopted.rolls),
+      passesCarried: String(adopted.passes),
+    },
   });
 
   return { ok: true };

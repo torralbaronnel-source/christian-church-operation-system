@@ -61,7 +61,12 @@ export async function ensureMemberIdentity(memberId: string): Promise<MemberIden
     .from(memberIdentities)
     .where(eq(memberIdentities.id, id))
     .limit(1);
-  if (existing) return existing;
+  if (existing) {
+    // A roll row of a person who was joined up answers with the surviving
+    // identity, so both of their rows produce the same permanent pass instead of
+    // two passes that each name a different record of the same human.
+    return (await loadIdentity(existing.id)) ?? existing;
+  }
 
   const [member] = await db
     .select({ globalPersonId: churchMembers.globalPersonId })
@@ -84,6 +89,75 @@ export async function ensureMemberIdentity(memberId: string): Promise<MemberIden
     .where(eq(memberIdentities.id, id))
     .limit(1);
   return saved;
+}
+
+/**
+ * Carry the records that point at an identity onto the one it was joined to.
+ *
+ * Joining two identities used to move only the identity row, leaving every roll
+ * row and every pass still pointing at the identity that had just been retired.
+ * The person then scanned as "not a member here" in the very church whose roll
+ * still printed their number, because a scan resolves the pass to the surviving
+ * identity and then looks for THAT identity's rows.
+ *
+ * Nothing is deleted: the rows are moved, both printed numbers are kept, and the
+ * passes are carried across rather than reissued — so a card in somebody's hand
+ * keeps opening the same person.
+ */
+export async function adoptLinkedRecords(
+  loserId: string,
+  survivorId: string,
+): Promise<{ rolls: number; passes: number }> {
+  if (!loserId || !survivorId || loserId === survivorId) return { rolls: 0, passes: 0 };
+  const db = await getDb();
+
+  const rolls = await db
+    .update(churchMembers)
+    .set({ globalPersonId: survivorId })
+    .where(eq(churchMembers.globalPersonId, loserId))
+    .returning({ id: churchMembers.id });
+
+  const passes = await db
+    .update(memberQrTokens)
+    .set({ identityId: survivorId })
+    .where(eq(memberQrTokens.identityId, loserId))
+    .returning({ id: memberQrTokens.id });
+
+  return { rolls: rolls.length, passes: passes.length };
+}
+
+/**
+ * Which identity answers for each of these, following a one-step link.
+ *
+ * The caller may hold identity ids read before a person was joined up, so every
+ * decision about "is this the same human" goes through here instead of
+ * comparing raw ids. An unknown id answers for itself, which keeps a legacy roll
+ * row working rather than making it a special case.
+ */
+export async function effectiveIdentitiesOf(
+  identityIds: readonly string[],
+): Promise<Map<string, string>> {
+  const unique = [...new Set(identityIds.filter((id) => Boolean(id)))];
+  const folded = new Map<string, string>();
+  for (const id of unique) folded.set(id, id);
+  if (unique.length === 0) return folded;
+
+  const db = await getDb();
+  const rows = await db
+    .select({ id: memberIdentities.id, mergedIntoId: memberIdentities.mergedIntoId })
+    .from(memberIdentities)
+    .where(inArray(memberIdentities.id, unique));
+
+  // Two passes, so a link that points at another link still lands on a person
+  // who is not itself retired. A cycle cannot hang this: every step is taken once.
+  for (let step = 0; step < 2; step += 1) {
+    for (const row of rows) {
+      const target = effectiveIdentityId(row.id, row.mergedIntoId);
+      if (target === row.id) continue;
+      folded.set(row.id, folded.get(target) ?? target);
+    }
+  }
+  return folded;
 }
 
 /** A person's identity, following the link when their identity was rolled up. */

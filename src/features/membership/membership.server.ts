@@ -1,10 +1,10 @@
 import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { ownsRecordOf, readScope } from "@/lib/church-scope.server";
-import { mergeNumberPlan, mergeSummary } from "@/features/organization/record-ownership";
+import { mergeNumberPlan, mergeRollSplit, mergeSummary } from "@/features/organization/record-ownership";
 import type { SharedScope } from "@/features/organization/shared-scope";
-import { churchMembers, eventCheckins, memberIdentities, memberNumberCounters } from "@/lib/schema";
-import { identityIdForMember } from "@/features/membership/member-identity.server";
+import { churchMembers, churches, eventCheckins, memberIdentities, memberNumberCounters } from "@/lib/schema";
+import { effectiveIdentitiesOf, identityIdForMember } from "@/features/membership/member-identity.server";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { authorizeRequest } from "@/api/guards.server";
 import { requestIdentity } from "@/lib/auth-session.server";
@@ -68,6 +68,50 @@ async function resolveChurch(
 ): Promise<{ id: string; slug: string; name: string } | undefined> {
   const { church } = await resolveTenant(churchId);
   return church;
+}
+
+/**
+ * Is this address already in use by another roll record?
+ *
+ * One human should be one record, but the platform must never decide that two
+ * records sharing an address are one person: families genuinely share one inbox.
+ * So this names the other record and returns a sentence; the office joins them in
+ * Global Registry when they really are the same person.
+ *
+ * `sameChurch` includes a match on the open church's own roll, which is how a
+ * person typed twice into the same church gets noticed. Creating a record skips it,
+ * because the row being checked has just been written and would match itself.
+ */
+async function sharedAddressWarning(
+  db: Awaited<ReturnType<typeof getDb>>,
+  mail: string,
+  options: { excludeMemberId: string; openChurchId: string; sameChurch: boolean },
+): Promise<string | undefined> {
+  const [twin] = await db
+    .select({
+      firstName: churchMembers.firstName,
+      lastName: churchMembers.lastName,
+      churchId: churchMembers.churchId,
+      churchName: churches.name,
+    })
+    .from(churchMembers)
+    .innerJoin(churches, eq(churches.id, churchMembers.churchId))
+    .where(
+      and(
+        sql`lower(trim(${churchMembers.email})) = ${mail}`,
+        sql`${churchMembers.id} <> ${options.excludeMemberId}`,
+        sql`${churchMembers.status} <> 'archived'`,
+        options.sameChurch ? undefined : sql`${churchMembers.churchId} <> ${options.openChurchId}`,
+      ),
+    )
+    .limit(1);
+  if (!twin) return undefined;
+
+  const person = `${twin.firstName} ${twin.lastName}`.trim();
+  if (twin.churchId === options.openChurchId) {
+    return `${person} on this church's roll already uses ${mail}. If this is the same person, join the two records in Global Registry instead of keeping both.`;
+  }
+  return `${mail} is already on ${twin.churchName}'s roll (${person}). If this is the same person, join the two records in Global Registry instead of keeping one here as well.`;
 }
 
 function toRecord(row: MemberRow): MemberRecord {
@@ -292,7 +336,15 @@ export async function mergeDaughterRoll(
   input: { churchId?: string | null; daughterChurchId: string },
   roleSlug = "church-admin",
 ): Promise<
-  MembershipResult<{ moved: number; kept: number; changes: { from: string; to: string }[] }>
+  MembershipResult<{
+    moved: number;
+    kept: number;
+    changes: { from: string; to: string }[];
+    /** People the mother church already held: recorded once, never twice. */
+    folded: number;
+    /** Records sharing one address, which only the office may decide about. */
+    sameAddress: string[];
+  }>
 > {
   try {
     if (!canEditMember(roleSlug)) return { ok: false, error: editDeniedMessage };
@@ -318,6 +370,11 @@ export async function mergeDaughterRoll(
     const columns = {
       id: churchMembers.id,
       permanentMemberNo: churchMembers.permanentMemberNo,
+      globalPersonId: churchMembers.globalPersonId,
+      email: churchMembers.email,
+      firstName: churchMembers.firstName,
+      lastName: churchMembers.lastName,
+      status: churchMembers.status,
     };
     const motherRows = await db
       .select(columns)
@@ -333,7 +390,7 @@ export async function mergeDaughterRoll(
     if (!daughterRows.length) {
       return {
         ok: true,
-        data: { moved: 0, kept: 0, changes: [] },
+        data: { moved: 0, kept: 0, changes: [], folded: 0, sameAddress: [] },
         warning: mergeSummary({
           daughterName: daughter.name,
           motherName: church.name,
@@ -344,7 +401,21 @@ export async function mergeDaughterRoll(
       };
     }
 
-    const plan = mergeNumberPlan({ mother: motherRows, daughter: daughterRows });
+    // Who is already here. One human can be registered at both churches, and
+    // moving that row would put the same person on the roll twice. The rule lives
+    // in record-ownership so it is decided in one place and can be proven.
+    const foldedIds = await effectiveIdentitiesOf(
+      [...motherRows, ...daughterRows]
+        .map((row) => row.globalPersonId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    const { moving, alreadyHere, sameAddress } = mergeRollSplit({
+      mother: motherRows,
+      daughter: daughterRows,
+      folded: foldedIds,
+    });
+
+    const plan = mergeNumberPlan({ mother: motherRows, daughter: moving });
     const nextNumberFor = new Map(plan.map((move) => [move.id, move.to]));
     const now = new Date().toISOString();
 
@@ -359,7 +430,7 @@ export async function mergeDaughterRoll(
 
     // Then each row is filed into the mother church with its final number. A row
     // whose number was already free simply carries it across unchanged.
-    for (const row of daughterRows) {
+    for (const row of moving) {
       await db
         .update(churchMembers)
         .set({
@@ -370,11 +441,30 @@ export async function mergeDaughterRoll(
         .where(and(eq(churchMembers.id, row.id), eq(churchMembers.churchId, daughter.id)));
     }
 
+    // The record the mother church already holds stays the one people use; the
+    // daughter's copy is kept as an archived row that names where the person now
+    // stands, so nothing about their history is rewritten or thrown away.
+    for (const { row, motherNo } of alreadyHere) {
+      await db
+        .update(churchMembers)
+        .set({ status: "archived", updatedAt: now })
+        .where(and(eq(churchMembers.id, row.id), eq(churchMembers.churchId, daughter.id)));
+      await writeAudit({
+        action: "update",
+        entity: "church_members",
+        entityId: row.id,
+        churchId: church.id,
+        summary: `Folded ${row.firstName} ${row.lastName} into ${church.name}'s roll as ${motherNo}, which already held them.`,
+        before: { churchId: daughter.id, memberNo: row.permanentMemberNo, status: row.status ?? null },
+        after: { churchId: daughter.id, status: "archived", heldOnMotherRollAs: motherNo },
+      });
+    }
+
     // The mother's counter must clear the highest number now on its roll, or the
     // next registration would hand out a number a moved member already prints.
     const onRoll = [
       ...motherRows.map((row) => row.permanentMemberNo),
-      ...daughterRows.map((row) => nextNumberFor.get(row.id) ?? row.permanentMemberNo),
+      ...moving.map((row) => nextNumberFor.get(row.id) ?? row.permanentMemberNo),
     ];
     const highest = nextSequenceFrom(onRoll) - 1;
     const [counter] = await db
@@ -396,8 +486,10 @@ export async function mergeDaughterRoll(
       daughterName: daughter.name,
       motherName: church.name,
       members: daughterRows.length,
-      kept: daughterRows.length - plan.length,
+      kept: moving.length - plan.length,
       moved: plan.length,
+      folded: alreadyHere.length,
+      sameAddress,
     });
 
     let warning: string | undefined;
@@ -409,7 +501,9 @@ export async function mergeDaughterRoll(
         churchId: church.id,
         summary: `Merged ${daughter.name}'s roll into ${church.name}: ${summary}`,
         before: Object.fromEntries(plan.map((move) => [move.id, move.from])),
-        after: Object.fromEntries(daughterRows.map((row) => [row.id, nextNumberFor.get(row.id) ?? row.permanentMemberNo])),
+        after: Object.fromEntries(
+          moving.map((row) => [row.id, nextNumberFor.get(row.id) ?? row.permanentMemberNo]),
+        ),
       });
     } catch {
       warning = "The roll was moved, but the audit entry could not be written.";
@@ -418,9 +512,11 @@ export async function mergeDaughterRoll(
     return {
       ok: true,
       data: {
-        moved: daughterRows.length,
-        kept: daughterRows.length - plan.length,
+        moved: moving.length,
+        kept: moving.length - plan.length,
         changes: plan.map((move) => ({ from: move.from, to: move.to })),
+        folded: alreadyHere.length,
+        sameAddress,
       },
       ...(warning ? { warning } : { warning: summary }),
     };
@@ -780,6 +876,20 @@ export async function createMember(input: MemberInput): Promise<MembershipResult
     if (!saved) return { ok: false, error: "The member was saved but could not be read back." };
     const record = toRecord(saved);
 
+    // The same address on another roll is usually the same human being. The
+    // platform will not join two records on an address alone, so it names the
+    // other one and leaves the decision to the office instead of quietly making a
+    // twin that later has to be untangled.
+    let sameAddressWarning: string | undefined;
+    const mail = draft.email?.trim().toLowerCase();
+    if (mail) {
+      sameAddressWarning = await sharedAddressWarning(db, mail, {
+        excludeMemberId: id,
+        openChurchId: church.id,
+        sameChurch: false,
+      });
+    }
+
     // A member who typed a family name is put into that family right away, so
     // the Families tab does not start out empty for a church that filled in its
     // roll. A failure here must not lose the member: it is reported, not hidden.
@@ -799,7 +909,7 @@ export async function createMember(input: MemberInput): Promise<MembershipResult
     });
 
     const result: MembershipResult<MemberRecord> = { ok: true, data: redactForRole(record, input.actorRole) };
-    const warn = warning ?? familyWarning;
+    const warn = sameAddressWarning ?? warning ?? familyWarning;
     if (warn) result.warning = warn;
     return result;
   } catch (error) {
@@ -929,8 +1039,22 @@ export async function updateMember(
       after: snapshot(record),
     });
 
+    // An address changed on an edit makes a twin exactly as easily as one typed on
+    // a new record, so the same warning runs here. It is a warning and never a
+    // block: a family legitimately shares one address.
+    let sameAddressWarning: string | undefined;
+    const mail = record.email?.trim().toLowerCase();
+    const addressChanged = permitted.email !== undefined;
+    if (mail && addressChanged) {
+      sameAddressWarning = await sharedAddressWarning(db, mail, {
+        excludeMemberId: id,
+        openChurchId: church?.id ?? before.churchId,
+        sameChurch: true,
+      });
+    }
+
     const result: MembershipResult<MemberRecord> = { ok: true, data: redactForRole(record, roleSlug) };
-    const warn = warning ?? familyWarning;
+    const warn = sameAddressWarning ?? warning ?? familyWarning;
     if (warn) result.warning = warn;
     return result;
   } catch (error) {
