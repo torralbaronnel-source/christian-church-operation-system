@@ -351,4 +351,65 @@ describe("a mother church seating a daughter's member", () => {
       ),
     ).rejects.toThrow(/already signs in at The Blessed Church/i);
   });
+
+  // The trail has to tell a seat apart from a password replacement. Adding a door
+  // to a login is ordinary; replacing the password somebody's own church handed
+  // them is not, and a church should be able to see later which one happened.
+  it("records that it left her password alone", async () => {
+    await seedAsMother();
+    await insert("UPDATE people SET workos_user_id = ? WHERE id = ?", ["user_shared", PERSON.id]);
+    vi.mocked(findWorkosStaff).mockResolvedValue({
+      ok: true,
+      data: { data: [{ id: "user_shared" }] },
+    } as never);
+
+    const result = await provisionMemberAccess(
+      MOTHER.id,
+      { memberId: MEMBER.id, email: MEMBER.email, roleSlug: "member" },
+      "dev-console",
+    );
+
+    // The slip must not print a password that was never set.
+    expect(result.credentials.passwordSet).toBe(false);
+    expect(result.credentials.password).toBe("");
+
+    const audit = await rows(`SELECT summary, after_json FROM audit_logs`);
+    expect(String(audit[0]?.["summary"])).not.toMatch(/replaced the password/i);
+    expect(JSON.parse(String(audit[0]?.["after_json"]))).toMatchObject({
+      passwordReplaced: false,
+    });
+  });
+
+  it("records a password replacement when the operator really asked for one", async () => {
+    await seedAsMother();
+    await insert("UPDATE people SET workos_user_id = ? WHERE id = ?", ["user_shared", PERSON.id]);
+    vi.mocked(findWorkosStaff).mockResolvedValue({
+      ok: true,
+      data: { data: [{ id: "user_shared" }] },
+    } as never);
+
+    const result = await provisionMemberAccess(
+      MOTHER.id,
+      {
+        memberId: MEMBER.id,
+        email: MEMBER.email,
+        password: "Harbor-Reader-2026",
+        roleSlug: "member",
+      },
+      "dev-console",
+    );
+
+    // A password the operator typed is applied — the screen said it would be.
+    expect(vi.mocked(updateHeadlessWorkosPassword)).toHaveBeenCalledWith(
+      "user_shared",
+      "Harbor-Reader-2026",
+    );
+    expect(result.credentials.passwordSet).toBe(true);
+
+    const audit = await rows(`SELECT summary, after_json FROM audit_logs`);
+    expect(String(audit[0]?.["summary"])).toMatch(/replaced the password they already used/i);
+    expect(JSON.parse(String(audit[0]?.["after_json"]))).toMatchObject({
+      passwordReplaced: true,
+    });
+  });
 });

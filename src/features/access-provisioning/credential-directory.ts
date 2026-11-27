@@ -71,6 +71,38 @@ export function validatePassword(value: string): string | null {
   return null;
 }
 
+/**
+ * The password to post when granting access.
+ *
+ * Three cases, each a different promise to the person on the other end:
+ *
+ *   - a login does not exist yet, "generate" — post nothing, so the worker mints
+ *     the password it hands over and a browser can never pin a weak one;
+ *   - a login does not exist yet, "custom" — post exactly what was typed;
+ *   - a login already exists and the operator turned the reset on — post the
+ *     password on screen, because a replacement must name the password it sets.
+ *     Posting nothing would leave the old one working while the slip claimed it
+ *     had been changed.
+ *
+ * A login that already exists with the reset off posts nothing at all, which is
+ * what stops one church's grant from silently replacing a password another
+ * church handed over.
+ */
+export function passwordToProvision(input: {
+  /** True when this address already opens a sign-in somewhere. */
+  hasLogin: boolean;
+  /** The operator asked for the existing password to be replaced. */
+  resetExisting: boolean;
+  mode: "auto" | "custom";
+  /** The password on screen, generated or typed. */
+  typed: string;
+}): string | null {
+  const replaces = !input.hasLogin || input.resetExisting;
+  if (!replaces) return null;
+  if (input.mode === "custom") return input.typed.trim();
+  return input.hasLogin ? input.typed.trim() : null;
+}
+
 export type CredentialSlip = {
   churchName: string;
   loginUrl: string;

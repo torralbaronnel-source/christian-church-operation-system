@@ -26,6 +26,7 @@ import {
   TransferDialog,
 } from "./finance-dialogs";
 import { Empty, Field, Kpi, Meter, Modal, Money, Notice, Panel, Pill } from "./finance-ui";
+import { AccountingPanel } from "./AccountingPanel";
 import { financeSections } from "@/lib/finance-sections";
 import { CashChainPanel } from "./CashChainPanel";
 import { AccountIcon, FinancialDrawer, type DrawerTarget } from "./FinancialDrawer";
@@ -292,6 +293,7 @@ export function FinanceWorkspace({
       {section === "budgets" && <BudgetsSection budgets={snapshot.budgets} onNew={() => setDialog({ kind: "budget" })} />}
 
       {section === "reports" && <ReportsSection snapshot={snapshot} summary={reportSummary} />}
+      {section === "reports" && <AccountingPanel churchId={snapshot.churchId} />}
 
 
       {dialog.kind === "batch" && (

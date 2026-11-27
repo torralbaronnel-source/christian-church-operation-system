@@ -1,4 +1,5 @@
 import { apiRequest } from "@/lib/api-client";
+import type { LedgerView } from "./ledger-directory";
 import type { FinanceSnapshot, GivingStatement } from "./finance-directory";
 
 // Client-callable finance functions.
@@ -131,6 +132,58 @@ export const recordDepositFn = (
   input: Wrapped<{ id: string; amount: string; reference: string } & ChurchRef>,
 ) =>
   apiRequest<{ ok: boolean; error?: string }>("/api/finance/cash/deposit", {
+    method: "POST",
+    body: input.data,
+  });
+
+/* ── the accounting core: ledger, BIR and the QuickBooks hand-off ───────── */
+
+export type LedgerReply = { ok: true; data: LedgerView; warning?: string } | { ok: false; error: string };
+
+export const loadLedgerFn = (input: Wrapped<{ year?: number; throughMonth?: number } & ChurchRef>) =>
+  apiRequest<LedgerReply>("/api/finance/ledger/load", { method: "POST", body: input.data });
+
+/** Posts every existing record that has no journal entry yet. Safe to repeat. */
+export const postLedgerFn = (input: Wrapped<ChurchRef>) =>
+  apiRequest<{ ok: true; data: { posted: number; alreadyPosted: number; skipped: { source: string; reason: string }[] }; warning?: string } | { ok: false; error: string }>(
+    "/api/finance/ledger/post",
+    { method: "POST", body: input.data },
+  );
+
+export const exportQuickBooksFn = (input: Wrapped<{ periodKey: string } & ChurchRef>) =>
+  apiRequest<
+    | { ok: true; data: { batchId: string; periodKey: string; status: string; entryCount: number; totalDebitMinor: number; totalCreditMinor: number; payload: unknown[] }; warning?: string }
+    | { ok: false; error: string }
+  >("/api/finance/quickbooks/export", { method: "POST", body: input.data });
+
+export const saveBirIdentityFn = (
+  input: Wrapped<{ registeredName: string; tin: string; rdoCode: string; exemptionBasis?: string } & ChurchRef>,
+) =>
+  apiRequest<{ ok: boolean; error?: string; warning?: string }>("/api/finance/bir/identity", {
+    method: "POST",
+    body: input.data,
+  });
+
+export const saveDocumentSeriesFn = (
+  input: Wrapped<{ documentKind: string; atpNo: string; prefix: string; nextNumber: number; padding: number } & ChurchRef>,
+) =>
+  apiRequest<{ ok: boolean; error?: string; warning?: string }>("/api/finance/bir/series", {
+    method: "POST",
+    body: input.data,
+  });
+
+export const saveTaxCodeFn = (
+  input: Wrapped<{ code: string; name: string; kind: string; rateBp: number; birForm?: string; effectiveFrom: string; source: string } & ChurchRef>,
+) =>
+  apiRequest<{ ok: boolean; error?: string; warning?: string }>("/api/finance/bir/tax-code", {
+    method: "POST",
+    body: input.data,
+  });
+
+export const saveFilingFn = (
+  input: Wrapped<{ formCode: string; periodLabel: string; status: string; amountMinor: number; reference?: string } & ChurchRef>,
+) =>
+  apiRequest<{ ok: boolean; error?: string; warning?: string }>("/api/finance/bir/filing", {
     method: "POST",
     body: input.data,
   });

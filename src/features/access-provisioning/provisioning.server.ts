@@ -85,6 +85,18 @@ export type UnlinkedMember = {
    * False for the church's own members, so a single-church picker reads as before.
    */
   fromDaughter: boolean;
+  /**
+   * True when this address already opens a sign-in somewhere else in the
+   * organization.
+   *
+   * The member is still offered here, because a seat is per church and this
+   * church has none for them yet. But one address is one login everywhere, so
+   * their password already exists and must not be replaced by accident: the
+   * dialog has to know that before it offers to make one.
+   */
+  hasLogin: boolean;
+  /** The church whose door that existing login already opens, to name it plainly. */
+  signsInAt: string | null;
 };
 
 export type PasswordChangeInput = {
@@ -216,6 +228,27 @@ export async function listUnlinkedMembers(churchId: string, query = ""): Promise
       .filter((row) => (row.workosUserId ?? "").trim().length > 0)
       .map((row) => `${row.churchId}|${normalizeEmail(row.email)}`),
   );
+
+  // The same question asked about everywhere else: does this address already
+  // sign in at a sister church? A row at THIS church would have hidden the
+  // member above, so anything left here is a login that lives elsewhere.
+  //
+  // It is not a reason to refuse them: the mother's seat is a new door on a
+  // login that already exists. It is a reason to stop the dialog offering a
+  // password that would quietly replace the one their own church handed them.
+  const nameOfChurch = (id: string): string | null => {
+    const index = scope.churchIds.indexOf(id);
+    return index < 0 ? null : (scope.churchNames[index] ?? null);
+  };
+  const loginElsewhere = new Map<string, string>();
+  for (const row of personRows) {
+    const email = normalizeEmail(row.email);
+    if (!email) continue;
+    if ((row.workosUserId ?? "").trim().length === 0) continue;
+    if (row.churchId === churchId) continue;
+    if (!loginElsewhere.has(email)) loginElsewhere.set(email, row.churchId);
+  }
+
   const needle = query.trim().toLowerCase();
 
   return memberRows
@@ -239,17 +272,22 @@ export async function listUnlinkedMembers(churchId: string, query = ""): Promise
       return byName || a.permanentMemberNo.localeCompare(b.permanentMemberNo);
     })
     .slice(0, 40)
-    .map((member) => ({
-      id: member.id,
-      permanentMemberNo: member.permanentMemberNo,
-      fullName: `${member.firstName} ${member.lastName}`.trim(),
-      email: member.email,
-      phone: member.phone,
-      status: member.status,
-      churchId: member.churchId,
-      churchName: churchTagFor(scope, member.churchId),
-      fromDaughter: member.churchId !== churchId,
-    }));
+    .map((member) => {
+      const loginChurchId = loginElsewhere.get(normalizeEmail(member.email ?? "")) ?? null;
+      return {
+        id: member.id,
+        permanentMemberNo: member.permanentMemberNo,
+        fullName: `${member.firstName} ${member.lastName}`.trim(),
+        email: member.email,
+        phone: member.phone,
+        status: member.status,
+        churchId: member.churchId,
+        churchName: churchTagFor(scope, member.churchId),
+        fromDaughter: member.churchId !== churchId,
+        hasLogin: Boolean(loginChurchId),
+        signsInAt: loginChurchId ? nameOfChurch(loginChurchId) : null,
+      };
+    });
 }
 
 /**
@@ -355,6 +393,10 @@ export async function provisionMemberAccess(
   // Only a password the operator actually typed is applied; otherwise the identity
   // is reused exactly as it is and the slip says the password did not change.
   const passwordSet = !existing || Boolean(typed);
+  // This grant replaced a password the person already used somewhere else.
+  // Adding a seat silently is fine; replacing a password silently is not, so the
+  // audit row carries it and the summary says it out loud.
+  const passwordReplaced = Boolean(existing) && passwordSet;
   if (existing) {
     if (passwordSet) {
       const updated = await updateHeadlessWorkosPassword(existing.id, password);
@@ -441,11 +483,19 @@ export async function provisionMemberAccess(
       entity: "people",
       entityId: personId,
       churchId: seatChurchId,
-      summary: grantedFromMother
+      summary: `${grantedFromMother
         ? `Gave ${fullName} portal access (${roleSlug}) from CRM member ${member.permanentMemberNo} at ${seatChurch.name}, granted by ${church.name}`
-        : `Gave ${fullName} portal access (${roleSlug}) from CRM member ${member.permanentMemberNo}`,
+        : `Gave ${fullName} portal access (${roleSlug}) from CRM member ${member.permanentMemberNo}`}${
+        passwordReplaced ? ", and replaced the password they already used" : ""
+      }`,
       beforeJson: JSON.stringify({ portalAccess: false }),
-      afterJson: JSON.stringify({ portalAccess: true, email, roleSlug, workosUserId }),
+      afterJson: JSON.stringify({
+        portalAccess: true,
+        email,
+        roleSlug,
+        workosUserId,
+        passwordReplaced,
+      }),
     });
   });
 

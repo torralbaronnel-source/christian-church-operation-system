@@ -5,6 +5,7 @@ import {
   credentialSlipText,
   generateTempPassword,
   maskPassword,
+  passwordToProvision,
   validatePassword,
 } from "@/features/access-provisioning/credential-directory";
 
@@ -139,5 +140,57 @@ describe("credential endpoints on ccos-api", () => {
     // The shared helper labels the absent box, which is clearer than the schema's
     // raw report — pin the sentence a person actually reads.
     await expect(response.json()).resolves.toEqual({ error: "Current password is required." });
+  });
+});
+
+// What the dialog posts when it grants access.
+//
+// The screen used to show a freshly generated password in every case, including
+// for a person who already signs in somewhere else — where the worker ignored it
+// and kept their old one. That read as though the screen was about to change a
+// login it never touched, which is exactly what a church admin asked about.
+//
+// One rule now decides, and the case that made it necessary is pinned first.
+describe("the password a grant posts", () => {
+  const onScreen = "Faith-4467-Vine$";
+
+  it("posts nothing for a login that already exists, so it is never replaced", () => {
+    expect(
+      passwordToProvision({ hasLogin: true, resetExisting: false, mode: "auto", typed: onScreen }),
+    ).toBeNull();
+    // Even a password typed by hand must not slip through while the reset is off.
+    expect(
+      passwordToProvision({ hasLogin: true, resetExisting: false, mode: "custom", typed: onScreen }),
+    ).toBeNull();
+  });
+
+  it("posts the password on screen when the operator asks for the reset", () => {
+    // The fault this fixes: leaving the reset on "generate" posted nothing, so
+    // the slip would claim a change that never happened.
+    expect(
+      passwordToProvision({ hasLogin: true, resetExisting: true, mode: "auto", typed: onScreen }),
+    ).toBe(onScreen);
+    expect(
+      passwordToProvision({ hasLogin: true, resetExisting: true, mode: "custom", typed: onScreen }),
+    ).toBe(onScreen);
+  });
+
+  it("lets the worker mint the password for a brand-new login", () => {
+    // Posting nothing is what keeps a browser from pinning a weak password: the
+    // worker generates the one it actually hands over.
+    expect(
+      passwordToProvision({ hasLogin: false, resetExisting: false, mode: "auto", typed: onScreen }),
+    ).toBeNull();
+  });
+
+  it("posts exactly what was typed for a brand-new login", () => {
+    expect(
+      passwordToProvision({
+        hasLogin: false,
+        resetExisting: false,
+        mode: "custom",
+        typed: "  Harbor-Reader-2026  ",
+      }),
+    ).toBe("Harbor-Reader-2026");
   });
 });

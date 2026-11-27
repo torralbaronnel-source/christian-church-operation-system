@@ -21,7 +21,7 @@ beforeEach(async () => {
   vi.resetAllMocks();
   client = createClient({ url: ":memory:" });
   await client.executeMultiple(`
-    CREATE TABLE churches ( id TEXT PRIMARY KEY NOT NULL, slug TEXT NOT NULL );
+    CREATE TABLE churches ( id TEXT PRIMARY KEY NOT NULL, slug TEXT NOT NULL, bir_registered_name TEXT, bir_tin TEXT, bir_rdo_code TEXT, bir_exemption_basis TEXT );
     CREATE TABLE funds (
       id TEXT PRIMARY KEY NOT NULL,
       church_id TEXT NOT NULL,

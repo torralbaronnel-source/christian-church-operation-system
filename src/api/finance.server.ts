@@ -23,6 +23,27 @@ import {
 
 const churchRef = churchRefSchema;
 
+/**
+ * Read access on any one finance grant.
+ *
+ * The books answer to whoever may already see money in this church, so a
+ * treasurer is never blocked by a sub-module the platform added later. A
+ * signed-out caller or a request aimed at another church keeps its own
+ * message — only "this role cannot read that" is worth another try.
+ */
+async function requireAnyFinanceRead(churchId: string | null | undefined, resources: string[]) {
+  let lastError: unknown;
+  for (const resource of resources) {
+    try {
+      return await requirePortalAccess(churchId, resource, "read");
+    } catch (error) {
+      lastError = error;
+      if ((error instanceof Error ? error.message : String(error)) !== "Permission denied.") throw error;
+    }
+  }
+  throw lastError;
+}
+
 export const financeApi = new Hono();
 
 financeApi.use("/*", async (c, next) => {
@@ -342,6 +363,115 @@ financeApi.post("/giving/statement", async (c) => {
   const access = await requirePortalAccess(data.churchId, "finance.donations", "read");
   const { givingStatement } = await import("@/features/finance/finance.server");
   return c.json(await givingStatement(data.memberId, data.year, access.churchId));
+});
+
+// ── Accounting core: the ledger, BIR and QuickBooks ──────────────────────
+//
+// Transport only, like everything above: the rules live in
+// features/finance/ledger-directory.ts and the work in ledger.server.ts.
+
+financeApi.post("/ledger/load", async (c) => {
+  const data = z
+    .object({
+      year: z.number().int().min(2000).max(2100).optional(),
+      throughMonth: z.number().int().min(1).max(12).optional(),
+      churchId: churchRef,
+    })
+    .parse((await readBody(c)) ?? {});
+  const access = await requireAnyFinanceRead(data.churchId, ["finance", ...financeSectionIds.map(financeResource)]);
+  const { loadLedger } = await import("@/features/finance/ledger.server");
+  return c.json(
+    await loadLedger(access.churchId, {
+      ...(data.year ? { year: data.year } : {}),
+      ...(data.throughMonth ? { throughMonth: data.throughMonth } : {}),
+    }),
+  );
+});
+
+financeApi.post("/ledger/post", async (c) => {
+  const data = z.object({ churchId: churchRef }).parse((await readBody(c)) ?? {});
+  // Posting the ledger is recording a money movement, so it asks for the same
+  // grant that recording a transaction asks for.
+  const access = await requirePortalAccess(data.churchId, "finance.transactions", "write");
+  const { postFinanceDocuments } = await import("@/features/finance/ledger.server");
+  return c.json(await postFinanceDocuments(access.churchId));
+});
+
+financeApi.post("/quickbooks/export", async (c) => {
+  const data = z
+    .object({
+      periodKey: z.string().regex(/^\d{4}-\d{2}$/, "Choose the month to export."),
+      churchId: churchRef,
+    })
+    .parse(await readBody(c));
+  const access = await requirePortalAccess(data.churchId, "finance.reports", "write");
+  const { exportQuickBooksPeriod } = await import("@/features/finance/ledger.server");
+  return c.json(await exportQuickBooksPeriod(access.churchId, data.periodKey));
+});
+
+financeApi.post("/bir/identity", async (c) => {
+  const data = z
+    .object({
+      registeredName: z.string().trim().min(1, "Enter the name BIR registered for this church."),
+      tin: z.string().trim().min(1, "Enter the TIN."),
+      rdoCode: z.string().trim().min(1, "Enter the RDO code."),
+      exemptionBasis: z.string().optional(),
+      churchId: churchRef,
+    })
+    .parse(await readBody(c));
+  const access = await requirePortalAccess(data.churchId, "finance.reports", "write");
+  const { saveBirIdentity } = await import("@/features/finance/ledger.server");
+  return c.json(await saveBirIdentity(access.churchId, data));
+});
+
+financeApi.post("/bir/series", async (c) => {
+  const data = z
+    .object({
+      documentKind: z.enum(["official-receipt", "sales-invoice", "cash-invoice", "acknowledgement-receipt"]),
+      atpNo: z.string().default(""),
+      prefix: z.string().trim().min(1, "A series needs a prefix."),
+      nextNumber: z.number().int().min(1).default(1),
+      padding: z.number().int().min(1).max(12).default(6),
+      churchId: churchRef,
+    })
+    .parse(await readBody(c));
+  const access = await requirePortalAccess(data.churchId, "finance.reports", "write");
+  const { saveDocumentSeries } = await import("@/features/finance/ledger.server");
+  return c.json(await saveDocumentSeries(access.churchId, data));
+});
+
+financeApi.post("/bir/tax-code", async (c) => {
+  const data = z
+    .object({
+      code: z.string().trim().min(1, "Give the tax code a short code."),
+      name: z.string().default(""),
+      kind: z.enum(["vatable", "vat-exempt", "zero-rated", "income-tax-exempt"]),
+      rateBp: z.number().int().min(0).max(10_000),
+      birForm: z.string().optional(),
+      effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date the rate takes effect."),
+      source: z.string().trim().min(1, "Say where this rate came from."),
+      churchId: churchRef,
+    })
+    .parse(await readBody(c));
+  const access = await requirePortalAccess(data.churchId, "finance.reports", "write");
+  const { saveTaxCode } = await import("@/features/finance/ledger.server");
+  return c.json(await saveTaxCode(access.churchId, data));
+});
+
+financeApi.post("/bir/filing", async (c) => {
+  const data = z
+    .object({
+      formCode: z.string().trim().min(1, "Choose the BIR form."),
+      periodLabel: z.string().trim().min(1, "Choose the period."),
+      status: z.enum(["open", "filed", "paid", "not-required"]),
+      amountMinor: z.number().int().min(0).default(0),
+      reference: z.string().optional(),
+      churchId: churchRef,
+    })
+    .parse(await readBody(c));
+  const access = await requirePortalAccess(data.churchId, "finance.reports", "write");
+  const { saveFiling } = await import("@/features/finance/ledger.server");
+  return c.json(await saveFiling(access.churchId, data));
 });
 
 financeApi.onError((error, c) => {

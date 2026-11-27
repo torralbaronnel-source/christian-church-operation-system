@@ -14,6 +14,7 @@ import type { UnlinkedMember } from "./provisioning.server";
 import {
   credentialSlipText,
   generateTempPassword,
+  passwordToProvision,
   validatePassword,
   type CredentialSlip,
 } from "./credential-directory";
@@ -51,6 +52,10 @@ export function ProvisionMemberDialog({
   const [title, setTitle] = useState("");
   const [mode, setMode] = useState<"auto" | "custom">("auto");
   const [password, setPassword] = useState(() => generateTempPassword());
+  // Off until the operator asks for it. A person who already signs in somewhere
+  // keeps the password their own church gave them; replacing it is a decision,
+  // never a side effect of seating them here.
+  const [resetExisting, setResetExisting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [slip, setSlip] = useState<CredentialSlip | null>(null);
@@ -87,13 +92,20 @@ export function ProvisionMemberDialog({
     setTitle("");
     setMode("auto");
     setPassword(generateTempPassword());
+    setResetExisting(false);
     setError("");
     setSlip(null);
     setCopied(false);
     setQuery("");
   }
 
-  const passwordProblem = mode === "custom" ? validatePassword(password) : null;
+  // One address is one login everywhere. So a member who already signs in keeps
+  // that password unless the operator turns the reset on deliberately — offering
+  // a password that would never be used is what made this screen look like it
+  // was about to change a login it left alone.
+  const replacesPassword = !selected?.hasLogin || resetExisting;
+  const passwordProblem =
+    replacesPassword && mode === "custom" ? validatePassword(password) : null;
   const loginEmail = (email || selected?.email || "").trim();
   const canSubmit = Boolean(selected) && Boolean(loginEmail) && !busy && !passwordProblem;
 
@@ -106,8 +118,14 @@ export function ProvisionMemberDialog({
         churchId,
         memberId: selected.id,
         email: loginEmail,
-        // "auto" posts no password: the worker generates what it hands over.
-        password: mode === "custom" ? password.trim() : null,
+        // What gets posted is decided by one rule, so the screen and the worker
+        // cannot disagree about whether a password is being set.
+        password: passwordToProvision({
+          hasLogin: selected.hasLogin,
+          resetExisting,
+          mode,
+          typed: password,
+        }),
         roleSlug,
         title: title.trim() || null,
       });
@@ -237,6 +255,7 @@ export function ProvisionMemberDialog({
                         setSelected(member);
                         setEmail(member.email ?? "");
                         setTitle("");
+                        setResetExisting(false);
                       }}
                       className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs transition-colors hover:bg-muted ${active ? "bg-muted" : ""}`}
                     >
@@ -261,9 +280,39 @@ export function ProvisionMemberDialog({
                   <p className="rounded-md border border-dashed bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
                     {selected.fullName} stays a member of {selected.churchName ?? "another church"} —
                     this roll is shared, and nothing about that membership changes. What you grant
-                    here is a seat inside this church, with the role you pick. If they already have a
-                    password, it keeps working and opens both churches.
+                    here is a seat inside this church, with the role you pick.
                   </p>
+                )}
+
+                {/* A login that already exists is not a password to hand out. The
+                    password box used to sit here offering a fresh one that the
+                    worker then ignored, which read as though the screen was about
+                    to change a login it never touched. The reset is now a decision
+                    the operator makes in the open, with the cost named. */}
+                {selected.hasLogin && (
+                  <div className="space-y-1.5 rounded-md border bg-muted/40 px-3 py-2 text-[11px]">
+                    <p>
+                      <span className="font-medium">{selected.fullName}</span> already signs in
+                      {selected.signsInAt ? ` at ${selected.signsInAt}` : ""} with this address.
+                      That password keeps working and opens this church too — nothing here changes
+                      it.
+                    </p>
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={resetExisting}
+                        onChange={(event) => setResetExisting(event.target.checked)}
+                      />
+                      Reset their password instead
+                    </label>
+                    {resetExisting && (
+                      <p role="alert" className="text-destructive">
+                        This replaces the password they use
+                        {selected.signsInAt ? ` at ${selected.signsInAt}` : ""} as well. One password
+                        opens every church they hold, so tell them before you do it.
+                      </p>
+                    )}
+                  </div>
                 )}
                 <label className="block space-y-1 text-xs">
                   <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -313,52 +362,54 @@ export function ProvisionMemberDialog({
                   </label>
                 </div>
 
-                <fieldset className="space-y-2 rounded-md border p-2">
-                  <legend className="px-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                    Password
-                  </legend>
-                  <div className="flex flex-wrap gap-3 text-[11px]">
-                    <label className="flex items-center gap-1.5">
-                      <input
-                        type="radio"
-                        name="password-mode"
-                        checked={mode === "auto"}
-                        onChange={() => setMode("auto")}
-                      />
-                      Generate a secure password
-                    </label>
-                    <label className="flex items-center gap-1.5">
-                      <input
-                        type="radio"
-                        name="password-mode"
-                        checked={mode === "custom"}
-                        onChange={() => setMode("custom")}
-                      />
-                      Set a custom password
-                    </label>
-                  </div>
-                  {mode === "auto" ? (
-                    <p className="rounded-md border bg-muted/40 px-2 py-1.5 font-mono text-[11px]">
-                      {password}
-                    </p>
-                  ) : (
-                    <>
-                      <Input
-                        aria-label="Custom password"
-                        className={fieldClass}
-                        value={password}
-                        onChange={(event) => setPassword(event.target.value)}
-                        placeholder="At least 8 characters"
-                      />
-                      <p
-                        role={passwordProblem ? "alert" : undefined}
-                        className="text-[10px] text-destructive"
-                      >
-                        {passwordProblem ?? ""}
+                {replacesPassword && (
+                  <fieldset className="space-y-2 rounded-md border p-2">
+                    <legend className="px-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                      Password
+                    </legend>
+                    <div className="flex flex-wrap gap-3 text-[11px]">
+                      <label className="flex items-center gap-1.5">
+                        <input
+                          type="radio"
+                          name="password-mode"
+                          checked={mode === "auto"}
+                          onChange={() => setMode("auto")}
+                        />
+                        Generate a secure password
+                      </label>
+                      <label className="flex items-center gap-1.5">
+                        <input
+                          type="radio"
+                          name="password-mode"
+                          checked={mode === "custom"}
+                          onChange={() => setMode("custom")}
+                        />
+                        Set a custom password
+                      </label>
+                    </div>
+                    {mode === "auto" ? (
+                      <p className="rounded-md border bg-muted/40 px-2 py-1.5 font-mono text-[11px]">
+                        {password}
                       </p>
-                    </>
-                  )}
-                </fieldset>
+                    ) : (
+                      <>
+                        <Input
+                          aria-label="Custom password"
+                          className={fieldClass}
+                          value={password}
+                          onChange={(event) => setPassword(event.target.value)}
+                          placeholder="At least 8 characters"
+                        />
+                        <p
+                          role={passwordProblem ? "alert" : undefined}
+                          className="text-[10px] text-destructive"
+                        >
+                          {passwordProblem ?? ""}
+                        </p>
+                      </>
+                    )}
+                  </fieldset>
+                )}
               </>
             )}
 

@@ -72,6 +72,13 @@ export const churches = sqliteTable(
     sidebarStyle: text("sidebar_style").notNull().default("light"), // light | brand | dark
     borderRadius: text("border_radius").notNull().default("standard"), // compact | standard | rounded | smooth
     tagline: text("tagline"),
+    // BIR identity. A church is not automatically tax exempt, so the basis its
+    // exemption rests on is stored as a sentence a reviewer can read, never
+    // assumed from the fact that it is a church.
+    birRegisteredName: text("bir_registered_name"),
+    birTin: text("bir_tin"),
+    birRdoCode: text("bir_rdo_code"),
+    birExemptionBasis: text("bir_exemption_basis"),
     terminologyConfig: text("terminology_config"), // JSON: the church's own wording
     memberCardConfig: text("member_card_config"), // JSON: digital pass extras
     // Platform governance. The console may lock a church's branding, so the
@@ -604,6 +611,201 @@ export const budgets = sqliteTable(
     uniqueIndex("budgets_church_dept_period_idx").on(table.churchId, table.department, table.period),
     index("budgets_church_ministry_idx").on(table.churchId, table.ministryId),
   ],
+);
+
+/**
+ * The chart of accounts — one row per line the books can post to.
+ *
+ * `qbType` holds the QuickBooks Online `AccountType` verbatim (Bank, Equity,
+ * Income, Expense...), so an export carries the value QuickBooks expects with
+ * no translation table of its own. Money is centavos, as everywhere in finance.
+ */
+export const ledgerAccounts = sqliteTable(
+  "ledger_accounts",
+  {
+    id: text("id").primaryKey(), // lac_<slug>_<code>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    accountClass: text("account_class").notNull().default("expense"), // asset | liability | equity | income | expense
+    qbType: text("qb_type").notNull().default("Expense"),
+    normalSide: text("normal_side").notNull().default("debit"), // debit | credit
+    fundId: text("fund_id").references(() => funds.id, { onDelete: "set null" }),
+    qbAccountId: text("qb_account_id"),
+    qbAccountName: text("qb_account_name"),
+    isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("ledger_accounts_church_code_idx").on(table.churchId, table.code)],
+);
+
+/**
+ * One balanced accounting document. The money sits on the lines below, so
+ * nothing here can claim a balance it does not have.
+ */
+export const journalEntries = sqliteTable(
+  "journal_entries",
+  {
+    id: text("id").primaryKey(), // je_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    entryNo: text("entry_no").notNull().default(""), // JE-2026-0001
+    entryDate: text("entry_date").notNull(),
+    memo: text("memo"),
+    sourceType: text("source_type"), // offering | donation | expense | transfer | adjustment | opening
+    sourceId: text("source_id"),
+    status: text("status").notNull().default("posted"), // posted | void
+    reversalOf: text("reversal_of"),
+    voidReason: text("void_reason"),
+    // The BIR treatment this entry carries. A rate is only ever read from the
+    // dated tax_codes row that was current on `entryDate`.
+    taxCodeId: text("tax_code_id"),
+    documentKind: text("document_kind"),
+    documentNo: text("document_no"),
+    vatableMinor: integer("vatable_minor").notNull().default(0),
+    vatAmountMinor: integer("vat_amount_minor").notNull().default(0),
+    vatExemptMinor: integer("vat_exempt_minor").notNull().default(0),
+    zeroRatedMinor: integer("zero_rated_minor").notNull().default(0),
+    qbExportId: text("qb_export_id"),
+    ...timestamps,
+  },
+  (table) => [
+    index("journal_entries_church_date_idx").on(table.churchId, table.entryDate),
+    index("journal_entries_church_source_idx").on(table.churchId, table.sourceType, table.sourceId),
+    index("journal_entries_church_export_idx").on(table.churchId, table.qbExportId),
+  ],
+);
+
+/** One side of an entry. A line is a debit or a credit, never both. */
+export const journalLines = sqliteTable(
+  "journal_lines",
+  {
+    id: text("id").primaryKey(), // jl_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => journalEntries.id, { onDelete: "cascade" }),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => ledgerAccounts.id),
+    fundId: text("fund_id").references(() => funds.id, { onDelete: "set null" }),
+    debitMinor: integer("debit_minor").notNull().default(0),
+    creditMinor: integer("credit_minor").notNull().default(0),
+    memo: text("memo"),
+    ...timestamps,
+  },
+  (table) => [
+    index("journal_lines_entry_idx").on(table.entryId),
+    index("journal_lines_church_account_idx").on(table.churchId, table.accountId),
+  ],
+);
+
+/**
+ * A tax rate that applied from a stated date, with where it came from.
+ *
+ * A rate is never computed from memory: an entry posted in March keeps the row
+ * that was current in March, even after the rate changes.
+ */
+export const taxCodes = sqliteTable(
+  "tax_codes",
+  {
+    id: text("id").primaryKey(), // tax_<slug>_<code>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    kind: text("kind").notNull(), // vatable | vat-exempt | zero-rated | income-tax-exempt
+    rateBp: integer("rate_bp").notNull().default(0), // basis points: 1200 = 12.00%
+    birForm: text("bir_form"),
+    effectiveFrom: text("effective_from").notNull(),
+    effectiveTo: text("effective_to"),
+    source: text("source"),
+    isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("tax_codes_church_code_from_idx").on(table.churchId, table.code, table.effectiveFrom)],
+);
+
+/**
+ * A registered receipt or invoice series. Without an Authority to Print there
+ * is no official document, however official the paper looks.
+ */
+export const birDocumentSeries = sqliteTable(
+  "bir_document_series",
+  {
+    id: text("id").primaryKey(), // bds_<slug>_<kind>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    documentKind: text("document_kind").notNull(),
+    atpNo: text("atp_no"),
+    prefix: text("prefix").notNull().default(""),
+    nextNumber: integer("next_number").notNull().default(1),
+    padding: integer("padding").notNull().default(6),
+    effectiveFrom: text("effective_from"),
+    effectiveTo: text("effective_to"),
+    isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("bir_document_series_church_kind_idx").on(table.churchId, table.documentKind)],
+);
+
+/** One BIR return for one period, with the due date it was judged by. */
+export const birFilings = sqliteTable(
+  "bir_filings",
+  {
+    id: text("id").primaryKey(), // bif_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    formCode: text("form_code").notNull(), // 2550Q | 1601C | 1701 ...
+    periodLabel: text("period_label").notNull(), // 2026-01 | 2026-Q1 | 2026
+    periodStart: text("period_start").notNull(),
+    periodEnd: text("period_end").notNull(),
+    dueDate: text("due_date").notNull(),
+    status: text("status").notNull().default("open"), // open | filed | paid | not-required
+    amountMinor: integer("amount_minor").notNull().default(0),
+    reference: text("reference"),
+    filedAt: text("filed_at"),
+    notes: text("notes"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("bir_filings_church_form_period_idx").on(table.churchId, table.formCode, table.periodLabel),
+    index("bir_filings_church_due_idx").on(table.churchId, table.dueDate),
+  ],
+);
+
+/**
+ * One export per church per period. The unique index is what makes the export
+ * idempotent: asking for the same month twice returns the batch that exists
+ * instead of posting the church's money into QuickBooks a second time.
+ */
+export const qbExportBatches = sqliteTable(
+  "qb_export_batches",
+  {
+    id: text("id").primaryKey(), // qbx_<slug>_<nn>
+    churchId: text("church_id")
+      .notNull()
+      .references(() => churches.id, { onDelete: "cascade" }),
+    periodKey: text("period_key").notNull(), // 2026-01
+    status: text("status").notNull().default("draft"), // draft | exported | pushed
+    entryCount: integer("entry_count").notNull().default(0),
+    totalDebitMinor: integer("total_debit_minor").notNull().default(0),
+    totalCreditMinor: integer("total_credit_minor").notNull().default(0),
+    payloadJson: text("payload_json"),
+    reference: text("reference"),
+    exportedAt: text("exported_at"),
+    pushedAt: text("pushed_at"),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("qb_export_batches_church_period_idx").on(table.churchId, table.periodKey)],
 );
 
 /**

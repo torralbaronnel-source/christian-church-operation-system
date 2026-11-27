@@ -284,6 +284,58 @@ describe("who a mother church may give portal access to", () => {
     });
   });
 
+  // What the picker tells the dialog about a login that already exists.
+  //
+  // One address is one login everywhere, so a person offered here may already
+  // have a password their own church gave them. The dialog must know, or it
+  // offers a fresh password that would either be ignored (confusing) or replace
+  // the one they use (harmful). These pin the two facts it reads.
+  describe("the login a person already has", () => {
+    it("says a daughter's member already signs in, and names her church", async () => {
+      await seedMember({
+        id: "mem_yt_ronnel",
+        churchId: YT,
+        memberNo: "CCOS-2026-00016",
+        first: "Ronnel",
+        last: "Torralba",
+        email: "ronnel@example.com",
+      });
+      await seedPerson("per_yt_ronnel", YT, "ronnel@example.com", true);
+
+      const rows = await listUnlinkedMembers(TB);
+      const ronnel = rows.find((row) => row.id === "mem_yt_ronnel");
+      expect(ronnel?.hasLogin).toBe(true);
+      expect(ronnel?.signsInAt).toBe("Yes Team");
+    });
+
+    it("says nothing about a login for someone who has never signed in", async () => {
+      const rows = await listUnlinkedMembers(TB);
+      const aaron = rows.find((row) => row.id === "mem_yt_002");
+      expect(aaron?.hasLogin).toBe(false);
+      expect(aaron?.signsInAt).toBeNull();
+    });
+
+    it("treats a half-finished invitation as no login at all", async () => {
+      // A portal row with no identity is an invitation that never finished. It
+      // must not be mistaken for a password the person already uses, or the
+      // dialog would refuse to make the one they were promised.
+      await seedMember({
+        id: "mem_yt_new",
+        churchId: YT,
+        memberNo: "CCOS-2026-00017",
+        first: "New",
+        last: "Person",
+        email: "new@example.com",
+      });
+      await seedPerson("per_yt_new", YT, "new@example.com", false);
+
+      const rows = await listUnlinkedMembers(TB);
+      const person = rows.find((row) => row.id === "mem_yt_new");
+      expect(person?.hasLogin).toBe(false);
+      expect(person?.signsInAt).toBeNull();
+    });
+  });
+
   describe("the seat's church", () => {
     it("lets the mother church grant access to a daughter's member", async () => {
       const owned = await ownsRecordOf({
