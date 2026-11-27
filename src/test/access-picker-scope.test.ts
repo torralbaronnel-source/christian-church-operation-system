@@ -15,11 +15,15 @@ import { ownsRecordOf } from "@/lib/church-scope.server";
 // Two rules are pinned here, both against a real database:
 //
 //   - the picker reads the roll the open church works on, and nothing beyond it
-//   - the seat is filed where the person stands, so a daughter's member gets a
-//     login to the daughter church, not to the mother's
+//   - it asks only whether an address already opens THIS church, because a seat is
+//     per church — so a daughter's member who already signs in at her own church
+//     is still offered at the mother's, which is the whole reason a mother church
+//     seats her people at all
 //
-// The second one is the lesson from the roll merge: relabelling somebody's church
-// is how Yes Team's people ended up reading as The Blessed Church's.
+// The seat itself is filed at the church the operator stands in, while the
+// person's CRM row keeps standing on the roll it always stood on. Relabelling
+// somebody's church is how Yes Team's people ended up reading as The Blessed
+// Church's, so that is the one thing the grant must never do.
 
 vi.mock("@/lib/db.server", () => ({ getDb: vi.fn() }));
 
@@ -188,11 +192,45 @@ describe("who a mother church may give portal access to", () => {
       expect(rows.map((row) => row.id)).not.toContain("mem_tb_002");
     });
 
-    it("still offers the daughter's row of the same person, because a seat is per church", async () => {
-      // This is the real twin: one human, two rolls. Her seat at the mother church
-      // must not hide her daughter row, or the daughter can never seat her.
+    it("offers a daughter's member who already signs in at her own church", async () => {
+      // The live complaint: Ronnel Torralba signs in at Yes Team, so his address
+      // was counted as "already has access" and he never appeared in the mother's
+      // picker — the one place a seat inside The Blessed Church could be given.
       await seedMember({
-        id: "mem_tb_001_human",
+        id: "mem_yt_ronnel",
+        churchId: YT,
+        memberNo: "CCOS-2026-00016",
+        first: "Ronnel",
+        last: "Torralba",
+        email: "ronnel@example.com",
+      });
+      await seedPerson("per_yt_ronnel", YT, "ronnel@example.com", true);
+      const rows = await listUnlinkedMembers(TB);
+      expect(rows.map((row) => row.id)).toContain("mem_yt_ronnel");
+    });
+
+    it("hides her once she already holds a seat at this church", async () => {
+      // Granting twice is not a second seat, it is the same seat asked for again.
+      await seedMember({
+        id: "mem_yt_ronnel",
+        churchId: YT,
+        memberNo: "CCOS-2026-00016",
+        first: "Ronnel",
+        last: "Torralba",
+        email: "ronnel@example.com",
+      });
+      await seedPerson("per_yt_ronnel", YT, "ronnel@example.com", true);
+      await seedPerson("per_tb_ronnel", TB, "ronnel@example.com", true);
+      const rows = await listUnlinkedMembers(TB);
+      expect(rows.map((row) => row.id)).not.toContain("mem_yt_ronnel");
+    });
+
+    it("still offers her own row in her own church's picker", async () => {
+      // The real twin: one human, two rolls. Her seat at the mother church must
+      // not hide her daughter row from the daughter, or the daughter can never
+      // seat her own member.
+      await seedMember({
+        id: "mem_tb_joy",
         churchId: TB,
         memberNo: "CCOS-2026-00004",
         first: "Joyful",
@@ -208,9 +246,11 @@ describe("who a mother church may give portal access to", () => {
         last: "Papilla",
         email: "papillajoyful@gmail.com",
       });
-      const rows = await listUnlinkedMembers(TB);
+      const rows = await listUnlinkedMembers(YT);
       expect(rows.map((row) => row.id)).toContain("mem_yt_joy");
-      expect(rows.map((row) => row.id)).not.toContain("mem_tb_001_human");
+      // She already holds a mother seat, so the mother's picker stays quiet.
+      const atMother = await listUnlinkedMembers(TB);
+      expect(atMother.map((row) => row.id)).not.toContain("mem_tb_joy");
     });
 
     it("never offers a folded or archived row", async () => {

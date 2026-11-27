@@ -63,6 +63,7 @@ const TABLES: Array<[string, unknown]> = [
   ["person_role_assignments", schema.personRoleAssignments],
   ["audit_logs", schema.auditLogs],
   ["login_identities", schema.loginIdentities],
+  ["church_relationships", schema.churchRelationships],
 ];
 
 let client: Client;
@@ -265,5 +266,89 @@ describe("setting a password on a person with no account yet", () => {
     );
     expect(vi.mocked(findWorkosStaff)).not.toHaveBeenCalled();
     expect(vi.mocked(createHeadlessWorkosUser)).not.toHaveBeenCalled();
+  });
+});
+
+// A mother church seats her daughter's people. The live complaint: Ronnel
+// Torralba signs in at Yes Team, so his address counted as "already has access"
+// and he could never be given a seat inside The Blessed Church.
+//
+describe("a mother church seating a daughter's member", () => {
+  const MOTHER = { id: "cch_tbchurch_03", slug: "tbchurch", name: "The Blessed Church" };
+
+  async function seedAsMother() {
+    await insert("INSERT INTO churches (id, slug, name, status) VALUES (?, ?, ?, ?)", [
+      MOTHER.id,
+      MOTHER.slug,
+      MOTHER.name,
+      "active",
+    ]);
+    await insert(
+      `INSERT INTO church_relationships (id, parent_church_id, child_church_id, relationship_type, status)
+       VALUES (?, ?, ?, ?, ?)`,
+      ["rel_tb_yt", MOTHER.id, CHURCH.id, "mother-daughter", "active"],
+    );
+    await insert("INSERT INTO roles (id, church_id, slug, name) VALUES (?, ?, ?, ?)", [
+      "rol_tb_member",
+      MOTHER.id,
+      "member",
+      "Member",
+    ]);
+  }
+
+  it("files the seat at the mother church, on the login she already had", async () => {
+    await seedAsMother();
+    // She already signs in at her own church, with this exact identity.
+    await insert("UPDATE people SET workos_user_id = ? WHERE id = ?", ["user_shared", PERSON.id]);
+    vi.mocked(findWorkosStaff).mockResolvedValue({
+      ok: true,
+      data: { data: [{ id: "user_shared" }] },
+    } as never);
+
+    await provisionMemberAccess(
+      MOTHER.id,
+      { memberId: MEMBER.id, email: MEMBER.email, roleSlug: "member" },
+      "dev-console",
+    );
+
+    // One login, two seats — not a second account for the same human.
+    const seats = await rows(
+      `SELECT church_id, workos_user_id FROM people WHERE email = '${MEMBER.email}' ORDER BY church_id`,
+    );
+    expect(seats).toEqual([
+      { church_id: MOTHER.id, workos_user_id: "user_shared" },
+      { church_id: CHURCH.id, workos_user_id: "user_shared" },
+    ]);
+
+    // The grant changed nothing about her membership: her CRM row is still hers.
+    const roll = await rows(`SELECT church_id FROM church_members WHERE id = '${MEMBER.id}'`);
+    expect(roll[0]?.["church_id"]).toBe(CHURCH.id);
+
+    // Another church seating her must never change the password she already uses.
+    expect(vi.mocked(updateHeadlessWorkosPassword)).not.toHaveBeenCalled();
+    expect(vi.mocked(createHeadlessWorkosUser)).not.toHaveBeenCalled();
+
+    // The role is the mother's own, so it grants the modules she was picked for.
+    const assignments = await rows(
+      `SELECT church_id, role_id FROM person_role_assignments WHERE church_id = '${MOTHER.id}'`,
+    );
+    expect(assignments).toEqual([{ church_id: MOTHER.id, role_id: "rol_tb_member" }]);
+  });
+
+  it("refuses to grant the same seat twice, naming the church she already opens", async () => {
+    await seedAsMother();
+    await insert(
+      `INSERT INTO people (id, church_id, workos_user_id, full_name, email, role_slug, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ["ppl_tb_ronnel", MOTHER.id, "user_shared", "Joyful Papilla", MEMBER.email, "member", "active"],
+    );
+
+    await expect(
+      provisionMemberAccess(
+        MOTHER.id,
+        { memberId: MEMBER.id, email: MEMBER.email, roleSlug: "member" },
+        "dev-console",
+      ),
+    ).rejects.toThrow(/already signs in at The Blessed Church/i);
   });
 });

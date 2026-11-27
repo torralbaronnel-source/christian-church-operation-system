@@ -259,9 +259,10 @@ export function ProvisionMemberDialog({
               <>
                 {selected.fromDaughter && (
                   <p className="rounded-md border border-dashed bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
-                    {selected.fullName} stands on the roll of{" "}
-                    {selected.churchName ?? "a daughter church"}, so the seat, the role and the sign-in
-                    link are all filed there. They will sign in to that church, not this one.
+                    {selected.fullName} stays a member of {selected.churchName ?? "another church"} —
+                    this roll is shared, and nothing about that membership changes. What you grant
+                    here is a seat inside this church, with the role you pick. If they already have a
+                    password, it keeps working and opens both churches.
                   </p>
                 )}
                 <label className="block space-y-1 text-xs">

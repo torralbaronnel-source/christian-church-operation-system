@@ -196,15 +196,21 @@ export async function listUnlinkedMembers(churchId: string, query = ""): Promise
     db
       .select({ churchId: people.churchId, email: people.email, workosUserId: people.workosUserId })
       .from(people)
-      .where(inArray(people.churchId, scopeIds)),
+      // The open church is always read, even if a stored policy listed the
+      // daughters alone, so a seat that already opens this church is never missed.
+      .where(inArray(people.churchId, [...new Set([churchId, ...scopeIds])])),
   ]);
   // Only a row that points at an identity counts as linked. Counting a bare
   // email hid exactly the people who needed help: an invited row with no
   // identity made the member invisible here and refused a password over there.
   //
-  // The set is keyed by church as well as address, because a seat is per church:
-  // an admin who already signs in at the mother church still has no seat at her
-  // daughter's, and the daughter's roll must offer her once.
+  // A seat is per church, so the question is never "does this address sign in
+  // anywhere" but "does it already open THIS church".
+  //
+  // Keying the answer on the roll the member stands on hid the one person the
+  // mother's picker exists for: a daughter's member who already signs in at her
+  // own church was left out of the mother's list, so she could never be given a
+  // seat at the mother's.
   const taken = new Set(
     personRows
       .filter((row) => (row.workosUserId ?? "").trim().length > 0)
@@ -217,7 +223,7 @@ export async function listUnlinkedMembers(churchId: string, query = ""): Promise
     .filter((member) => {
       const email = (member.email ?? "").trim();
       // No email on file cannot be matched, so the member stays offerable.
-      return !email || !taken.has(`${member.churchId}|${normalizeEmail(email)}`);
+      return !email || !taken.has(`${churchId}|${normalizeEmail(email)}`);
     })
     .filter((member) => {
       if (!needle) return true;
@@ -284,19 +290,24 @@ export async function provisionMemberAccess(
   });
   if (!owned.owns) throw new Error(owned.reason);
 
-  // The seat is filed where the person actually stands, so their password opens
-  // the church whose roll they are on. Filing a daughter's member under her
-  // mother would hand them a login to a church they are not a member of, and the
-  // roll merge taught us what relabelling somebody's church costs.
-  const seatChurchId = onRoll.churchId;
-  const seatChurch = seatChurchId === churchId ? church : await churchById(seatChurchId);
-  if (!seatChurch) throw new Error("Church not found");
-  const grantedFromMother = seatChurchId !== churchId;
+  // The seat is filed at the church the operator is standing in, because a seat is
+  // a door, not a membership claim: it says "this login may open this church".
+  // The person's CRM row stays on the roll they actually stand on and is never
+  // relabelled — the roll merge taught us what relabelling somebody's church costs.
+  //
+  // Filing the seat on the member's own roll instead refused the very grant the
+  // mother's picker was built for: a daughter's member who already signs in at
+  // her own church was reported as "already signs in" and given no seat here.
+  const seatChurchId = churchId;
+  const seatChurch = church;
+  const grantedFromMother = onRoll.churchId !== churchId;
 
+  // The member row is read on the roll they stand on, which a mother church may
+  // reach even though the seat lands above it.
   const [member] = await db
     .select()
     .from(churchMembers)
-    .where(and(eq(churchMembers.id, input.memberId), eq(churchMembers.churchId, seatChurchId)));
+    .where(and(eq(churchMembers.id, input.memberId), eq(churchMembers.churchId, onRoll.churchId)));
   if (!member) throw new Error("That member belongs to another church.");
 
   const email = normalizeEmail(input.email ?? member.email ?? "");
@@ -316,7 +327,7 @@ export async function provisionMemberAccess(
   const alreadySignsIn = sameEmail.find((row) => (row.workosUserId ?? "").trim().length > 0);
   if (alreadySignsIn) {
     throw new Error(
-      `${alreadySignsIn.fullName} already signs in with that email. Set their password instead of granting access again.`,
+      `${alreadySignsIn.fullName} already signs in at ${church.name} with that email. Set their password instead of granting access again.`,
     );
   }
   // A portal row with no identity is an invitation that never finished: it is
