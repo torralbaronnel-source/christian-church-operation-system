@@ -149,8 +149,10 @@ function Navigation({
   // The church's own words for the menu: a parish reading "Ministries" is not
   // the same church as one that calls them "Life Groups".
   const terms = useChurchTerminology();
+  // `min-h-11` on a phone is the 44px a thumb needs; the desktop rail keeps its
+  // compact 32px rows, where a mouse pointer does the aiming.
   const itemClass = (active: boolean) =>
-    `flex min-h-8 items-center gap-2.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
+    `flex min-h-11 items-center gap-2.5 rounded-md px-2.5 text-xs font-medium transition-colors md:min-h-8 ${
       active
         ? "bg-accent text-accent-foreground"
         : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
@@ -444,7 +446,7 @@ function Navigation({
                         })}
                         onClick={onNavigate}
                         title={entry.label}
-                        className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                        className={`flex min-h-10 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors md:min-h-7 ${
                           activePath === "/landing-page" && part === entry.id
                             ? "bg-accent text-accent-foreground"
                             : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
@@ -468,7 +470,7 @@ function Navigation({
                         })}
                         onClick={onNavigate}
                         title={entry.label}
-                        className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                        className={`flex min-h-10 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors md:min-h-7 ${
                           activePath === "/branding" && part === entry.id
                             ? "bg-accent text-accent-foreground"
                             : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
@@ -499,7 +501,7 @@ function Navigation({
                           })}
                           onClick={onNavigate}
                           title={entry.label}
-                          className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                          className={`flex min-h-10 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors md:min-h-7 ${
                             activePath === "/settings" && part === entry.id
                               ? "bg-accent text-accent-foreground"
                               : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
@@ -520,7 +522,7 @@ function Navigation({
                         search={{ tab: entry.id === "users" ? undefined : entry.id }}
                         onClick={onNavigate}
                         title={entry.label}
-                        className={`flex min-h-7 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                        className={`flex min-h-10 items-center gap-2 rounded-md px-2 text-[11px] font-medium transition-colors md:min-h-7 ${
                           activePath === "/users-roles" && userManagementView === entry.id
                             ? "bg-accent text-accent-foreground"
                             : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
@@ -537,6 +539,37 @@ function Navigation({
         </div>
       </div>
     </nav>
+  );
+}
+
+/**
+ * The church's own mark, exactly as the side bar shows it.
+ *
+ * One definition for the desktop rail and the phone drawer. Before this, the
+ * rail showed the church's uploaded logo while the drawer drew a generic church
+ * glyph in its place, so the logo the church set was missing from the menu on a
+ * phone. A visitor with no account gets the COSS mark instead.
+ */
+function SidebarBrandMark({ size }: { size: "rail" | "drawer" }) {
+  const auth = useAuth();
+  const logoUrl = auth.authenticated ? auth.user.church.logoUrl : undefined;
+  const box = size === "rail" ? "h-6 w-6" : "h-7 w-7";
+  const glyph = size === "rail" ? "h-3.5 w-3.5" : "h-4 w-4";
+
+  return (
+    <span
+      className={`grid ${box} shrink-0 place-items-center overflow-hidden rounded-md ${
+        auth.authenticated ? "bg-primary text-primary-foreground" : "bg-surface"
+      }`}
+    >
+      {logoUrl ? (
+        <img src={logoUrl} alt="" className={`${box} object-contain`} />
+      ) : auth.authenticated ? (
+        <Church className={glyph} />
+      ) : (
+        <img src="/brand/coss-mark.png" alt="" className={`${box} object-contain`} />
+      )}
+    </span>
   );
 }
 
@@ -596,7 +629,17 @@ export function AppShell({ children }: { children: ReactNode }) {
         (pathname === "/finance" ? "Finance" : pathname === "/" ? "Dashboard" : pathname === "/ministries" ? "Ministries" : "Page")));
 
   return (
-    <div className="flex min-h-screen w-full bg-background">
+    <div
+      data-portal-shell
+      className="flex min-h-screen w-full bg-background"
+      style={{
+        // The notch and the home bar are part of the screen on a phone. Without
+        // these the side of a page slides under a curved edge and the last card
+        // sits behind the bar you swipe up from.
+        paddingLeft: "env(safe-area-inset-left)",
+        paddingRight: "env(safe-area-inset-right)",
+      }}
+    >
       <aside
         className={`hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] md:sticky md:top-0 md:flex md:h-screen ${collapsed ? "w-14" : "w-56"}`}
       >
@@ -615,9 +658,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Button>
           {!collapsed && (
             <span className="flex min-w-0 items-center gap-2">
-              <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md ${auth.authenticated ? "bg-primary text-primary-foreground" : "bg-surface"}`}>
-                {auth.authenticated && auth.user.church.logoUrl ? <img src={auth.user.church.logoUrl} alt="" className="h-6 w-6 object-contain" /> : auth.authenticated ? <Church className="h-3.5 w-3.5" /> : <img src="/brand/coss-mark.png" alt="" className="h-6 w-6 object-contain" />}
-              </span>
+              <SidebarBrandMark size="rail" />
               <span className="truncate text-[13px] font-semibold">{churchLabel}</span>
             </span>
           )}
@@ -647,22 +688,25 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3 md:px-5">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3 pt-[env(safe-area-inset-top)] md:h-12 md:px-5 md:pt-0">
           <div className="flex min-w-0 items-center gap-2 text-xs">
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" className="h-8 w-8 md:hidden" aria-label="Open menu">
+                <Button type="button" variant="ghost" size="icon" className="h-10 w-10 md:hidden" aria-label="Open menu">
                   <Menu />
                 </Button>
               </SheetTrigger>
-              <SheetContent side="left" className="flex w-72 flex-col gap-0 p-0 sm:max-w-xs">
-                <div className="flex h-12 items-center gap-2 border-b border-border px-3">
-                  <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground">
-                    <Church className="h-4 w-4" />
-                  </span>
-                  <SheetTitle className="text-[13px]">{churchLabel}</SheetTitle>
+              <SheetContent
+                side="left"
+                showCloseButton={false}
+                aria-describedby={undefined}
+                className="flex w-[86%] max-w-80 flex-col gap-0 p-0"
+              >
+                <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3 pt-[env(safe-area-inset-top)]">
+                  <SidebarBrandMark size="drawer" />
+                  <SheetTitle className="truncate text-sm">{churchLabel}</SheetTitle>
                   <SheetClose asChild>
-                    <Button type="button" variant="ghost" size="icon" aria-label="Close menu" className="ml-auto h-8 w-8">
+                    <Button type="button" variant="ghost" size="icon" aria-label="Close menu" className="ml-auto h-10 w-10">
                       <X />
                     </Button>
                   </SheetClose>
@@ -699,16 +743,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             <VisitorChurchPicker />
           </div>
           <Link to="/settings" className="shrink-0" title="Account settings">
-            <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
+            <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground md:h-7 md:w-7">
               {profile?.avatarUrl ? (
-                <img src={profile.avatarUrl} alt="" className="h-7 w-7 object-cover" />
+                <img src={profile.avatarUrl} alt="" className="h-9 w-9 object-cover md:h-7 md:w-7" />
               ) : (
                 profileInitials({ fullName: profile?.fullName ?? "" })
               )}
             </span>
           </Link>
         </header>
-        <main className="flex-1 px-4 py-5 md:px-6 md:py-6">{children}</main>
+        <main className="flex-1 px-4 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6 md:py-6">{children}</main>
       </div>
     </div>
   );

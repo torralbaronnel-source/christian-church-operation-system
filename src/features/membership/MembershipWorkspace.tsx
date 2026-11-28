@@ -434,6 +434,22 @@ export function MembershipWorkspace({ role }: { role: string }) {
     }
   };
 
+  // One card grid, used by the chosen card density and by every phone. A
+  // seven-column roll is swiped sideways on a 360px screen; a card is read top
+  // to bottom, which is the way a pastor holding a phone actually reads a list.
+  const cardGrid = (
+    <div className="grid gap-2 p-2.5 sm:grid-cols-2 xl:grid-cols-3">
+      {rows.map((member) => (
+        <MemberCard
+          key={member.id}
+          member={member}
+          onOpen={() => setPane({ kind: "view", member })}
+          onPass={() => setPane({ kind: "pass", member })}
+        />
+      ))}
+    </div>
+  );
+
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
@@ -561,8 +577,7 @@ export function MembershipWorkspace({ role }: { role: string }) {
             size="sm"
             variant="outline"
             onClick={() => setDensity((value) => (value === "table" ? "cards" : "table"))}
-            aria-label={density === "table" ? "Switch to card view" : "Switch to table view"}
-            className="h-8 text-[11px]"
+            className="hidden h-8 text-[11px] md:inline-flex"
           >
             {density === "table" ? <LayoutGrid className="h-3.5 w-3.5" /> : <Table2 className="h-3.5 w-3.5" />}
             {density === "table" ? "Cards" : "Table"}
@@ -621,18 +636,11 @@ export function MembershipWorkspace({ role }: { role: string }) {
             No members match this search or filter.
           </p>
         ) : density === "cards" ? (
-          <div className="grid gap-2 p-2.5 sm:grid-cols-2 xl:grid-cols-3">
-            {rows.map((member) => (
-              <MemberCard
-                key={member.id}
-                member={member}
-                onOpen={() => setPane({ kind: "view", member })}
-                onPass={() => setPane({ kind: "pass", member })}
-              />
-            ))}
-          </div>
+          cardGrid
         ) : (
-          <div className="overflow-x-auto">
+          <>
+            <div className="md:hidden">{cardGrid}</div>
+            <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-[13px]">
               <thead className="bg-muted/40 text-left text-[10px] uppercase tracking-wide text-muted-foreground">
                 <tr>
@@ -741,7 +749,8 @@ export function MembershipWorkspace({ role }: { role: string }) {
                 })}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         )}
         {/* The pager. A church of a thousand members reads one page at a time,
             and the search box above still reaches everyone on the roll. */}

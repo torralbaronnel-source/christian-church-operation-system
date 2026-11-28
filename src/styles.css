@@ -167,6 +167,165 @@
  * screen. A screen without that marker prints as it looks, which is what the
  * browser's own Ctrl+P still does.
  */
+/*
+ * Phone baseline for the signed-in portal.
+ *
+ * The portal was designed at a desktop type scale and a desktop pointer: 11px
+ * labels and 24-32px controls read well under a mouse and are a miss-and-retry
+ * under a thumb. Everything here is phone-only, so the desktop console is
+ * untouched, and it is written against `[data-portal-shell]` so the public
+ * marketing page and the sign-in screen keep their own type.
+ */
+@media (max-width: 767px) {
+  /* One compact-scale step up on a phone: the 11px scale is legible on a desk
+     at arm's length and too small at reading distance in one hand. */
+  [data-portal-shell] {
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --text-base: 0.9375rem;
+  }
+
+  /* A field smaller than 16px makes iOS zoom the page as it takes focus, which
+     leaves the reader looking at a magnified form they must pinch back out of.
+     A phone field is 16px, so focus never moves the page. */
+  [data-portal-shell] :is(input, select, textarea) {
+    font-size: 1rem;
+  }
+
+  /* A finger is not a mouse pointer. 40px is the smallest comfortable target, so
+     every real control keeps that height even where a class asked for 24px. */
+  [data-portal-shell] :is(button, [role="button"], select, summary) {
+    min-height: 2.5rem;
+  }
+
+  /* A checkbox is tapped, not typed: a 20px box inside that 40px row. */
+  [data-portal-shell] input[type="checkbox"],
+  [data-portal-shell] input[type="radio"] {
+    width: 1.15rem;
+    height: 1.15rem;
+  }
+
+  /* Nothing in the portal may slide sideways: a stray wide table turns the whole
+     page into a horizontal scroller, which then hides the header buttons. A
+     table that really is wider than the screen scrolls inside its own frame. */
+  [data-portal-shell] {
+    overflow-x: clip;
+  }
+
+  /* A long word in a name, a fund or a payee must break rather than push the
+     card wider than the phone. */
+  [data-portal-shell] :is(p, dd, dt, li, td, th) {
+    overflow-wrap: anywhere;
+  }
+
+  /*
+   * The smallest sizes in the app are set as fixed pixels rather than through
+   * the type scale above, so the scale alone would leave every dense label at
+   * 10px on a phone. These take one step up as well: 12px is the smallest size
+   * that is comfortable at reading distance in one hand, and a step up here
+   * reaches every module at once instead of a screen at a time.
+   */
+  [data-portal-shell] .text-\[9px\] {
+    font-size: 0.6875rem;
+  }
+
+  [data-portal-shell] .text-\[10px\] {
+    font-size: 0.75rem;
+  }
+
+  [data-portal-shell] .text-\[11px\] {
+    font-size: 0.8125rem;
+  }
+
+  [data-portal-shell] .text-\[12px\] {
+    font-size: 0.8125rem;
+  }
+
+  [data-portal-shell] .text-\[13px\] {
+    font-size: 0.875rem;
+  }
+
+  /*
+   * A list table becomes one card per row on a phone.
+   *
+   * Five columns in 360px is a sideways swipe to find the name you opened the
+   * page to read, and the row you wanted has usually scrolled out of line with
+   * its own heading by then. The rows stay the same in the markup - only the
+   * layout changes - so a screen keeps one list, not two that can drift apart.
+   * A cell shows its column name from `data-label`; the cell carrying the name
+   * is marked `data-lead` and becomes the card's headline.
+   */
+  .phone-cards thead {
+    display: none;
+  }
+
+  .phone-cards,
+  .phone-cards tbody,
+  .phone-cards tr,
+  .phone-cards td {
+    display: block;
+    width: 100%;
+  }
+
+  .phone-cards tr {
+    margin: 0 0 0.5rem;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background-color: var(--color-card);
+  }
+
+  .phone-cards tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .phone-cards td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.1875rem 0;
+    border: 0;
+    text-align: right;
+  }
+
+  .phone-cards td::before {
+    content: attr(data-label);
+    flex: none;
+    font-size: 0.75rem;
+    text-align: left;
+    color: var(--color-muted-foreground);
+  }
+
+  /* The headline cell: no column name, full width, read first. */
+  .phone-cards td[data-lead] {
+    display: block;
+    padding-bottom: 0.375rem;
+    text-align: left;
+  }
+
+  .phone-cards td[data-lead]::before,
+  .phone-cards td[data-label=""]::before {
+    content: none;
+  }
+
+  /* Row actions sit together at the foot of the card, where a thumb reaches. */
+  .phone-cards td[data-label="Actions"] > div {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+
+  /*
+   * A genuinely wide table - a ledger, a trial balance, a permission matrix -
+   * cannot become cards without destroying its columns. It scrolls inside its
+   * own frame instead, so the page around it never slides.
+   */
+  .phone-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
 @media print {
   body:has([data-print-root]) * {
     visibility: hidden;

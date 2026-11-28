@@ -594,8 +594,10 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
       </div>
 
       {/* The three numbers the desk exists to produce: arrived, still expected,
-          and how full the room is against the event's own capacity. */}
-      <div className="grid grid-cols-3 gap-2.5">
+          and how full the room is against the event's own capacity. Two tiles
+          across a phone and three from a tablet up: three 105px tiles on a
+          360px screen break "Still expected" over three lines. */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5">
         <div className="rounded-xl border border-border bg-card px-3.5 py-3">
           <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Present</p>
           <p className="mt-1 flex items-baseline gap-1.5">
@@ -610,7 +612,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
             <span className="text-[10px] text-muted-foreground">on the roll</span>
           </p>
         </div>
-        <div className="rounded-xl border border-border bg-card px-3.5 py-3">
+        <div className="col-span-2 rounded-xl border border-border bg-card px-3.5 py-3 sm:col-span-1">
           <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Room</p>
           {fill === null ? (
             <p className="mt-1 text-[11px] leading-tight text-muted-foreground">No capacity set on this event</p>

@@ -170,7 +170,7 @@ export function PeopleDesk({
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-[11px]">
+            <table className="phone-cards w-full text-left text-[11px]">
               <thead className="border-b border-border text-[10px] uppercase tracking-wide text-muted-foreground">
                 <tr>
                   <th className="px-4 py-2 font-medium">Person</th>
@@ -188,7 +188,7 @@ export function PeopleDesk({
                       selected?.id === person.id ? "bg-muted/60" : ""
                     }`}
                   >
-                    <td className="px-4 py-2">
+                    <td data-lead className="px-4 py-2">
                       <button
                         type="button"
                         onClick={() => onSearch({ person: person.id })}
@@ -200,12 +200,12 @@ export function PeopleDesk({
                         </span>
                       </button>
                     </td>
-                    <td className="px-4 py-2 text-muted-foreground">{roleLabel(person.roleSlug)}</td>
-                    <td className="px-4 py-2 text-muted-foreground">{churchName(person.churchId)}</td>
-                    <td className="px-4 py-2">
+                    <td data-label="Role" className="px-4 py-2 text-muted-foreground">{roleLabel(person.roleSlug)}</td>
+                    <td data-label="Church" className="px-4 py-2 text-muted-foreground">{churchName(person.churchId)}</td>
+                    <td data-label="Status" className="px-4 py-2">
                       <PersonStatusPill status={person.status} />
                     </td>
-                    <td className="px-4 py-2">
+                    <td data-label="Actions" className="px-4 py-2">
                       <div className="flex items-center justify-end gap-1">
                         <RowAction disabled={readOnly} onClick={() => setEditing(person)}>
                           <Pencil className="mr-1 h-3 w-3" />

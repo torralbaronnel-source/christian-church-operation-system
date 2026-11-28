@@ -112,17 +112,17 @@ export function CertificatesPanel({ kind }: { kind: MilestoneKind }) {
                 <tbody className="divide-y divide-border">
                   {shown.map((record) => (
                     <tr key={record.id} className="hover:bg-muted/30">
-                      <td className="whitespace-nowrap px-3 py-2 font-medium tabular-nums">{record.certificateNo}</td>
-                      <td className="px-3 py-2">
+                      <td data-label="No." className="whitespace-nowrap px-3 py-2 font-medium tabular-nums">{record.certificateNo}</td>
+                      <td data-lead className="px-3 py-2">
                         {record.memberName}
                         <span className="ml-1 text-muted-foreground">({record.permanentMemberNo})</span>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{record.occurredOn}</td>
-                      <td className="px-3 py-2 text-muted-foreground">{record.officiant ?? "—"}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
+                      <td data-label="Date" className="whitespace-nowrap px-3 py-2 tabular-nums">{record.occurredOn}</td>
+                      <td data-label="Officiant" className="px-3 py-2 text-muted-foreground">{record.officiant ?? "—"}</td>
+                      <td data-label="Issued" className="whitespace-nowrap px-3 py-2 text-muted-foreground">
                         {(record.issuedAt ?? "").slice(0, 10) || "—"}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-right">
+                      <td data-label="Actions" className="whitespace-nowrap px-3 py-2 text-right">
                         {canPrint && (
                           <Button size="sm" variant="ghost" className="h-6 px-1.5 text-[10px]" onClick={() => window.print()}>
                             <Printer className="mr-1 h-3 w-3" /> Print

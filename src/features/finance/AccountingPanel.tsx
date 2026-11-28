@@ -203,7 +203,7 @@ export function AccountingPanel({
                 <Empty icon={BookOpen} title="No entries yet" text="Post the offering, donation and expense records into the books and this balance check fills in." />
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="phone-scroll overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
                     <tr>
@@ -265,7 +265,7 @@ export function AccountingPanel({
 
       {tab === "accounts" && (
         <Panel title={plainTerm("Chart of accounts")} description="Every account the church keeps, and the QuickBooks account type each one maps to, so an export needs no translation." padded={false}>
-          <div className="overflow-x-auto">
+          <div className="phone-scroll overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
                 <tr>
@@ -369,7 +369,7 @@ export function AccountingPanel({
           </Panel>
 
           <Panel title="Tax codes" description="A rate is configuration with a source and an effective date — never a number typed from memory." padded={false}>
-            <div className="overflow-x-auto">
+            <div className="phone-scroll overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
                   <tr>
@@ -601,6 +601,7 @@ export function AccountingPanel({
                 <Empty icon={CalendarClock} title="No month exported yet" text="Post the records first, then export the month your accountant is closing." />
               </div>
             ) : (
+              <div className="phone-scroll overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
                   <tr>
@@ -627,6 +628,7 @@ export function AccountingPanel({
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </Panel>
         </div>

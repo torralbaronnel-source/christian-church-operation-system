@@ -245,14 +245,23 @@ function EventRow({
         </span>
 
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          {event.coverImageUrl ? (
-            <img
-              src={event.coverImageUrl}
-              alt=""
-              loading="lazy"
-              className="hidden h-11 w-16 shrink-0 rounded-md object-cover sm:block"
-            />
-          ) : null}
+          {/* The event's own poster, at every width. It used to be hidden below
+              the small breakpoint, which is exactly where a board is read most —
+              the usher scanning at the door. An event with no uploaded cover
+              keeps the same slot with a calendar mark, so a row never looks
+              like a picture that failed to load. */}
+          <span className="grid h-10 w-14 shrink-0 place-items-center overflow-hidden rounded-md border border-border bg-gradient-to-br from-primary/12 via-muted to-muted/40 sm:h-11 sm:w-16">
+            {event.coverImageUrl ? (
+              <img
+                src={event.coverImageUrl}
+                alt=""
+                loading="lazy"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <CalendarDays className="h-4 w-4 text-primary/35" aria-hidden />
+            )}
+          </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold leading-tight">{event.title}</p>
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
