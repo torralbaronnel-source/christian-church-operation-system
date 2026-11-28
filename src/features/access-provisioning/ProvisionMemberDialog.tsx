@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, Copy, Loader2, Search, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,7 +9,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { defaultRoleDefinitions } from "@/features/permissions/default-roles";
 import type { UnlinkedMember } from "./provisioning.server";
 import {
   credentialSlipText,
@@ -18,13 +17,11 @@ import {
   validatePassword,
   type CredentialSlip,
 } from "./credential-directory";
+import { grantableRoleOptions, initialRoleSlug } from "./role-options";
 import { listUnlinkedMembersFn, provisionMemberAccessFn } from "./provisioning.functions";
 
 const fieldClass =
   "h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring";
-
-/** The roles a church admin can hand out, in the order the access screen shows them. */
-const grantableRoles = defaultRoleDefinitions.map((role) => ({ slug: role.slug, name: role.name }));
 
 /**
  * Grants a CRM member a portal account and shows the credential slip.
@@ -36,10 +33,13 @@ const grantableRoles = defaultRoleDefinitions.map((role) => ({ slug: role.slug, 
  */
 export function ProvisionMemberDialog({
   churchId,
+  roles,
   open,
   onOpenChange,
 }: {
   churchId: string;
+  /** This church's own roles, including the ones it created itself. */
+  roles: readonly { slug: string; name: string }[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -48,7 +48,9 @@ export function ProvisionMemberDialog({
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<UnlinkedMember | null>(null);
   const [email, setEmail] = useState("");
-  const [roleSlug, setRoleSlug] = useState("member");
+  // The roles this church really has — its own included — never a fixed list.
+  const roleOptions = useMemo(() => grantableRoleOptions(roles), [roles]);
+  const [roleSlug, setRoleSlug] = useState(() => initialRoleSlug(grantableRoleOptions(roles)));
   const [title, setTitle] = useState("");
   const [mode, setMode] = useState<"auto" | "custom">("auto");
   const [password, setPassword] = useState(() => generateTempPassword());
@@ -60,6 +62,15 @@ export function ProvisionMemberDialog({
   const [error, setError] = useState("");
   const [slip, setSlip] = useState<CredentialSlip | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Roles can arrive after the dialog mounts, and a chosen role can vanish if the
+  // church edits its roles meanwhile. Either way the picker must land on a role
+  // that exists, so the form never posts a slug this church cannot hand out.
+  useEffect(() => {
+    if (roleOptions.length === 0) return;
+    if (roleOptions.some((role) => role.slug === roleSlug)) return;
+    setRoleSlug(initialRoleSlug(roleOptions));
+  }, [roleOptions, roleSlug]);
 
   // Debounced search: a four-letter name should not fire a request per key.
   useEffect(() => {
@@ -341,7 +352,7 @@ export function ProvisionMemberDialog({
                       value={roleSlug}
                       onChange={(event) => setRoleSlug(event.target.value)}
                     >
-                      {grantableRoles.map((role) => (
+                      {roleOptions.map((role) => (
                         <option key={role.slug} value={role.slug}>
                           {role.name}
                         </option>

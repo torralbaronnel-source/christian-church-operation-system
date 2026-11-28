@@ -89,7 +89,7 @@ export async function changePortalAccess(
     .limit(1);
   if (!person) return { ok: false, error: "That person is no longer on this church." };
 
-  const workspace = await accessWorkspace(churchId);
+  const workspace = await accessWorkspace(churchId, { withSharedRoles: true });
   let enabledModules: string[] = [];
   try {
     const parsed: unknown = JSON.parse(church.enabledModules);

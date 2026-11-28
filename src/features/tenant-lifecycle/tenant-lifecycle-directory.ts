@@ -124,14 +124,32 @@ export const tenantTables: TenantTable[] = [
  * The WHERE clause a purge uses for one table, with `?` placeholders.
  *
  * The clause is a constant per table and the church id always travels as a
- * bound value, so no request can ever shape the SQL.
+ * bound value, so no request can ever shape the SQL. The table name is *not*
+ * bound - it is interpolated - so it is checked against `tenantTables` first:
+ * every caller passes a row of that constant list, and anything else is a bug
+ * worth failing loudly rather than a string worth trusting.
  */
 export function tenantDeleteWhere(table: string, key: TenantTableKey): { clause: string; placeholders: number } {
+  assertKnownTenantTable(table);
   if (key === "profileId") return { clause: `"${table}".id LIKE ?`, placeholders: 1 };
   if (key === "churchOrTarget") {
     return { clause: `("${table}".church_id = ? OR "${table}".to_church_id = ?)`, placeholders: 2 };
   }
   return { clause: `"${table}".church_id = ?`, placeholders: 1 };
+}
+
+/** Every table a purge may name, so an interpolated identifier stays ours. */
+const knownTenantTables = new Set(tenantTables.map((entry) => entry.table));
+
+/**
+ * Refuse a table name that is not one of this codebase's own.
+ *
+ * The name goes into SQL as an identifier, which cannot be a bound parameter.
+ * The list is the guarantee: a name outside it never reaches the statement,
+ * so a future caller cannot turn this helper into an injection point.
+ */
+function assertKnownTenantTable(table: string): void {
+  if (!knownTenantTables.has(table)) throw new Error(`Unknown tenant table: ${table}`);
 }
 
 /**

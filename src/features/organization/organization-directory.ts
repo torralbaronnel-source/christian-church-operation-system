@@ -671,6 +671,7 @@ export const policyKeys = [
   "prayer",
   "finance",
   "leadership",
+  "roles",
 ] as const;
 export type PolicyKey = (typeof policyKeys)[number];
 
@@ -683,6 +684,7 @@ export const policyKeyLabels: Record<PolicyKey, string> = {
   prayer: "Prayer requests",
   finance: "Finance",
   leadership: "Leadership assignment",
+  roles: "Roles and permissions",
 };
 
 /** One line per policy, in the words a church administrator would use. */
@@ -696,6 +698,8 @@ export const policyKeyDescriptions: Record<PolicyKey, string> = {
     "Whether a church's prayer wall is read across the network, or each church keeps its own requests.",
   finance: "Whether giving is centrally overseen or each unit keeps its own books.",
   leadership: "Whether the parent appoints a unit's leaders, or the unit appoints its own.",
+  roles:
+    "Whether a unit may hand out the roles another church created, or only the roles it made itself. A shared role can be given, never rewritten.",
 };
 
 export function isPolicyKey(value: string): value is PolicyKey {

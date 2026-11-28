@@ -24,6 +24,7 @@ import { claimLoginForEmail, linkLoginIdentity } from "@/lib/login-identity.serv
 import { requestIdentity } from "@/lib/auth-session.server";
 import { ownsRecordOf, readScope } from "@/lib/church-scope.server";
 import { churchTagFor } from "@/features/organization/shared-scope";
+import { unknownRoleMessage } from "./role-options";
 import { devCookieName, getDevStaff } from "@/lib/dev-access.server";
 import { emailConfigured, sendTransactionalEmail } from "@/lib/email.server";
 import {
@@ -166,6 +167,28 @@ async function roleName(churchId: string, slug: string): Promise<string> {
     .where(and(eq(roles.churchId, churchId), eq(roles.slug, slug)))
     .limit(1);
   return row?.name ?? slug;
+}
+
+/**
+ * A role this church did not create, shared with it inside the organization.
+ *
+ * One church defines "Youth Officers" once and its sisters hand it out, instead
+ * of every church retyping the same grants and drifting apart. Resolved through
+ * the `roles` agreement subject, so a church that closed it hands out only its
+ * own roles. The church's own role always wins a name clash, so one slug never
+ * answers with two different sets of permissions.
+ */
+async function sharedRoleId(churchId: string, slug: string): Promise<string | undefined> {
+  const scope = await readScope(churchId, "roles");
+  const others = scope.churchIds.filter((id) => id !== churchId);
+  if (!others.length) return undefined;
+  const db = await getDb();
+  const [row] = await db
+    .select({ id: roles.id })
+    .from(roles)
+    .where(and(inArray(roles.churchId, others), eq(roles.slug, slug)))
+    .limit(1);
+  return row?.id;
 }
 
 /** `ppl_<slug>_<nn>` — the same shape the console's People Desk writes. */
@@ -360,6 +383,19 @@ export async function provisionMemberAccess(
   const password = typed || generateTempPassword();
 
   const roleSlug = (input.roleSlug ?? "").trim() || "member";
+  // Resolved before any identity work: creating a sign-in account and then
+  // refusing the role would leave an orphan login nobody can use.
+  const roleRows = await db
+    .select({ id: roles.id })
+    .from(roles)
+    .where(and(eq(roles.churchId, seatChurchId), eq(roles.slug, roleSlug)))
+    .limit(1);
+  const roleId = roleRows[0]?.id ?? (await sharedRoleId(seatChurchId, roleSlug));
+  // A seat with no role opens nothing, and the person signs in to an empty
+  // portal — the "walang lumalabas" report. Refuse in a sentence instead of
+  // writing a seat that grants no module at all.
+  if (!roleId) throw new Error(unknownRoleMessage(roleSlug, seatChurch.name));
+
   const coworkers = await db.select().from(people).where(eq(people.churchId, seatChurchId));
   const sameEmail = coworkers.filter((row) => normalizeEmail(row.email) === email);
   const alreadySignsIn = sameEmail.find((row) => (row.workosUserId ?? "").trim().length > 0);
@@ -421,12 +457,6 @@ export async function provisionMemberAccess(
   const personId = unfinished?.id ?? (await nextPersonId(seatChurchId, seatChurch.slug));
   const title = (input.title ?? member.title ?? "").trim() || null;
   const fullName = `${member.firstName} ${member.lastName}`.trim();
-  const roleRows = await db
-    .select({ id: roles.id })
-    .from(roles)
-    .where(and(eq(roles.churchId, seatChurchId), eq(roles.slug, roleSlug)))
-    .limit(1);
-  const roleId = roleRows[0]?.id;
 
   await db.transaction(async (tx) => {
     if (unfinished) {
@@ -465,13 +495,11 @@ export async function provisionMemberAccess(
         phone: member.phone,
       });
     }
-    // The base role is what grants module permissions; a church without that
-    // role seeded yet leaves the person ungranted rather than failing here.
-    if (roleId) {
-      await tx
-        .insert(personRoleAssignments)
-        .values({ id: crypto.randomUUID(), churchId: seatChurchId, personId, roleId });
-    }
+    // The role is guaranteed to exist above, so the assignment is what grants
+    // the modules. Nothing is written without it.
+    await tx
+      .insert(personRoleAssignments)
+      .values({ id: crypto.randomUUID(), churchId: seatChurchId, personId, roleId });
     // The email is now the login, so the CRM record must carry it too — otherwise
     // the member list would still show them as having no address on file.
     if (!member.email)

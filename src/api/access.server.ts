@@ -90,7 +90,7 @@ accessApi.use("/:churchId/*", async (c, next) => {
   return c.json({ error: "Sign in to manage permissions." }, 401);
 });
 accessApi.get("/:churchId/access", async (c) =>
-  c.json(await accessWorkspace(c.req.param("churchId"))),
+  c.json(await accessWorkspace(c.req.param("churchId"), { withSharedRoles: true })),
 );
 
 // Credential handover: a CRM member becomes a portal user, and an existing

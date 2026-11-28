@@ -38,6 +38,7 @@ import {
   resourceOptions,
   resolveAccess,
   roleCoverage,
+  roleIsOwnedBy,
   type AccessPerson,
   type AccessResource,
   type AccessRole,
@@ -527,6 +528,7 @@ function PersonEditor({
               {data.roles.map((row) => (
                 <SelectItem key={row.id} value={row.id}>
                   {row.name}
+                  {roleIsOwnedBy(row, data.churchId) ? "" : ` · ${row.churchName ?? "a sister church"}`}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -962,6 +964,7 @@ export function AccessWorkspace({
             data.roles.map((role) => {
               const holders = data.people.filter((person) => person.roleId === role.id).length;
               const coverage = roleCoverage(role, resourceOptions(data.resources ?? []));
+              const owned = roleIsOwnedBy(role, data.churchId);
               return (
                 <div
                   key={role.id}
@@ -974,14 +977,25 @@ export function AccessWorkspace({
                         <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[10px] text-muted-foreground">
                           {holders} {holders === 1 ? "person" : "people"}
                         </span>
+                        {owned ? null : (
+                          <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[10px] text-muted-foreground">
+                            From {role.churchName ?? "a sister church"}
+                          </span>
+                        )}
                       </div>
                       <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
                         {role.description || "No description yet."}
                       </p>
                     </div>
-                    <Button size="sm" variant="outline" onClick={() => setEditingRole(role)}>
-                      Edit role
-                    </Button>
+                    {owned ? (
+                      <Button size="sm" variant="outline" onClick={() => setEditingRole(role)}>
+                        Edit role
+                      </Button>
+                    ) : (
+                      <span className="text-[10px] text-muted-foreground">
+                        Edited at {role.churchName ?? "its own church"}
+                      </span>
+                    )}
                   </div>
                   <div className="mt-3 flex items-center gap-3">
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
@@ -1134,6 +1148,7 @@ export function AccessWorkspace({
       )}
       <ProvisionMemberDialog
         churchId={churchId}
+        roles={data.roles}
         open={provisioning}
         onOpenChange={setProvisioning}
       />

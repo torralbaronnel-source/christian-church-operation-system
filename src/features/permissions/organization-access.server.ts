@@ -106,6 +106,7 @@ export function policyKeyForResource(resource: string): PolicyKey | null {
     leadership: "leadership",
     transfers: "member_transfers",
     prayer: "prayer",
+    roles: "roles",
   };
   const key = exact[root] ?? exact[resource];
   return key && isPolicyKey(key) ? key : null;

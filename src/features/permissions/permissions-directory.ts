@@ -125,10 +125,29 @@ export function platformOwnerMatrix(): Record<string, Record<string, boolean>> {
 export type Override = z.infer<typeof overrideSchema>;
 export type AccessResource = { id: string; name: string };
 export const createResourceSchema = z.object({ name: z.string().trim().min(2, "Give the permission a name").max(60) });
-export type AccessRole = { id: string; slug: string; name: string; description: string; grants: Grant[] };
+export type AccessRole = { id: string; slug: string; name: string; description: string; grants: Grant[]; churchId?: string; churchName?: string };
 export type ModuleHead = { resource: string; title: string; canDelegate: boolean };
 export type AccessPerson = { id: string; fullName: string; roleSlug: string; status: string; roleId: string | null; overrides: Override[]; heads: ModuleHead[] };
 export type AccessWorkspace = { churchId: string; roles: AccessRole[]; people: AccessPerson[]; resources?: AccessResource[] };
+
+/**
+ * Whether the open church owns this role, and may therefore change it.
+ *
+ * A role with no recorded owner is treated as this church's own, which is what
+ * every row before sharing existed meant. A role owned by a sister church is
+ * handed out here and edited there, so two screens can never fight over one set
+ * of grants.
+ */
+export function roleIsOwnedBy(role: AccessRole, churchId: string): boolean {
+  const owner = (role.churchId ?? churchId).trim() || churchId;
+  return owner === churchId;
+}
+
+/** The sentence for an attempt to rewrite a role another church owns. */
+export function sharedRoleRefusal(role: AccessRole): string {
+  const owner = (role.churchName ?? "").trim() || "another church";
+  return `${role.name} belongs to ${owner}, so it can only be edited there. Your own church can still hand it out.`;
+}
 /** Every resource a matrix shows: the built-in catalogue plus this church's own. */
 export function resourceOptions(custom: AccessResource[]): AccessResource[] {
   const seen = new Set<string>();

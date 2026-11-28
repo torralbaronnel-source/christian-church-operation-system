@@ -17,13 +17,58 @@ export async function readBody(c: Context): Promise<unknown> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Database errors
+//
+// A driver error message is SQL, not a sentence: Drizzle reports
+// `Failed query: select "id", "legal_name", "tin", …` and libSQL adds codes
+// like `SQLITE_CONSTRAINT_UNIQUE`. Handing that to the browser publishes our
+// table and column names to anyone who can provoke a failing query — an
+// information leak with no upside, because no treasurer can act on it.
+//
+// These shapes are recognised and replaced with one plain sentence. The real
+// text still goes to the log, so a fault is reported rather than swallowed.
+// `src/api` answers through `messageFor` in 43 places, so this one rule covers
+// every module instead of each route remembering to be careful.
+// ---------------------------------------------------------------------------
+
+const DATABASE_ERROR_SHAPES: RegExp[] = [
+  /^failed query:/i,
+  /DrizzleQueryError/,
+  /SqliteError/,
+  /LibsqlError/,
+  /\blibsql\b/i,
+  /^SQLITE_/i,
+  /no such table/i,
+  /no such column/i,
+  /constraint failed/i,
+  /UNIQUE constraint/i,
+  /FOREIGN KEY constraint/i,
+  /syntax error at or near/i,
+];
+
+/** The one sentence a caller gets when the fault is ours, not theirs. */
+export const DATABASE_ERROR_MESSAGE = "Something went wrong on our side. Please try again.";
+
+/**
+ * Is this text a database or driver error rather than a sentence for a person?
+ *
+ * Exported so the rule can be tested directly, and so a future route can ask
+ * before it decides what to show.
+ */
+export function looksLikeDatabaseError(text: string): boolean {
+  return DATABASE_ERROR_SHAPES.some((shape) => shape.test(text));
+}
+
 /**
  * The sentence to show a caller for a thrown error.
  *
  * A schema refusal is turned into plain words instead of Zod's JSON report:
  * `[{ "code": "invalid_type", … }]` tells a church secretary nothing, while
- * "First name is required." says exactly what to fix. Every other error keeps
- * its own message.
+ * "First name is required." says exactly what to fix. A database error is
+ * replaced with a plain sentence and logged. Every other error keeps its own
+ * message, because the guards' wording is the contract (`Cross-church access
+ * denied.`, `Sign in required.`).
  */
 export function messageFor(error: unknown): string {
   if (error instanceof ZodError) {
@@ -36,7 +81,15 @@ export function messageFor(error: unknown): string {
     if (!label || issue.message.toLowerCase().includes(label.toLowerCase())) return issue.message;
     return `${label}: ${issue.message}`;
   }
-  return error instanceof Error ? error.message : "Internal server error.";
+  if (error instanceof Error) {
+    if (looksLikeDatabaseError(error.message)) {
+      // Logged, never reasoned away: the detail is what makes a fault fixable.
+      console.error("[api] database error:", error.message);
+      return DATABASE_ERROR_MESSAGE;
+    }
+    return error.message;
+  }
+  return "Internal server error.";
 }
 
 /**
