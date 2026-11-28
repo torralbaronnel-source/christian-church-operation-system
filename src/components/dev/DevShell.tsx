@@ -17,6 +17,7 @@ import {
   Search,
   Server,
   ShieldCheck,
+  Trash2,
   UsersRound,
   X,
   type LucideIcon,
@@ -45,11 +46,12 @@ const icons: Record<DevSection, LucideIcon> = {
   themes: Palette,
   audit: History,
   privacy: ShieldCheck,
+  records: Trash2,
 };
 
 const navGroups: { label: string; items: DevSection[] }[] = [
   { label: "Platform", items: ["overview", "requests", "churches", "organization", "registry", "logins", "admins", "health"] },
-  { label: "Team", items: ["people", "tickets", "audit", "privacy"] },
+  { label: "Team", items: ["people", "tickets", "audit", "privacy", "records"] },
   { label: "White-label", items: ["domains", "themes"] },
 ];
 

@@ -23,6 +23,7 @@ import { GlobalRegistrySection } from "@/features/membership/GlobalRegistrySecti
 import { LoginsSection } from "@/features/access-provisioning/LoginsSection";
 import { InfraHealthSection } from "@/features/platform-health/InfraHealthSection";
 import { PrivacySection } from "@/features/privacy/PrivacySection";
+import { RecordEraserSection } from "@/components/dev/RecordEraserSection";
 import {
   approvePortalRequestFn,
   listPortalRequestsFn,
@@ -641,6 +642,21 @@ function DevConsole() {
             </p>
           )}
         </div>
+      )}
+
+      {/* The record eraser is the Platform Owner's alone: an owner may remove one
+          person's attendance, milestones or prayer needs from a church that cannot
+          or will not. The screen is shown to every staff member with the form
+          disabled, but the endpoint asks for the Owner's permission again, so the
+          disabled button is presentation and never the guard. */}
+      {section === "records" && (
+        <RecordEraserSection
+          mayErase={canPlatform(staff.platformRole, "delete")}
+          churches={churches}
+          selectedId={search.church}
+          onSelect={(churchId) => patchSearch({ church: churchId })}
+          onDeleted={() => refreshAudit()}
+        />
       )}
 
       <ChurchDetail

@@ -21,6 +21,7 @@ import { accountApi, rolesApi } from "./account.server";
 import { platformApi } from "./platform.server";
 import { platformBrandingApi } from "./platform-branding.server";
 import { tenantApi } from "./tenant-lifecycle.server";
+import { platformRecordsApi } from "./platform-records.server";
 import { platformRequestsApi, publicRequestsApi } from "./portal-requests.server";
 import { platformOrganizationApi } from "./organization.server";
 import { platformMembershipApi } from "./platform-membership.server";
@@ -148,6 +149,9 @@ apiApp.route("/account", accountApi);
 apiApp.route("/roles", rolesApi);
 apiApp.route("/platform/branding", platformBrandingApi);
 apiApp.route("/platform/tenants", tenantApi);
+// The Platform Owner's record eraser: one person's attendance, milestones or
+// prayer needs, deleted on request. Owner only, always audited.
+apiApp.route("/platform/records", platformRecordsApi);
 // Registered before `/platform` so the review routes are matched first.
 apiApp.route("/platform/portal-requests", platformRequestsApi);
 // Region → District → Church and the relationships between churches.

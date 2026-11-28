@@ -21,6 +21,7 @@ export const devSections = [
   "themes",
   "audit",
   "privacy",
+  "records",
   "health",
 ] as const;
 export type DevSection = (typeof devSections)[number];
@@ -65,6 +66,7 @@ export const sectionTitles: Record<DevSection, string> = {
   themes: "Branding",
   audit: "Audit log",
   privacy: "Privacy desk",
+  records: "Record eraser",
   health: "System health",
 };
 
@@ -87,6 +89,8 @@ export const sectionBlurbs: Record<DevSection, string> = {
   audit: "Every change made in this console, with before and after snapshots.",
   privacy:
     "One church's data protection officer, consent choices, erasure requests and the incident button — kept out of personal settings.",
+  records:
+    "Delete one person's own records — attendance, milestones, prayer needs — from a church that cannot or will not. Owner only, always with a reason, always with an audit line.",
   health:
     "Whether the database, files, mail, queue and schedule answer — one line each, so a single outage cannot hide the rest.",
 };
