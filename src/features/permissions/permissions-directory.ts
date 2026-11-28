@@ -143,6 +143,31 @@ export function roleIsOwnedBy(role: AccessRole, churchId: string): boolean {
   return owner === churchId;
 }
 
+/**
+ * The one role list a screen shows: this church's own, then the templates it may
+ * borrow from its sisters.
+ *
+ * Sharing added the sisters' roles to the list, and a role both churches seeded
+ * from the same built-in definition arrived twice — the Roles page showed
+ * "Usher" and a second "Usher · From YES TEAM", the permission matrix grew a
+ * duplicate column, and the base-role picker offered the same name twice with no
+ * way to tell them apart. The slug is a role's identity, so a slug the church
+ * already owns is never listed a second time: the own row wins, which is also how
+ * a seat resolves and how the picker chooses. A shared role is kept when the
+ * church has no role of that slug, which is the whole point of sharing.
+ */
+export function mergeRoleList(own: readonly AccessRole[], shared: readonly AccessRole[]): AccessRole[] {
+  const seen = new Set(own.map((role) => role.slug.trim()));
+  const merged = [...own];
+  for (const role of shared) {
+    const slug = role.slug.trim();
+    if (slug && seen.has(slug)) continue;
+    if (slug) seen.add(slug);
+    merged.push(role);
+  }
+  return merged;
+}
+
 /** The sentence for an attempt to rewrite a role another church owns. */
 export function sharedRoleRefusal(role: AccessRole): string {
   const owner = (role.churchName ?? "").trim() || "another church";

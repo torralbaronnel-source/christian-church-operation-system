@@ -8,6 +8,7 @@ import {
   resolvePolicy,
 } from "@/features/organization/organization-directory";
 import { policyKeyForResource } from "@/features/permissions/organization-access.server";
+import { crossChurchVerdict } from "@/features/permissions/organization-access-directory";
 import { sharedScope, type ScopeChurch, type SharedScope } from "@/features/organization/shared-scope";
 
 /**
@@ -55,6 +56,14 @@ export async function readScope(churchId: string, resource: string): Promise<Sha
   // No organization above it: one church, one register. Saves the other reads.
   if (!organizationId) {
     return sharedScope({ churchId: own, churches: list });
+  }
+
+  // A subject that belongs to one church alone never joins a sister's rows,
+  // whatever the organization is set to. This is the reading half of the same
+  // rule the request path asks, so the two can never disagree.
+  const crossing = crossChurchVerdict(resource);
+  if (!crossing.shared) {
+    return sharedScope({ churchId: own, churches: list, ownChurchOnly: true });
   }
 
   const [organization] = await db

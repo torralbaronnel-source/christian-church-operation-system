@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { auditLogs, churches, customPermissions, moduleHeads, people, personRoleAssignments, rolePermissions, roles, userPermissionOverrides } from "@/lib/schema";
-import { grantSchema, overrideSchema, resolveAccess, permissionResources, permissionActions, customResourceId, createResourceSchema, isCustomResource, isKnownResource, roleIsOwnedBy, sharedRoleRefusal, type AccessRole, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
+import { grantSchema, overrideSchema, resolveAccess, permissionResources, permissionActions, customResourceId, createResourceSchema, isCustomResource, isKnownResource, mergeRoleList, roleIsOwnedBy, sharedRoleRefusal, type AccessRole, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
 import type { z } from "zod";
 import { churchAllowsAction, type ChurchStatus } from "@/lib/church-directory";
 import { readScope } from "@/lib/church-scope.server";
@@ -104,8 +104,10 @@ export async function accessWorkspace(
   // Only the screens that hand roles out pay for the sister churches' roles; a
   // permission check reads them on demand, through `sharedRoleGrants`. Reads are
   // the budget on the free tier, and the check runs on every protected request.
+  // The merge drops a sister's role whose slug this church already has, so one
+  // role is never listed twice just because both churches seeded it.
   const workspaceRoles: AccessRole[] = options.withSharedRoles
-    ? [...ownRoles, ...(await sharedRolesFor(churchId))]
+    ? mergeRoleList(ownRoles, await sharedRolesFor(churchId))
     : ownRoles;
   return { churchId, roles: workspaceRoles, resources: customRows.map(r => ({ id: r.id, name: r.name })), people: personRows.map(p => ({ id: p.id, fullName: p.fullName, status: p.status, roleSlug: p.roleSlug, roleId: assignments.find(a => a.personId === p.id)?.roleId ?? null, overrides: overrides.filter(o => o.personId === p.id && isKnownResource(o.resource)).map(o => overrideSchema.parse(o)), heads: heads.filter(h => h.personId === p.id).map(h => ({ resource: h.resource, title: h.customTitle, canDelegate: h.canDelegate })) })) };
 }

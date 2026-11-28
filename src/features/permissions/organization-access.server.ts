@@ -1,7 +1,7 @@
 import { and, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { churches, organizations, organizationalPolicies, people } from "@/lib/schema";
-import { organizationAccess, type OrganizationAccessDecision } from "./organization-access-directory";
+import { organizationAccess, crossChurchVerdict, type OrganizationAccessDecision } from "./organization-access-directory";
 import { isPolicyKey, policyStateOf, resolvePolicy, type PolicyKey } from "@/features/organization/organization-directory";
 
 /**
@@ -22,6 +22,13 @@ export async function organizationReach(input: {
   const to = input.toChurchId?.trim() ?? "";
   if (!from || !to) return { allowed: false, reason: "No church context" };
   if (from === to) return { allowed: true, reason: "Same church" };
+
+  // Some subjects belong to one church alone. Refuse before reading any policy,
+  // because a door that is meant to be shut needs no agreement to shut it — and
+  // this is what stopped housekeeping and confidential subjects travelling
+  // between two churches that happen to share an organization.
+  const crossing = crossChurchVerdict(input.resource);
+  if (!crossing.shared) return { allowed: false, reason: crossing.reason };
 
   const db = await getDb();
   const rows = await db
@@ -107,6 +114,11 @@ export function policyKeyForResource(resource: string): PolicyKey | null {
     transfers: "member_transfers",
     prayer: "prayer",
     roles: "roles",
+    // User Management is the screen that hands roles out, so it is governed by
+    // the roles agreement. Without this the screen honoured a closed policy
+    // while a cross-church request for the same subject was answered by the
+    // person's seat alone.
+    "users-roles": "roles",
   };
   const key = exact[root] ?? exact[resource];
   return key && isPolicyKey(key) ? key : null;

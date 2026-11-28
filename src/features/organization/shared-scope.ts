@@ -48,6 +48,13 @@ export type SharedScopeInput = {
   restrictedChurchIds?: readonly string[];
   /** Units that set their own rule, which is how a federation opts in. */
   optedInChurchIds?: readonly string[];
+  /**
+   * The subject belongs to one church alone, so no sister is ever read with it.
+   *
+   * Set from the same rule a request consults, so a closed subject cannot be
+   * shut on one path and open on the other.
+   */
+  ownChurchOnly?: boolean;
 };
 
 export type SharedScope = {
@@ -94,6 +101,10 @@ export function sharedScope(input: SharedScopeInput): SharedScope {
   });
 
   if (!own) return { churchIds: [], churchNames: [], shared: false, label: "No church", reason: "No church context" };
+
+  if (input.ownChurchOnly) {
+    return alone("That subject belongs to one church alone.", "Own records only");
+  }
 
   const organizationId = input.organizationId?.trim() ?? "";
   if (!organizationId) {

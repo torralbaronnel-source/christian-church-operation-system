@@ -40,6 +40,58 @@ export type OrganizationAccessDecision = {
 const deny = (reason: string): OrganizationAccessDecision => ({ allowed: false, reason });
 
 /**
+ * The subjects that never travel between churches, whatever any agreement says.
+ *
+ * An organization agreement is about *records* — the member register, the
+ * attendance sheet, the events calendar. It was never about a church's own
+ * housekeeping, and it was never about anything confidential. Naming them here,
+ * in one list both the acting path and the reading path consult, is what keeps a
+ * closed subject closed: before this existed, a subject with no agreement was
+ * carried into a sister church by the grant alone, so branding and the pastors'
+ * vault were reachable by anyone holding that permission in both churches.
+ */
+export const ownChurchResources = [
+  "settings",
+  "branding",
+  "platform-branding",
+  "landing-page",
+  "support",
+  "pastoral-care",
+  "account",
+] as const;
+
+export type CrossChurchVerdict = {
+  /** False when the subject belongs to one church alone. */
+  shared: boolean;
+  /** Plain wording for a refusal and for the audit line. */
+  reason: string;
+};
+
+/**
+ * May this subject be reached with a sister church at all?
+ *
+ * Asked before any agreement is read, and answered the same way by a request
+ * and by a list, so the two can never disagree about what is shared.
+ *
+ * The prayer wall is the one deliberate split: the bare subject `prayer` is the
+ * public wall the organization governs, while every prayer sub-resource — the
+ * intercessors' wall, the pastors' vault — stays inside its own church.
+ */
+export function crossChurchVerdict(resource: string): CrossChurchVerdict {
+  const raw = (resource ?? "").trim();
+  if (!raw) return { shared: false, reason: "No subject was named" };
+  if (raw.startsWith("prayer.")) {
+    return { shared: false, reason: "A private prayer wall stays inside its own church" };
+  }
+  const root = raw.split(".")[0] ?? raw;
+  const shut = ownChurchResources as readonly string[];
+  if (shut.includes(root) || shut.includes(raw)) {
+    return { shared: false, reason: "That belongs to one church alone, so no agreement carries it" };
+  }
+  return { shared: true, reason: "This subject may travel between churches of one organization" };
+}
+
+/**
  * May a caller acting in `fromChurchId` reach `toChurchId`?
  *
  * Order matters, and it is the order that people get wrong: a prohibition

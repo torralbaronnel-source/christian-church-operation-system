@@ -16,11 +16,13 @@ import {
   saveAccessRole,
 } from "@/features/permissions/permissions.server";
 import {
+  mergeRoleList,
   roleIsOwnedBy,
   sharedRoleRefusal,
   type AccessRole,
 } from "@/features/permissions/permissions-directory";
-import { policyKeyForResource } from "@/features/permissions/organization-access.server";
+import { organizationReach, policyKeyForResource } from "@/features/permissions/organization-access.server";
+import { readScope } from "@/lib/church-scope.server";
 import { grantableRoleOptions } from "@/features/access-provisioning/role-options";
 import { provisionMemberAccess } from "@/features/access-provisioning/provisioning.server";
 
@@ -445,5 +447,192 @@ describe("giving portal access with a shared role", () => {
         "dev-console",
       ),
     ).rejects.toThrow(/nobody was given access/);
+  });
+});
+
+// Sharing put the sisters' roles into the same list, and both churches seeded
+// the same built-in definitions. The Roles page then showed one role twice — the
+// church's own "Ushers" and a borrowed "Ushers · From YES TEAM" — with nothing
+// to tell a reader which one a person would actually get. A slug is a role's
+// identity, so the list now carries it once, and the own row is the one kept.
+describe("one role is listed once, however many churches made it", () => {
+  it("keeps the church's own row when a sister shares the same slug", () => {
+    const merged = mergeRoleList(
+      [role({ id: "own", slug: "usher", name: "Ushers", churchId: DAUGHTER.id })],
+      [role({ id: "shared", slug: "usher", name: "Ushers", churchId: MOTHER.id, churchName: MOTHER.name })],
+    );
+
+    expect(merged.map((row) => row.id)).toEqual(["own"]);
+  });
+
+  it("still lists a shared role this church does not have", () => {
+    const merged = mergeRoleList(
+      [role({ id: "own", slug: "usher" })],
+      [role({ id: "shared", slug: "youth-officers", churchId: MOTHER.id })],
+    );
+
+    expect(merged.map((row) => row.id)).toEqual(["own", "shared"]);
+  });
+
+  it("lists two sisters' roles sharing one slug only once", () => {
+    // Otherwise the page grows a duplicate the moment a third church joins the
+    // organization, which is the same fault a second time.
+    const merged = mergeRoleList(
+      [],
+      [role({ id: "a", slug: "usher", churchName: "Alpha" }), role({ id: "b", slug: "usher", churchName: "Beta" })],
+    );
+
+    expect(merged).toHaveLength(1);
+  });
+
+  it("leaves the church's own list untouched when nothing is shared", () => {
+    const own = [role({ id: "one", slug: "member" }), role({ id: "two", slug: "usher" })];
+
+    expect(mergeRoleList(own, []).map((row) => row.id)).toEqual(["one", "two"]);
+  });
+
+  it("shows the access screen one row per slug", async () => {
+    // The live shape: the mother seeded the same built-in roles the daughter has.
+    await seedRole("rol_mother_usher", MOTHER.id, USHER_ROLE.slug, USHER_ROLE.name);
+    await seedGrant("rg_mother_usher", MOTHER.id, "rol_mother_usher", "membership", "write");
+
+    const workspace = await accessWorkspace(DAUGHTER.id, { withSharedRoles: true });
+    const ushers = workspace.roles.filter((row) => row.slug === USHER_ROLE.slug);
+
+    expect(ushers).toHaveLength(1);
+    // The own row wins, exactly as it does when a seat is resolved.
+    expect(ushers[0]?.id).toBe(USHER_ROLE.id);
+    expect(roleIsOwnedBy(ushers[0]!, DAUGHTER.id)).toBe(true);
+    // And the borrowed role that does not clash is still offered.
+    expect(workspace.roles.map((row) => row.id)).toContain(YOUTH_ROLE.id);
+    // No name appears twice, which is what the operator saw.
+    const names = workspace.roles.map((row) => row.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it("never offers the clashing copy in the role picker either", async () => {
+    await seedRole("rol_mother_usher", MOTHER.id, USHER_ROLE.slug, USHER_ROLE.name);
+
+    const workspace = await accessWorkspace(DAUGHTER.id, { withSharedRoles: true });
+    const options = grantableRoleOptions(workspace.roles);
+
+    expect(options.filter((option) => option.slug === USHER_ROLE.slug)).toHaveLength(1);
+  });
+
+  it("still lets a seat already holding the borrowed role work", async () => {
+    // Dropping the duplicate from the list must not revoke access from anyone
+    // seated with that row: a seat resolves by role id, not by list membership.
+    await seedRole("rol_mother_usher", MOTHER.id, USHER_ROLE.slug, USHER_ROLE.name);
+    await seedGrant("rg_mother_usher", MOTHER.id, "rol_mother_usher", "attendance", "read");
+    await insert(
+      "UPDATE person_role_assignments SET role_id = ? WHERE id = ?",
+      ["rol_mother_usher", "pra_daughter_01"],
+    );
+
+    const decision = await effectivePersonAccess(
+      DAUGHTER.id,
+      "ppl_daughter_01",
+      "attendance",
+      "read",
+    );
+
+    expect(decision.allowed).toBe(true);
+    // Proves it came from the borrowed row: the daughter's own role grants
+    // events only, so attendance could not have arrived any other way.
+    expect(decision.source).toBe("Role default");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Which subjects may cross between two churches at all.
+//
+// An organization agreement is about records. Housekeeping and confidential
+// subjects belong to one church alone, and before this rule a subject with no
+// agreement of its own was carried across by the grant alone — so branding, the
+// landing page and the pastors' vault were reachable by anyone holding that
+// permission in both churches.
+//
+// The reading path and the acting path are asked together here on purpose: a
+// subject shut on one and open on the other is the bug this guards against.
+// ---------------------------------------------------------------------------
+describe("which subjects may cross between churches", () => {
+  it("still carries a record subject between two churches of one organization", async () => {
+    const reach = await organizationReach({
+      fromChurchId: MOTHER.id,
+      toChurchId: DAUGHTER.id,
+      resource: "membership",
+    });
+
+    expect(reach.allowed).toBe(true);
+  });
+
+  it("refuses a church's own housekeeping, whatever grant is held", async () => {
+    for (const resource of ["settings", "branding", "landing-page", "support", "pastoral-care"]) {
+      const reach = await organizationReach({
+        fromChurchId: MOTHER.id,
+        toChurchId: DAUGHTER.id,
+        resource,
+      });
+
+      expect(reach.allowed, resource).toBe(false);
+      expect(reach.reason).toBe("That belongs to one church alone, so no agreement carries it");
+    }
+  });
+
+  it("refuses the private prayer walls but still carries the public one", async () => {
+    const vault = await organizationReach({
+      fromChurchId: MOTHER.id,
+      toChurchId: DAUGHTER.id,
+      resource: "prayer.pastoral",
+    });
+    expect(vault.allowed).toBe(false);
+    expect(vault.reason).toBe("A private prayer wall stays inside its own church");
+
+    const wall = await organizationReach({
+      fromChurchId: MOTHER.id,
+      toChurchId: DAUGHTER.id,
+      resource: "prayer",
+    });
+    expect(wall.allowed).toBe(true);
+  });
+
+  it("governs user management by the roles agreement", async () => {
+    // The Roles screen already honoured a closed roles policy; this proves the
+    // *request* for it now honours the same policy instead of the seat alone.
+    const open = await organizationReach({
+      fromChurchId: MOTHER.id,
+      toChurchId: DAUGHTER.id,
+      resource: "users-roles",
+    });
+    expect(open.allowed).toBe(true);
+
+    await insert(
+      `INSERT INTO organizational_policies (id, organization_id, church_id, policy_key, state)
+       VALUES (?, ?, ?, ?, ?)`,
+      ["pol_users", "org_1", null, "roles", "restricted"],
+    );
+
+    const closed = await organizationReach({
+      fromChurchId: MOTHER.id,
+      toChurchId: DAUGHTER.id,
+      resource: "users-roles",
+    });
+    expect(closed.allowed).toBe(false);
+    expect(closed.reason).toBe("The organization has prohibited this below it");
+  });
+
+  it("keeps a list inside its own church for a shut subject", async () => {
+    const scope = await readScope(DAUGHTER.id, "settings");
+
+    expect(scope.churchIds).toEqual([DAUGHTER.id]);
+    expect(scope.shared).toBe(false);
+    expect(scope.reason).toBe("That subject belongs to one church alone.");
+  });
+
+  it("still reads a sister church's rows for a record subject", async () => {
+    const scope = await readScope(DAUGHTER.id, "membership");
+
+    expect(scope.shared).toBe(true);
+    expect(scope.churchIds).toContain(MOTHER.id);
   });
 });
