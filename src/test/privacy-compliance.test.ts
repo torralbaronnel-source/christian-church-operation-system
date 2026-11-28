@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { runWithRequest } from "../../worker/runtime-shim";
 import {
   breachSteps,
@@ -46,6 +46,13 @@ async function call(path: string, method: "GET" | "POST", body?: unknown) {
   });
   return runWithRequest(request, () => api.fetch(request, {} as never, {} as never));
 }
+
+// Assemble the API once, before any test is timed, so the cost of importing the
+// whole app does not land inside the first endpoint test's 5-second budget and
+// time out under a full-suite run.
+beforeAll(async () => {
+  cached = await app;
+}, 30_000);
 
 const full: RedactCapabilities = { contacts: true, demographics: true, pastoral: true };
 const none: RedactCapabilities = { contacts: false, demographics: false, pastoral: false };

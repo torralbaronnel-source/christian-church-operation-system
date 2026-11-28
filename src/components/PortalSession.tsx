@@ -5,6 +5,7 @@ import { PortalSkeleton } from "@/components/portal-skeletons";
 import { LOADING_TEXT, useLoadingGate } from "@/lib/use-loading-gate";
 import { AuthContext, authQuery, domainChurchQuery } from "@/lib/auth-query";
 import { ChurchLanding } from "@/features/church-landing/ChurchLanding";
+import { showsPublicSite } from "@/features/church-landing/public-site";
 import { ShieldCheck, PowerOff } from "lucide-react";
 import { applyChurchTheme } from "@/lib/church-theme";
 import { isModuleActive, PlatformSessionError } from "@/lib/auth-directory";
@@ -51,7 +52,11 @@ export function PortalSession({ children }: { children: ReactNode }) {
     // The platform's own root is the product page, so a signed-out arrival there
     // is not turned away to a sign-in screen it did not ask for.
     if (platformRoot && pathname === "/") return;
-    if (pathname !== "/" || (!hostPending && !hostChurch)) void navigate({ to: "/login", search: {} });
+    // A church address with nothing to show — the module switched off, or the
+    // page still a draft — asks the visitor to sign in, exactly like any other
+    // address that has no public page. Before, only a missing church did that,
+    // so an unpublished page stayed live for everyone.
+    if (pathname !== "/" || (!hostPending && !showsPublicSite(hostChurch))) void navigate({ to: "/login", search: {} });
   }, [data, demo, hostChurch, hostPending, navigate, pathname, platformRoot]);
   if (isPending) return loadingGate ? <PortalSkeleton label={LOADING_TEXT} /> : null;
   if (error) return <div role="alert" className="grid min-h-screen place-items-center bg-background text-sm text-destructive">Could not verify your session. Please refresh.</div>;
@@ -62,16 +67,22 @@ export function PortalSession({ children }: { children: ReactNode }) {
     return <PlatformLanding />;
   }
   // Signed out on a church address: the public welcome page comes before the portal.
-  if (data && !data.authenticated && !data.developer && !demo && pathname === "/" && hostChurch) {
+  // Only a church with a page to show gets one; the module switch and the publish
+  // switch both decide, and a church that is turned away is sent to sign in above.
+  const publicSite = hostChurch && showsPublicSite(hostChurch) ? hostChurch : null;
+  if (data && !data.authenticated && !data.developer && !demo && pathname === "/" && publicSite) {
     // One address gets the ministry's own page instead of the standard church
     // welcome page: the youth group has its own brand and its own photographs.
     // Everything behind it — the calendar, the events page — is still the church's.
-    if (hostChurch.slug === YOUTH_MINISTRY_SLUG) {
-      return <YesTeamLanding slug={hostChurch.slug} />;
+    if (publicSite.slug === YOUTH_MINISTRY_SLUG) {
+      return <YesTeamLanding slug={publicSite.slug} />;
     }
-    return <ChurchLanding provided={hostChurch} />;
+    return <ChurchLanding provided={publicSite} />;
   }
-  if (!data || (!data.authenticated && !data.developer && !demo && pathname !== "/")) return null;
+  // A visitor with no account and no public page to show is on their way to the
+  // sign-in screen; the entry path used to fall through to the dashboard here,
+  // which flashed a screen they may not see before the redirect landed.
+  if (!data || (!data.authenticated && !data.developer && !demo)) return null;
   // Older cached or incomplete responses must not reach the church shell.
   if (data.authenticated && (!user?.church || !user.permissions)) return <div role="alert" className="grid min-h-screen place-items-center bg-background text-sm text-destructive">Your church session is incomplete. Please sign in again.</div>;
   // Branding is part of a church's settings: the server guard checks the

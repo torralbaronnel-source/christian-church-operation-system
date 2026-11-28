@@ -406,6 +406,57 @@ export async function resolveMemberScan(
   const roll = live.find((row) => row.churchId === church.id) ?? live[0];
 
   if (!roll) {
+    // A permanent pass names a person, not a church's count, so a card from any
+    // church is still received at this door - as a visitor. Only the name and
+    // the number printed on the card the holder just presented are read, and
+    // the check-in is filed as a guest, so this church's own membership count
+    // does not grow by a visitor.
+    //
+    // This is the one cross-church read that needs no agreement, and the card
+    // holder's own hand is what makes it: they turned up holding their pass,
+    // from any church at all, the same way a paper card works. The rule is
+    // written down three ways so it can be inspected afterwards - this comment,
+    // the scan trail below, and the `visitor` status on the check-in row.
+    const elsewhere = await db
+      .select({
+        id: churchMembers.id,
+        churchId: churchMembers.churchId,
+        memberNo: churchMembers.permanentMemberNo,
+        title: churchMembers.title,
+        firstName: churchMembers.firstName,
+        lastName: churchMembers.lastName,
+        ministry: churchMembers.ministry,
+        status: churchMembers.status,
+      })
+      .from(churchMembers)
+      .where(eq(churchMembers.globalPersonId, identity.id))
+      .orderBy(churchMembers.createdAt);
+    // A card whose only roll has ended is not a guest either: that person has
+    // left the church they belonged to, and the sentence below stays the same.
+    const guest = elsewhere.find((row) => memberCanAttend(row.status));
+
+    if (guest) {
+      await noteScan({
+        churchId: church.id,
+        credentialId: credential.id,
+        outcome: "visitor",
+        reasonCode: "pass_from_other_church",
+      });
+      return {
+        kind: "visitor",
+        message: "",
+        match: {
+          memberId: guest.id,
+          churchId: guest.churchId,
+          memberNo: guest.memberNo,
+          name: [guest.title, guest.firstName, guest.lastName]
+            .filter((part) => part && part.trim())
+            .join(" "),
+          ministry: guest.ministry ?? undefined,
+        },
+      };
+    }
+
     await noteScan({
       churchId: church.id,
       credentialId: credential.id,

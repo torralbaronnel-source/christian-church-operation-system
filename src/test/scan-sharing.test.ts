@@ -8,6 +8,7 @@ import { markPresent } from "@/features/events/events.server";
 import { canMarkAttendance } from "@/features/events/events-directory";
 import { memberCanAttend } from "@/features/membership/membership-directory";
 import { ensurePermanentPass, resolveMemberScan } from "@/features/membership/member-identity.server";
+import { attendanceStatusLabels, attendanceStatusOf } from "@/features/membership/member-identity-directory";
 
 // Who may scan whom at a shared door.
 //
@@ -202,15 +203,22 @@ describe("either church counts the other's members", () => {
     expect(await written()).toBe(1);
   });
 
-  it("refuses a church outside the organization", async () => {
+  it("receives a church outside the organization as a visitor", async () => {
+    // This used to be refused outright. A permanent pass names a person rather
+    // than a church's count, so a card from a church in another organization is
+    // still a real card: it is received as a guest instead of turned away.
     const issued = await ensurePermanentPass("mem_yes_005");
     const scan = await resolveMemberScan(issued!.payload, "cch_far", ["cch_far"]);
-    expect(scan.kind).toBe("not_a_member");
+
+    expect(scan.kind).toBe("visitor");
+    expect(scan.match?.name).toBe("Ronnel Torralba");
+    // Her own roll and her own number: nothing is copied onto Faraway's roll.
+    expect(scan.match?.churchId).toBe("cch_yes");
   });
 });
 
 describe("the register's rule decides the person, not the calendar's", () => {
-  it("refuses the pass when the church has closed its register, and writes nothing", async () => {
+  it("stops counting her as a member once the register closes, and receives her as a guest", async () => {
     // The schedule is still shared; only the member register is closed.
     await insert(`UPDATE organizational_policies SET state = 'restricted' WHERE policy_key = 'member_registry'`, []);
 
@@ -223,10 +231,15 @@ describe("the register's rule decides the person, not the calendar's", () => {
       churchId: "cch_tb",
     });
 
-    expect(result.ok).toBe(false);
-    // A closed register is not readable, so her roll cannot be named here - and
-    // the scanner is never told which church does hold her.
-    expect(await written()).toBe(0);
+    // The closed register is still honoured: her roll is not readable here, so
+    // she is never filed as one of this church's members...
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.attendanceStatus).toBe("visitor");
+    expect(result.data.memberChurchId).toBe("cch_yes");
+    // ...but the person standing at the door is a guest of this service, not a
+    // failed scan.
+    expect(await written()).toBe(1);
   });
 
   it("still accepts the pass at its own service when only the schedule is closed", async () => {
@@ -360,3 +373,124 @@ describe("a roll row that has ended does not answer the door", () => {
     expect(result.ok).toBe(true);
   });
 });
+
+describe("a card from any church is received as a visitor", () => {
+  /** A member of a church in another organization entirely. */
+  async function visitingMember(id = "mem_far_001") {
+    await insert(
+      `INSERT INTO church_members (id, church_id, permanent_member_no, first_name, last_name, ministry, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, "cch_far", "CCOS-2026-00031", "Grace", "Bautista", "Youth", "active", "2026-01-04T00:00:00.000Z"],
+    );
+    return ensurePermanentPass(id);
+  }
+
+  const atTheMothersService = (memberRef: string) => ({
+    eventId: "evt_tb_01",
+    memberRef,
+    method: "qr-scan" as const,
+    actorRole: "usher",
+    churchId: "cch_tb",
+  });
+
+  it("admits her at this church's service, keeping her name and number", async () => {
+    const issued = await visitingMember();
+    const before = await rollCount();
+
+    const result = await markPresent(atTheMothersService(issued!.payload));
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.memberName).toBe("Grace Bautista");
+    expect(result.data.attendanceStatus).toBe("visitor");
+    // Filed against her own roll in the other church, on the service run here.
+    expect(result.data.memberChurchId).toBe("cch_far");
+    expect(result.data.churchId).toBe("cch_tb");
+    // A scan never creates a membership: the rolls are exactly as many as before.
+    expect(await rollCount()).toBe(before);
+    // And the trail says what happened, so the rule can be checked afterwards.
+    expect(await lastScan()).toEqual({
+      outcome: "visitor",
+      reason: "pass_from_other_church",
+    });
+  });
+
+  it("writes the row with her details, the badge and who marked her", async () => {
+    const issued = await visitingMember();
+    await markPresent(atTheMothersService(issued!.payload));
+
+    const rows = await client.execute(
+      `SELECT member_no, member_name, member_church_id, attendance_status, method, marked_by_role FROM event_checkins`,
+    );
+    const row = rows.rows[0]!;
+    expect(row["member_no"]).toBe("CCOS-2026-00031");
+    expect(row["member_name"]).toBe("Grace Bautista");
+    expect(row["member_church_id"]).toBe("cch_far");
+    expect(row["attendance_status"]).toBe("visitor");
+    expect(row["method"]).toBe("qr-scan");
+    expect(row["marked_by_role"]).toBe("usher");
+  });
+
+  it("counts her once only, however many times the card is scanned", async () => {
+    const issued = await visitingMember();
+    expect((await markPresent(atTheMothersService(issued!.payload))).ok).toBe(true);
+
+    const again = await markPresent(atTheMothersService(issued!.payload));
+    expect(again.ok).toBe(false);
+    if (again.ok) return;
+    expect(again.error).toContain("already marked present");
+    expect(await written()).toBe(1);
+  });
+
+  it("counts a sister church's member as a member, not a visitor", async () => {
+    // The two churches read one register, so she is one of them - the guest rule
+    // is for a card from outside that register, not for a shared service.
+    const issued = await ensurePermanentPass("mem_yes_005");
+    const result = await markPresent(atTheMothersService(issued!.payload));
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.attendanceStatus).toBe("member");
+  });
+
+  it("still refuses a card whose only membership has ended", async () => {
+    // A guest is a guest. Somebody who has left the church they belonged to is
+    // not a visitor, because their card no longer speaks for a live roll.
+    const issued = await visitingMember("mem_far_gone");
+    await insert(`UPDATE church_members SET status = 'inactive' WHERE id = 'mem_far_gone'`, []);
+
+    const result = await markPresent(atTheMothersService(issued!.payload));
+    expect(result.ok).toBe(false);
+    expect(await written()).toBe(0);
+  });
+});
+
+describe("the two attendance labels", () => {
+  it("says Visitor for a guest and Member for anything else", () => {
+    expect(attendanceStatusLabels.visitor).toBe("Visitor");
+    expect(attendanceStatusLabels.member).toBe("Member");
+    expect(attendanceStatusOf("visitor")).toBe("visitor");
+    expect(attendanceStatusOf("member")).toBe("member");
+    // A row written before the status existed, or a status invented later, is
+    // read as a member rather than quietly turning somebody into a guest.
+    expect(attendanceStatusOf(null)).toBe("member");
+    expect(attendanceStatusOf(undefined)).toBe("member");
+    expect(attendanceStatusOf("something-else")).toBe("member");
+  });
+});
+
+/** How many roll rows exist, so a scan can prove it created none. */
+async function rollCount(): Promise<number> {
+  const result = await client.execute(`SELECT count(*) AS n FROM church_members`);
+  return Number(result.rows[0]?.["n"] ?? 0);
+}
+
+/** The most recent line in the scan trail. */
+async function lastScan(): Promise<{ outcome: unknown; reason: unknown }> {
+  const result = await client.execute(
+    `SELECT outcome, reason_code FROM qr_scan_logs ORDER BY scanned_at DESC, rowid DESC LIMIT 1`,
+  );
+  return {
+    outcome: result.rows[0]?.["outcome"],
+    reason: result.rows[0]?.["reason_code"],
+  };
+}

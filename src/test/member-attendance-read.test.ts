@@ -129,7 +129,7 @@ async function seed() {
   // The mother's member was in church three times on her own roll.
   for (const [index, back] of [3, 10, 17].entries()) {
     await insert(
-      `INSERT INTO event_checkins (id, church_id, event_id, member_no, member_name, member_church_id, method, checked_in_at, marked_by_role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO event_checkins (id, church_id, event_id, member_no, member_name, member_church_id, method, checked_in_at, marked_by_role, attendance_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         `chk_tb_${index}`,
         "cch_tb",
@@ -140,13 +140,14 @@ async function seed() {
         "qr-scan",
         `${isoDay(back)}T09:00:00.000Z`,
         "usher",
+        "member",
       ],
     );
   }
   // The daughter's different person shares the number, on her own roll.
   await insert(
-    `INSERT INTO event_checkins (id, church_id, event_id, member_no, member_name, member_church_id, method, checked_in_at, marked_by_role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ["chk_yes_0", "cch_yes", "evt_yes_01", "CCOS-2026-00001", "Abigail Abad", "cch_yes", "manual", `${isoDay(4)}T09:00:00.000Z`, "usher"],
+    `INSERT INTO event_checkins (id, church_id, event_id, member_no, member_name, member_church_id, method, checked_in_at, marked_by_role, attendance_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ["chk_yes_0", "cch_yes", "evt_yes_01", "CCOS-2026-00001", "Abigail Abad", "cch_yes", "manual", `${isoDay(4)}T09:00:00.000Z`, "usher", "member"],
   );
 }
 

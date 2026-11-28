@@ -6,6 +6,10 @@
 //   1. only a Church Admin (or Senior Pastor) may schedule an event;
 //   2. once the event's date has passed, nobody may check anyone in.
 import { sampleRoles, type PermissionLevel } from "@/lib/roles-directory";
+import type { AttendanceStatus } from "@/features/membership/member-identity-directory";
+// The desk labels a check-in with the same words the rest of the app uses, so
+// there is one place to change "Visitor".
+export { attendanceStatusLabels } from "@/features/membership/member-identity-directory";
 
 export const attendanceMethods = ["qr-scan", "manual"] as const;
 export type AttendanceMethod = (typeof attendanceMethods)[number];
@@ -165,6 +169,12 @@ export type CheckinRecord = {
   memberChurchId?: string | undefined;
   memberNo: string;
   memberName: string;
+  /**
+   * `member` when the person stands on a roll this church may read, `visitor`
+   * when they turned up holding a permanent pass from another church. A guest
+   * is present for the service and is never one of this church's members.
+   */
+  attendanceStatus?: AttendanceStatus | undefined;
   ministry?: string | undefined;
   method: AttendanceMethod;
   checkedInAt: string;

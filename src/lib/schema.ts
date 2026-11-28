@@ -298,6 +298,12 @@ export const eventCheckins = sqliteTable(
     ministry: text("ministry"),
     /** qr-scan | manual — how the usher marked the member present */
     method: text("method").notNull().default("manual"),
+    /**
+     * `member` when the person stands on a roll this church may read, `visitor`
+     * when they turned up holding a permanent pass from another church. A guest
+     * is present for the service and never one of this church's own members.
+     */
+    attendanceStatus: text("attendance_status").notNull().default("member"),
     checkedInAt: text("checked_in_at").notNull(),
     markedByRole: text("marked_by_role").notNull().default("usher"),
     ...timestamps,

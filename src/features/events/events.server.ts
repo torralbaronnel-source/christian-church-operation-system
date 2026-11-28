@@ -28,6 +28,7 @@ import { archiveAfterDays,
   type EventInput,
   type EventRecord,
 } from "./events-directory";
+import { attendanceStatusOf } from "@/features/membership/member-identity-directory";
 import { resolveMemberScan } from "@/features/membership/member-identity.server";
 import { findMemberByNo } from "@/features/membership/membership.server";
 import { tokenFromScan } from "@/features/membership/member-identity-directory";
@@ -104,6 +105,7 @@ function toCheckin(row: CheckinRow): CheckinRecord {
     memberNo: row.memberNo,
     memberName: row.memberName,
     ministry: row.ministry ?? undefined,
+    attendanceStatus: attendanceStatusOf(row.attendanceStatus),
     method: row.method === "qr-scan" ? "qr-scan" : "manual",
     checkedInAt: row.checkedInAt,
     markedByRole: row.markedByRole,
@@ -421,7 +423,12 @@ export async function markPresent(input: CheckinInput): Promise<EventsResult<Che
       const register = await readScope(church.id, "membership");
       const registerIds = register.churchIds.length > 0 ? register.churchIds : [church.id];
       const scan = await resolveMemberScan(input.memberRef, church.id, registerIds);
-      if (scan.kind !== "matched" || !scan.match) return { ok: false, error: scan.message };
+      // A guest pass is admitted too. A real card held by a real person from any
+      // church is not a failed scan: they are received as a visitor, on their own
+      // roll and with their own number, and they never become a member here.
+      if ((scan.kind !== "matched" && scan.kind !== "visitor") || !scan.match) {
+        return { ok: false, error: scan.message };
+      }
       const memberName = input.memberName?.trim() || scan.match.name;
       const memberNo = scan.match.memberNo;
       return recordCheckin({
@@ -431,11 +438,13 @@ export async function markPresent(input: CheckinInput): Promise<EventsResult<Che
         memberNo,
         memberName,
         // The roll her pass resolved on. At a shared service this is often the
-        // daughter church, not the church that ran the event.
+        // daughter church, not the church that ran the event - and for a guest
+        // it is a church this one may not read at all.
         memberChurchId: scan.match.churchId,
         ministry: input.ministry ?? scan.match.ministry,
         method: input.method,
         actorRole: input.actorRole,
+        attendanceStatus: scan.kind === "visitor" ? "visitor" : "member",
       });
     }
 
@@ -485,6 +494,8 @@ async function recordCheckin(args: {
   ministry?: string | undefined;
   method: AttendanceMethod;
   actorRole: string;
+  /** `visitor` when the pass came from another church. Defaults to `member`. */
+  attendanceStatus?: "member" | "visitor" | undefined;
 }): Promise<EventsResult<CheckinRecord>> {
   const { churchId, churchSlug, event, memberNo, memberName, actorRole } = args;
   const memberChurchId = args.memberChurchId ?? churchId;
@@ -537,6 +548,7 @@ async function recordCheckin(args: {
     memberChurchId,
     ministry: args.ministry?.trim() || null,
     method: args.method,
+    attendanceStatus: args.attendanceStatus ?? "member",
     checkedInAt,
     markedByRole: actorRole,
   });

@@ -1,6 +1,6 @@
-import { eq, ne, or } from "drizzle-orm";
+import { and, eq, ne, or } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { churches, churchMembers, memberMilestones, memberTransfers } from "@/lib/schema";
+import { churches, churchMembers, districts, memberMilestones, memberTransfers } from "@/lib/schema";
 import { missingChurchMessage, otherChurchMessage, resolveTenant } from "@/lib/tenant.server";
 import { ownsRecordOf } from "@/lib/church-scope.server";
 import { writeAudit } from "@/features/audit-log/audit.server";
@@ -10,6 +10,7 @@ import {
   canClear,
   canDecide,
   clearanceRuleError,
+  destinationRuleError,
   formatTransferId,
   normalizeTransferStatus,
   sortTransfers,
@@ -47,14 +48,44 @@ async function actingChurch(churchId?: string | null) {
   return church;
 }
 
-/** Every church a member could move to — every other church on this platform. */
+/**
+ * Where a church stands at the district level, or `null` when it has not been
+ * placed yet. Read from the database here rather than carried on the request,
+ * so a form cannot name a district it does not belong to.
+ */
+async function districtOf(churchId: string): Promise<{ id: string | null; name: string | null }> {
+  const db = await getDb();
+  const [row] = await db
+    .select({ districtId: churches.districtId })
+    .from(churches)
+    .where(eq(churches.id, churchId))
+    .limit(1);
+  const districtId = row?.districtId ?? null;
+  if (!districtId) return { id: null, name: null };
+  const [district] = await db
+    .select({ name: districts.name })
+    .from(districts)
+    .where(eq(districts.id, districtId))
+    .limit(1);
+  return { id: districtId, name: district?.name ?? null };
+}
+
+/**
+ * Every church a member could move to — the churches in THIS church's district.
+ *
+ * Not the whole platform: a district is the group whose pastors know each other's
+ * people. `districtId` comes from the database, so a church placed in no district
+ * is offered nobody until the platform team places it.
+ */
 export async function destinationChurches(churchId?: string | null): Promise<{ id: string; name: string; slug: string }[]> {
   const church = await actingChurch(churchId);
+  const { id: districtId } = await districtOf(church.id);
+  if (!districtId) return [];
   const db = await getDb();
   const rows = await db
     .select({ id: churches.id, name: churches.name, slug: churches.slug })
     .from(churches)
-    .where(ne(churches.id, church.id));
+    .where(and(eq(churches.districtId, districtId), ne(churches.id, church.id)));
   return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -189,6 +220,20 @@ export async function requestTransfer(
     const sending = member.churchId === church.id ? church : await actingChurch(member.churchId);
     const [target] = await db.select().from(churches).where(eq(churches.id, draft.toChurchId)).limit(1);
     if (!target) return { ok: false, error: "That church is not on this platform." };
+
+    // The district line, checked from the database on both sides. The sending
+    // church is the one that holds the member, so that is the district whose
+    // sisters are reachable — a mother church in another district cannot lend
+    // its reach to a daughter that sits somewhere else.
+    const from = await districtOf(sending.id);
+    const districtError = destinationRuleError({
+      fromChurchName: sending.name,
+      fromDistrictName: from.name,
+      fromDistrictId: from.id,
+      toChurchName: target.name,
+      toDistrictId: target.districtId ?? null,
+    });
+    if (districtError) return { ok: false, error: districtError };
 
     // One open request per member, so two churches cannot both claim them.
     const open = await db

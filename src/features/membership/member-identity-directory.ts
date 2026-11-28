@@ -60,12 +60,13 @@ export function tokenFromScan(raw: string): string | undefined {
 /* ── What a scan means ────────────────────────────────────────────────────── */
 
 /**
- * Everything the scanner learned, reduced to the four honest answers.
+ * Everything the scanner learned, reduced to the honest answers.
  *
- * `matched` is the only one that reveals a person, and it reveals only the roll
- * record of the church that is scanning.
+ * `matched` reveals the roll record of the church that is scanning. `visitor`
+ * reveals less: only the name on the card and the church that holds it, which
+ * is exactly what an usher needs to receive a guest from elsewhere.
  */
-export type ScanKind = "matched" | "unknown" | "revoked" | "not_a_member";
+export type ScanKind = "matched" | "visitor" | "unknown" | "revoked" | "not_a_member";
 
 export type ScanOutcome = { kind: ScanKind; message: string };
 
@@ -143,6 +144,19 @@ export function scanOutcome(input: {
  */
 export function matchedScanLine(fullName: string, memberNo: string): string {
   return `${fullName} · ${memberNo}`;
+}
+
+/** How a check-in is filed: on a roll this church may read, or as a guest. */
+export type AttendanceStatus = "member" | "visitor";
+
+export const attendanceStatusLabels: Record<AttendanceStatus, string> = {
+  member: "Member",
+  visitor: "Visitor",
+};
+
+/** A status that came from a database, narrowed to the two that exist. */
+export function attendanceStatusOf(value: string | null | undefined): AttendanceStatus {
+  return value === "visitor" ? "visitor" : "member";
 }
 
 /** A rolled-up identity is still the same person, so the scan follows the link. */

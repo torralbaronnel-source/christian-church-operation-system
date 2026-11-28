@@ -146,3 +146,52 @@ export function actionableTransfers(records: TransferRecord[], churchId: string)
 export function sortTransfers(records: TransferRecord[]): TransferRecord[] {
   return [...records].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
 }
+
+/* ── The district line ───────────────────────────────────────────────────── */
+
+/**
+ * A member may only move to a church in the SAME district.
+ *
+ * The hierarchy is Region → District → Church, and the district is the group of
+ * churches that know each other's people: its pastors vouch for a family moving
+ * between them, and a letter of transfer is read inside it. A church outside the
+ * district is a different company entirely, however close it looks on a map.
+ *
+ * Two consequences worth stating, because both are easy to get wrong:
+ *   1. A church placed in no district has no sister church, so its list is
+ *      empty. That is a placement to fix, never a transfer to force through.
+ *   2. The district is read from the database, never from the request: naming
+ *      another district in a form must not widen the list.
+ */
+export function inSameDistrict(
+  fromDistrictId: string | null | undefined,
+  toDistrictId: string | null | undefined,
+): boolean {
+  const from = (fromDistrictId ?? "").trim();
+  const to = (toDistrictId ?? "").trim();
+  return Boolean(from) && from === to;
+}
+
+/**
+ * Why this church may not receive the member. `undefined` means it may.
+ * The wording names the district line, so the church office knows whom to ask
+ * before it tries again.
+ */
+export function destinationRuleError(input: {
+  fromChurchName: string;
+  fromDistrictName?: string | null | undefined;
+  fromDistrictId: string | null | undefined;
+  toChurchName: string;
+  toDistrictId: string | null | undefined;
+}): string | undefined {
+  if (inSameDistrict(input.fromDistrictId, input.toDistrictId)) return undefined;
+  if (!(input.fromDistrictId ?? "").trim()) {
+    return `${input.fromChurchName} is not in a district yet, so it has no sister church to move a member to. Ask the platform team to place it in a district first.`;
+  }
+  const district = (input.fromDistrictName ?? "").trim();
+  return `${input.toChurchName} is outside ${input.fromChurchName}'s district. A member may only move to a church in the same district${district ? ` (${district})` : ""}.`;
+}
+
+/** What the desk says when this church has nobody to move a member to. */
+export const noDestinationMessage =
+  "No other church is in this church's district yet, so there is nowhere to move a member. Ask the platform team to check the district placement.";

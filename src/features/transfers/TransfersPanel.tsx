@@ -12,6 +12,7 @@ import {
   canClear,
   canDecide,
   isOpenTransfer,
+  noDestinationMessage,
   sortTransfers,
   transferStatusLabels,
   transferStatusTones,
@@ -168,6 +169,11 @@ export function TransfersPanel({
           <p className="text-[10px] text-muted-foreground">
             The sending church asks, its pastor clears the member, then the receiving church accepts.
           </p>
+          {destinations.length === 0 && (
+            <p className="rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[10px] text-muted-foreground">
+              {noDestinationMessage}
+            </p>
+          )}
           <div className="grid gap-2 sm:grid-cols-2">
             <div>
               <Label htmlFor="transfer-member" className="text-[10px]">Member id</Label>
@@ -185,9 +191,10 @@ export function TransfersPanel({
                 id="transfer-church"
                 value={toChurchId}
                 onChange={(event) => setToChurchId(event.target.value)}
+                disabled={destinations.length === 0}
                 className="h-7 w-full rounded-md border border-input bg-background px-2 text-[11px]"
               >
-                <option value="">Choose a church</option>
+                <option value="">{destinations.length === 0 ? "No church in this district" : "Choose a church"}</option>
                 {destinations.map((church) => (
                   <option key={church.id} value={church.id}>{church.name}</option>
                 ))}
@@ -203,7 +210,7 @@ export function TransfersPanel({
             <Textarea id="transfer-reason" rows={2} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Family relocating, satellite campus, etc." className="text-[11px]" />
           </div>
           <div className="flex gap-1">
-            <Button size="sm" className="text-xs" disabled={busy} onClick={submitRequest}>
+            <Button size="sm" className="text-xs" disabled={busy || destinations.length === 0} onClick={submitRequest}>
               {busy ? "Saving…" : "Send request"}
             </Button>
             <Button size="sm" variant="ghost" className="text-xs" disabled={busy} onClick={() => { setMoving(false); setError(undefined); }}>

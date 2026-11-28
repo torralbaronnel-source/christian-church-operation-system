@@ -81,7 +81,7 @@ export const logoSlots = ["logoUrl", "logoDarkUrl", "logoIconUrl", "faviconUrl",
 export type SidebarStyle = "light" | "brand" | "dark";
 export type BorderRadius = "compact" | "standard" | "rounded" | "smooth";
 
-export type ChurchBrand = { id: string; slug: string; name: string; logoUrl: string | null; logoDarkUrl?: string | null; logoIconUrl?: string | null; faviconUrl: string | null; appleTouchIconUrl?: string | null; primaryColor: string; accentColor: string; sidebarStyle?: SidebarStyle; borderRadius?: BorderRadius; tagline?: string | null; enabledModules?: string[]; welcomeMessage?: string | null; serviceTimes?: unknown; campusAddress?: string | null; contactPhone?: string | null; givingUrl?: string | null };
+export type ChurchBrand = { id: string; slug: string; name: string; logoUrl: string | null; logoDarkUrl?: string | null; logoIconUrl?: string | null; faviconUrl: string | null; appleTouchIconUrl?: string | null; primaryColor: string; accentColor: string; sidebarStyle?: SidebarStyle; borderRadius?: BorderRadius; tagline?: string | null; enabledModules?: string[]; welcomeMessage?: string | null; serviceTimes?: unknown; campusAddress?: string | null; contactPhone?: string | null; givingUrl?: string | null; landingPagePublished?: boolean | null };
 /** The modules a church has switched on, read from its stored JSON setting. */
 export function parseEnabledModules(raw: string | null | undefined): string[] {
   try {
@@ -93,7 +93,7 @@ export function parseEnabledModules(raw: string | null | undefined): string[] {
   }
 }
 /** A module is usable only when the developer console turned it on for this church. */
-export function isModuleActive(church: { enabledModules?: string[] } | null | undefined, moduleId: string): boolean {
+export function isModuleActive(church: { enabledModules?: string[] | undefined } | null | undefined, moduleId: string): boolean {
   return Boolean(church?.enabledModules?.includes(moduleId));
 }
 export type PlatformTier = "owner" | "admin" | "moderator";

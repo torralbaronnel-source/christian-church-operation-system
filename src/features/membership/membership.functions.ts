@@ -171,7 +171,11 @@ export type IssuedMemberPass = {
 export type MemberPassRecord = { id: string; status: string; createdAt: string; revokedAt?: string };
 
 export type MemberScanResult = {
-  kind: "matched" | "unknown" | "revoked" | "not_a_member";
+  /**
+   * `visitor` is a real card from another church: the person is received as a
+   * guest, so the desk can mark them present without them joining this roll.
+   */
+  kind: "matched" | "visitor" | "unknown" | "revoked" | "not_a_member";
   message: string;
   match?: { memberId: string; memberNo: string; name: string; ministry?: string | undefined };
 };

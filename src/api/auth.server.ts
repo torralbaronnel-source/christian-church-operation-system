@@ -4,7 +4,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
-import { churchAuthSessions, churchAuthThrottle, churches, people, platformUsers } from "@/lib/schema";
+import { churchAuthSessions, churchAuthThrottle, churchLandingPages, churches, people, platformUsers } from "@/lib/schema";
 import { loginSchema, selectChurchSchema, hubSeatsSchema, switchChurchSchema, redeemHandoffSchema, SESSION_SECONDS, LOGIN_WINDOW_SECONDS, loginBlocked, parseEnabledModules, parseTerminology, sameOrigin, sameSiteRequest, type AuthState, type ChurchBrand, type ChurchTerminology } from "@/lib/auth-directory";
 import { churchClosedMessage, type ChurchStatus } from "@/lib/church-directory";
 import { authenticatePassword, updateWorkosUserProfile } from "@/lib/workos.server";
@@ -133,15 +133,30 @@ authApi.get("/domain", async c => {
   const db = await getDb();
   const brand = { id: churches.id, slug: churches.slug, name: churches.name, logoUrl: churches.logoUrl, logoDarkUrl: churches.logoDarkUrl, logoIconUrl: churches.logoIconUrl, faviconUrl: churches.faviconUrl, appleTouchIconUrl: churches.appleTouchIconUrl, primaryColor: churches.primaryColor, accentColor: churches.accentColor, sidebarStyle: churches.sidebarStyle, borderRadius: churches.borderRadius, tagline: churches.tagline, enabledModules: churches.enabledModules, welcomeMessage: churches.welcomeMessage, serviceTimes: churches.serviceTimes, campusAddress: churches.campusAddress, contactPhone: churches.contactPhone, givingUrl: churches.givingUrl };
 
+  // Whether this church has a public page to show at all. The browser decides
+  // between the church page and the sign-in screen, and it cannot read the
+  // table itself. No row yet means the starter page, which counts as published —
+  // the same rule the public landing-page endpoint already applies.
+  const landingPagePublished = async (churchId: string): Promise<boolean> => {
+    const [row] = await db
+      .select({ isPublished: churchLandingPages.isPublished })
+      .from(churchLandingPages)
+      .where(eq(churchLandingPages.churchId, churchId))
+      .limit(1);
+    return row ? row.isPublished === 1 : true;
+  };
+
   if (host.customDomain) {
     // A church's own domain resolves only once its DNS and certificate are live.
     const [church] = await db.select(brand).from(churches).where(and(eq(churches.customDomain, host.customDomain), eq(churches.status, "active"), eq(churches.dnsStatus, "verified")));
-    return c.json(church ? { ...church, enabledModules: parseEnabledModules(church.enabledModules) } : null);
+    if (!church) return c.json(null);
+    return c.json({ ...church, enabledModules: parseEnabledModules(church.enabledModules), landingPagePublished: await landingPagePublished(church.id) });
   }
 
   // A free `<slug>.<platform domain>` subdomain resolves by slug, so no church name is typed.
   const [church] = await db.select(brand).from(churches).where(and(eq(churches.slug, host.subdomainSlug ?? ""), eq(churches.status, "active")));
-  return c.json(church ? { ...church, enabledModules: parseEnabledModules(church.enabledModules) } : null);
+  if (!church) return c.json(null);
+  return c.json({ ...church, enabledModules: parseEnabledModules(church.enabledModules), landingPagePublished: await landingPagePublished(church.id) });
 });
 
 authApi.get("/churches/:slug", async c => {

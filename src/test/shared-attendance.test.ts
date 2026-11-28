@@ -223,10 +223,13 @@ describe("the desk in a shared organization", () => {
     expect(scan.match?.name).toBe("Abigail Abad");
   });
 
-  it("still refuses that pass from a church outside the organization", async () => {
+  it("receives that pass from a church outside the organization as a visitor", async () => {
     const issued = await ensurePermanentPass("mem_yes_001");
     const scan = await resolveMemberScan(issued!.payload, "cch_far", ["cch_far"]);
-    expect(scan.kind).toBe("not_a_member");
+    // The card is real, so the person at the door is received - as a guest, on
+    // their own roll, and never as one of this church's members.
+    expect(scan.kind).toBe("visitor");
+    expect(scan.match?.churchId).toBe("cch_yes");
   });
 
   it("prefers the scanning church's own record when a person holds both rolls", async () => {

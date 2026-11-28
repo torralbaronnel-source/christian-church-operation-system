@@ -263,15 +263,17 @@ describe("a permanent pass resolves inside the scanning church", () => {
     expect(scan.match?.memberId).toBe("mem_grace_001");
   });
 
-  it("refuses the very same pass in Hope, whose roll holds Pedro", async () => {
+  it("receives the very same pass in Hope as a visitor, not as its member", async () => {
     const issued = await ensurePermanentPass("mem_grace_001");
     const scan = await resolveMemberScan(issued!.payload, CHURCHES[1]!.id);
 
-    expect(scan.kind).toBe("not_a_member");
-    expect(scan.match).toBeUndefined();
-    // The sentence names Hope and never mentions Grace.
-    expect(scan.message).toBe("This person has no membership in Hope Chapel. Nothing was recorded.");
-    expect(scan.message).not.toContain("Grace");
+    // Hope does not hold this person, so they are a guest at its door: named
+    // from the card they are holding, and standing on their own roll in Grace.
+    expect(scan.kind).toBe("visitor");
+    expect(scan.match?.name).toBe("Juan Dela Cruz");
+    expect(scan.match?.memberId).toBe("mem_grace_001");
+    // Nothing of Hope's roll is borrowed: the number is Grace's own.
+    expect(scan.match?.churchId).toBe(CHURCHES[0]!.id);
   });
 
   it("never creates a membership on the strength of a scan", async () => {
@@ -439,13 +441,14 @@ describe("the scan trail", () => {
     });
     expect(rows.rows.at(-1)?.["outcome"]).toBe("matched");
 
-    // Reading a pass at the church that does not hold them is recorded too.
+    // Reading a pass at the church that does not hold them is recorded too, as
+    // a guest rather than a refusal.
     await resolveMemberScan(issued!.payload, CHURCHES[1]!.id);
-    const refused = await client.execute({
+    const received = await client.execute({
       sql: `SELECT outcome FROM qr_scan_logs WHERE church_id = ?`,
       args: [CHURCHES[1]!.id],
     });
-    expect(refused.rows.at(-1)?.["outcome"]).toBe("not_a_member");
+    expect(received.rows.at(-1)?.["outcome"]).toBe("visitor");
 
     // The token itself is never written. Only a hash is stored, and only on the
     // credential row.

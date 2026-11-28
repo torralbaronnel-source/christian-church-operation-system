@@ -8,6 +8,7 @@ import { demoDirectory, isDemoChurch } from "@/lib/demo-church";
 import {
   attendanceDeniedMessage,
   attendanceMethodLabels,
+  attendanceStatusLabels,
   canMarkAttendance,
   checkinClosedMessage,
   checkinOpen,
@@ -65,9 +66,12 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [query, setQuery] = useState("");
-  const [pending, setPending] = useState<{ member: MemberRecord | string; method: "qr-scan" | "manual" } | undefined>(
-    undefined,
-  );
+  const [pending, setPending] = useState<{
+    member: MemberRecord | string;
+    method: "qr-scan" | "manual";
+    /** A guest's card, which is what the check-in resolves instead of a number. */
+    raw?: string | undefined;
+  } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [resolving, setResolving] = useState(false);
   // Which reader the usher is holding. The camera is never taken away: picking
@@ -293,14 +297,14 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
    * and relatives of that family ride along: the usher confirms once and the
    * whole household is marked present.
    */
-  function openPending(member: MemberRecord | string, method: "qr-scan" | "manual") {
+  function openPending(member: MemberRecord | string, method: "qr-scan" | "manual", raw?: string) {
     const memberNo = typeof member === "string" ? member : member.memberNo;
     const family = dependentsByPermanentNo(memberNo, households).filter(
       (child) => !presentNos.has(child.memberNo),
     );
     setCompanions(family);
     setCompanionPicks(family.map((child) => child.memberNo));
-    setPending({ member, method });
+    setPending({ member, method, raw });
   }
 
   function closePending() {
@@ -309,7 +313,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
     setCompanionPicks([]);
   }
 
-  async function checkIn(member: MemberRecord | string, method: "qr-scan" | "manual") {
+  async function checkIn(member: MemberRecord | string, method: "qr-scan" | "manual", raw?: string) {
     if (!event) {
       setPending(undefined);
       return;
@@ -335,7 +339,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
       const result = await markPresentFn({
         data: {
           eventId: eventIdToRefresh,
-          memberRef: isMember ? member.memberNo : member,
+          memberRef: raw ?? (isMember ? member.memberNo : member),
           memberName: isMember
             ? [member.title, member.firstName, member.lastName].filter(Boolean).join(" ")
             : undefined,
@@ -350,7 +354,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
             ok: true,
             note:
               result.warning ??
-              `${result.data.memberName} is present — ${attendanceMethodLabels[result.data.method]} at ${formatCheckinTime(result.data.checkedInAt)}.`,
+              `${result.data.memberName} is present${result.data.attendanceStatus === "visitor" ? " as a Visitor" : ""} — ${attendanceMethodLabels[result.data.method]} at ${formatCheckinTime(result.data.checkedInAt)}.`,
           }
         : { ok: false, error: result.error };
     } catch (thrown) {
@@ -439,7 +443,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
 
       // Only a token-carrying pass can be refused in these two ways. An old-style
       // number keeps the path below, so an unprinted member can still be marked.
-      if (scanned && scanned.kind !== "matched") {
+      if (scanned && scanned.kind !== "matched" && scanned.kind !== "visitor") {
         if (scanned.kind !== "unknown") {
           setError(scanned.message);
           return;
@@ -450,6 +454,27 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
           setError(scanned.message);
           return;
         }
+      }
+
+      // A guest from another church. The server has already named them from the
+      // card in their hand, so no member is looked up here: they are not on this
+      // church's roll, and must never be filed as if they were. Their card, not
+      // their number, travels with the check-in, because two churches may print
+      // the same number.
+      if (scanned?.kind === "visitor" && scanned.match) {
+        const fullName = scanned.match.name.trim();
+        const [first, ...rest] = fullName.split(" ");
+        const guest: MemberRecord = {
+          memberNo: scanned.match.memberNo,
+          firstName: first ?? fullName,
+          lastName: rest.join(" "),
+          ministry: scanned.match.ministry ?? "",
+          phone: "",
+          email: "",
+          status: "Visitor",
+        };
+        openPending(guest, "qr-scan", payload);
+        return;
       }
 
       const memberNo = scanned?.match?.memberNo ?? parseMemberScan(payload);
@@ -650,7 +675,7 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
               size="sm"
               className="h-8 text-[11px]"
               disabled={busy}
-              onClick={() => void checkIn(pending.member, pending.method)}
+              onClick={() => void checkIn(pending.member, pending.method, pending.raw)}
             >
               <Check className="mr-1 h-3 w-3" /> {busy ? "Marking…" : "Yes, mark present"}
             </Button>
@@ -874,6 +899,11 @@ export function AttendanceDesk({ eventId, role }: { eventId?: string | undefined
                     <span className="tabular-nums text-[10px] text-muted-foreground">
                       {formatCheckinTime(entry.checkedInAt)}
                     </span>
+                    {entry.attendanceStatus === "visitor" ? (
+                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-medium text-amber-700 ring-1 ring-amber-200">
+                        {attendanceStatusLabels.visitor}
+                      </span>
+                    ) : null}
                     <span
                       className={`rounded-full px-2 py-0.5 text-[9px] font-medium ${
                         entry.method === "qr-scan"

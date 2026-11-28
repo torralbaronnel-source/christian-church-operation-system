@@ -127,8 +127,8 @@ describe("the dashboard's one read", () => {
 
   it("counts this week once a service is marked, and stops calling that person lapsed", async () => {
     await insert(
-      `INSERT INTO event_checkins (id, church_id, event_id, member_no, member_name, member_church_id, method, checked_in_at, marked_by_role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ["chk_1", "cch_one", "evt_one", "CCOS-2026-00001", "Joy Papilla", "cch_one", "qr-scan", `${today}T09:00:00.000Z`, "usher"],
+      `INSERT INTO event_checkins (id, church_id, event_id, member_no, member_name, member_church_id, method, checked_in_at, marked_by_role, attendance_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ["chk_1", "cch_one", "evt_one", "CCOS-2026-00001", "Joy Papilla", "cch_one", "qr-scan", `${today}T09:00:00.000Z`, "usher", "member"],
     );
 
     const snapshot = await dashboardSnapshot("cch_one", { today });
