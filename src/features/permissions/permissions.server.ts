@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/lib/db.server";
 import { auditLogs, churches, customPermissions, moduleHeads, people, personRoleAssignments, rolePermissions, roles, userPermissionOverrides } from "@/lib/schema";
-import { grantSchema, overrideSchema, resolveAccess, permissionResources, permissionActions, customResourceId, createResourceSchema, isCustomResource, isKnownResource, mergeRoleList, roleIsOwnedBy, sharedRoleRefusal, type AccessRole, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
+import { grantSchema, overrideSchema, resolveAccess, permissionResources, permissionActions, customResourceId, createResourceSchema, isCustomResource, isKnownResource, mergeRoleList, roleIsOwnedBy, sharedRoleRefusal, assignmentIsLive, liveAssignments, liveRoleNames, mergedRoleGrants, roleNamesLabel, type AccessAssignment, type AccessPerson, type AccessRole, type AccessWorkspace, type Grant, type PermissionAction, type savePersonAccessSchema, type saveRoleSchema } from "./permissions-directory";
 import type { z } from "zod";
 import { churchAllowsAction, type ChurchStatus } from "@/lib/church-directory";
 import { readScope } from "@/lib/church-scope.server";
@@ -71,6 +71,29 @@ async function sharedRoleGrants(
   };
 }
 
+/** Every grant a person's live roles give them, own roles and shared ones alike. */
+async function resolveLiveRoles(
+  churchId: string,
+  workspace: AccessWorkspace,
+  person: AccessPerson,
+): Promise<{ grants: Grant[]; names: string[] }> {
+  // The merge is done on the roles this church owns; anything left over belongs to
+  // a sister church and is read on demand, which keeps the everyday check free.
+  const { grants, missingRoleIds } = mergedRoleGrants(person, workspace.roles);
+  // The label is read from the same rule the grants are, so a person is never
+  // named with an office that grants nothing here - an organization-wide
+  // appointment stays on the record without becoming their church role.
+  const names = liveRoleNames(person, workspace.roles);
+  if (!missingRoleIds.length) return { grants, names };
+  const shared = await Promise.all(missingRoleIds.map((id) => sharedRoleGrants(churchId, id)));
+  for (const role of shared) {
+    if (!role) continue;
+    grants.push(...role.grants);
+    names.push(role.name);
+  }
+  return { grants, names };
+}
+
 export async function accessWorkspace(
   churchId: string,
   options: { withSharedRoles?: boolean } = {},
@@ -109,7 +132,38 @@ export async function accessWorkspace(
   const workspaceRoles: AccessRole[] = options.withSharedRoles
     ? mergeRoleList(ownRoles, await sharedRolesFor(churchId))
     : ownRoles;
-  return { churchId, roles: workspaceRoles, resources: customRows.map(r => ({ id: r.id, name: r.name })), people: personRows.map(p => ({ id: p.id, fullName: p.fullName, status: p.status, roleSlug: p.roleSlug, roleId: assignments.find(a => a.personId === p.id)?.roleId ?? null, overrides: overrides.filter(o => o.personId === p.id && isKnownResource(o.resource)).map(o => overrideSchema.parse(o)), heads: heads.filter(h => h.personId === p.id).map(h => ({ resource: h.resource, title: h.customTitle, canDelegate: h.canDelegate })) })) };
+  // One person may hold several roles at once. Every appointment is listed, live
+  // and lapsed, so the screen can show an expiring office and a revoked one rather
+  // than pretending the person has a single job title.
+  const assignmentsOf = (personId: string): AccessAssignment[] =>
+    assignments
+      .filter((row) => row.personId === personId)
+      .map((row) => ({
+        id: row.id,
+        roleId: row.roleId,
+        // A row written before appointments carried a status reads as an active
+        // one: that is what every one of them meant.
+        status: row.status ?? "active",
+        assignedAt: row.assignedAt ?? "",
+        expiresAt: row.expiresAt ?? null,
+        assignedBy: row.assignedBy ?? "",
+        scope: row.scope ?? "church",
+      }));
+  return { churchId, roles: workspaceRoles, resources: customRows.map(r => ({ id: r.id, name: r.name })), people: personRows.map(p => {
+    const appointments = assignmentsOf(p.id);
+    const live = appointments.filter((row) => assignmentIsLive(row));
+    return {
+      id: p.id,
+      fullName: p.fullName,
+      status: p.status,
+      roleSlug: p.roleSlug,
+      // The first live role, for the places that show one label.
+      roleId: live[0]?.roleId ?? appointments[0]?.roleId ?? null,
+      assignments: appointments,
+      overrides: overrides.filter(o => o.personId === p.id && isKnownResource(o.resource)).map(o => overrideSchema.parse(o)),
+      heads: heads.filter(h => h.personId === p.id).map(h => ({ resource: h.resource, title: h.customTitle, canDelegate: h.canDelegate })),
+    };
+  }) };
 }
 function audit(actor: string, churchId: string, entityId: string, summary: string, before: unknown, after: unknown) {
   return { id: crypto.randomUUID(), actor, action: "update", entity: "permissions", entityId, churchId, summary, beforeJson: JSON.stringify(before), afterJson: JSON.stringify(after) };
@@ -157,11 +211,47 @@ export async function savePersonAccess(churchId: string, personId: string, input
   const workspace = await accessWorkspace(churchId, { withSharedRoles: true });
   const before = workspace.people.find(p => p.id === personId);
   if (!before) throw new Error("Person not found in this church");
-  if (input.roleId && !workspace.roles.some(r => r.id === input.roleId)) throw new Error("Role belongs to another church");
+  // The screen sends the whole set of roles the person should hold. The older
+  // single-role shape is still accepted so a client built before multi-role keeps
+  // working, and both funnel into one list.
+  const asked = input.roles?.length ? input.roles : input.roleId ? [{ roleId: input.roleId, expiresAt: null }] : [];
+  const wanted = Array.from(new Map(asked.map(row => [row.roleId, row])).values());
+  for (const row of wanted) if (!workspace.roles.some(role => role.id === row.roleId)) throw new Error("Role belongs to another church");
   for (const o of input.overrides) if (isCustomResource(o.resource) && !workspace.resources?.some(r => r.id === o.resource)) throw new Error("That permission belongs to another church");
+  const roleName = (roleId: string) => workspace.roles.find(role => role.id === roleId)?.name ?? "a role from another church";
+  const day = (value: string | null | undefined) => (value ?? "").trim().slice(0, 10) || null;
+  // Only roles this church can see are settled here. An appointment against a role
+  // whose sharing has since been closed is left exactly as it is, so closing a
+  // policy can never quietly strip somebody of a role that was given to them.
+  const visible = before.assignments.filter(row => workspace.roles.some(role => role.id === row.roleId));
+  const askedRoleIds = new Set(wanted.map(row => row.roleId));
+  const dropping = visible.filter(row => !askedRoleIds.has(row.roleId));
+  const adding = wanted.filter(row => !before.assignments.some(a => a.roleId === row.roleId));
+  const keeping = wanted.filter(row => before.assignments.some(a => a.roleId === row.roleId));
   await db.transaction(async tx => {
-    await tx.delete(personRoleAssignments).where(and(eq(personRoleAssignments.churchId, churchId), eq(personRoleAssignments.personId, personId)));
-    if (input.roleId) await tx.insert(personRoleAssignments).values({ id: crypto.randomUUID(), churchId, personId, roleId: input.roleId });
+    // A removed role takes away only what it gave: the person's other roles and
+    // their individual exceptions are untouched by this delete.
+    if (dropping.length) await tx.delete(personRoleAssignments).where(inArray(personRoleAssignments.id, dropping.map(row => row.id)));
+    for (const row of keeping) {
+      await tx.update(personRoleAssignments)
+        .set({ expiresAt: day(row.expiresAt), status: "active" })
+        .where(and(
+          eq(personRoleAssignments.churchId, churchId),
+          eq(personRoleAssignments.personId, personId),
+          eq(personRoleAssignments.roleId, row.roleId),
+        ));
+    }
+    if (adding.length) await tx.insert(personRoleAssignments).values(adding.map(row => ({
+      id: crypto.randomUUID(),
+      churchId,
+      personId,
+      roleId: row.roleId,
+      status: "active",
+      assignedAt: new Date().toISOString(),
+      expiresAt: day(row.expiresAt),
+      assignedBy: actor,
+      scope: "church",
+    })));
     await tx.delete(userPermissionOverrides).where(and(eq(userPermissionOverrides.churchId, churchId), eq(userPermissionOverrides.personId, personId)));
     const overrides = Array.from(new Map(input.overrides.map(o => [`${o.resource}:${o.action}`, o])).values());
     if (overrides.length) await tx.insert(userPermissionOverrides).values(overrides.map(o => ({ ...o, id: crypto.randomUUID(), churchId, personId, reason: input.reason, updatedBy: actor })));
@@ -169,6 +259,13 @@ export async function savePersonAccess(churchId: string, personId: string, input
     const heads = Array.from(new Map(input.heads.map(h => [h.resource, h])).values());
     if (heads.length) await tx.insert(moduleHeads).values(heads.map(h => ({ id: crypto.randomUUID(), churchId, personId, resource: h.resource, customTitle: h.title, canDelegate: h.canDelegate })));
     await tx.insert(auditLogs).values(audit(actor, churchId, personId, `Updated access for ${before.fullName}: ${input.reason}`, before, input));
+    // Each appointment change is its own line, so a role somebody was given is
+    // never confused with a one-off exception in the history.
+    const roleLines = [
+      ...adding.map(row => audit(actor, churchId, personId, `Gave ${roleName(row.roleId)} to ${before.fullName}${day(row.expiresAt) ? ` until ${day(row.expiresAt)}` : ""}: ${input.reason}`, null, { roleId: row.roleId, expiresAt: day(row.expiresAt) })),
+      ...dropping.map(row => audit(actor, churchId, personId, `Took ${roleName(row.roleId)} from ${before.fullName}: ${input.reason}`, { roleId: row.roleId }, null)),
+    ];
+    if (roleLines.length) await tx.insert(auditLogs).values(roleLines);
   });
 }
 export async function effectivePersonAccess(churchId: string, personId: string, resource: string, action: PermissionAction) {
@@ -184,12 +281,11 @@ export async function effectivePersonAccess(churchId: string, personId: string, 
   }
   let enabled: string[] = [];
   try { enabled = JSON.parse(church.enabledModules); } catch { return { allowed: false, source: "Module disabled" }; }
-  // A seat may hold a role this church does not own: a template shared by a
-  // sister church of the same organization. It is fetched only when the role is
-  // not already here, so an ordinary seat still costs no extra read.
-  const ownedRole = workspace.roles.find((r) => r.id === person.roleId);
-  const sharedRole = ownedRole || !person.roleId ? null : await sharedRoleGrants(churchId, person.roleId);
-  const grants: Grant[] = [...(ownedRole?.grants ?? sharedRole?.grants ?? [])];
+  // A seat may hold roles this church does not own: templates shared by a sister
+  // church of the same organization. They are fetched only when the role is not
+  // already here, so an ordinary seat still costs no extra read. Every live role
+  // is merged - a Treasurer who is also a Youth Leader gets the union of both.
+  const grants: Grant[] = (await resolveLiveRoles(churchId, workspace, person)).grants;
   for (const head of person.heads) {
     for (const key of ["read", "write", "edit", "create", "approve", "verify", "export", "roster"] as const) grants.push({ resource: head.resource, action: key });
     if (head.canDelegate) grants.push({ resource: head.resource, action: "delegate" });
@@ -201,15 +297,14 @@ export async function effectivePersonAccess(churchId: string, personId: string, 
 export async function personPermissionSnapshot(churchId: string, personId: string) {
   const workspace = await accessWorkspace(churchId);
   const person = workspace.people.find(p => p.id === personId && p.status === "active");
-  const role = workspace.roles.find(r => r.id === person?.roleId);
-  const sharedRole = role || !person?.roleId ? null : await sharedRoleGrants(churchId, person.roleId);
+  const live = person ? await resolveLiveRoles(churchId, workspace, person) : { grants: [] as Grant[], names: [] as string[] };
   const db = await getDb(); const [church] = await db.select().from(churches).where(eq(churches.id, churchId));
   let enabled: string[] = []; try { const parsed: unknown = JSON.parse(church?.enabledModules ?? "[]"); if (Array.isArray(parsed)) enabled = parsed.filter((v): v is string => typeof v === "string"); } catch { /* Deny malformed configuration. */ }
-  const grants: Grant[] = [...(role?.grants ?? sharedRole?.grants ?? [])];
+  const grants: Grant[] = [...live.grants];
   for (const head of person?.heads ?? []) {
     for (const action of ["read", "write", "approve", "export"] as const) grants.push({ resource: head.resource, action });
     if (head.canDelegate) grants.push({ resource: head.resource, action: "delegate" });
   }
   const permissions = Object.fromEntries(permissionResources.map(resource => [resource.id, Object.fromEntries(permissionActions.map(action => [action, Boolean(person && church && churchAllowsAction(church.status as ChurchStatus, action) && resolveAccess(grants, person.overrides, resource.id, action, enabled).allowed)]))]));
-  return { roleName: role?.name ?? sharedRole?.name ?? null, permissions };
+  return { roleName: live.names.length ? roleNamesLabel(live.names) : null, permissions };
 }

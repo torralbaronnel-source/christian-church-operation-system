@@ -1239,12 +1239,29 @@ export const rolePermissions = sqliteTable("role_permissions", {
   action: text("action").notNull(),
 }, t => [uniqueIndex("role_permissions_scope_idx").on(t.churchId, t.roleId, t.resource, t.action)]);
 
+/**
+ * One appointment of one role to one person.
+ *
+ * A person holds several of these at once - a Treasurer who is also a Youth
+ * Leader - and the permissions of every live row are merged. Uniqueness is per
+ * person *and* role, so the same role is never filed twice, and the row keeps the
+ * appointment's own history: when it began, when it lapses, who made it, and
+ * whether it was revoked. A revoked row stays behind so the audit reads.
+ */
 export const personRoleAssignments = sqliteTable("person_role_assignments", {
   id: text("id").primaryKey(),
   churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
   personId: text("person_id").notNull().references(() => people.id, { onDelete: "cascade" }),
   roleId: text("role_id").notNull().references(() => roles.id, { onDelete: "restrict" }),
-}, t => [uniqueIndex("person_role_scope_idx").on(t.churchId, t.personId)]);
+  status: text("status").notNull().default("active"),
+  assignedAt: text("assigned_at").notNull().default(""),
+  expiresAt: text("expires_at"),
+  assignedBy: text("assigned_by").notNull().default(""),
+  scope: text("scope").notNull().default("church"),
+}, t => [
+  uniqueIndex("person_role_unique_idx").on(t.churchId, t.personId, t.roleId),
+  index("person_role_person_idx").on(t.churchId, t.personId, t.status),
+]);
 
 export const userPermissionOverrides = sqliteTable("user_permission_overrides", {
   id: text("id").primaryKey(),

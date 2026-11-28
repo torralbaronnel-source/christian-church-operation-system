@@ -127,7 +127,175 @@ export type AccessResource = { id: string; name: string };
 export const createResourceSchema = z.object({ name: z.string().trim().min(2, "Give the permission a name").max(60) });
 export type AccessRole = { id: string; slug: string; name: string; description: string; grants: Grant[]; churchId?: string; churchName?: string };
 export type ModuleHead = { resource: string; title: string; canDelegate: boolean };
-export type AccessPerson = { id: string; fullName: string; roleSlug: string; status: string; roleId: string | null; overrides: Override[]; heads: ModuleHead[] };
+
+/**
+ * One appointment of one role to one person.
+ *
+ * A person holds several at once - a Treasurer who is also a Youth Leader and a
+ * Worship Leader - and `status`, `expiresAt` and `scope` decide what a given
+ * appointment does right now: `status` and `expiresAt` whether it is still in
+ * force, `scope` whether it grants inside this church or only records an
+ * organization-wide office. A revoked and an expired appointment stay readable
+ * on the record but grant nothing.
+ */
+export type AccessAssignment = {
+  /** The row's own id, so one appointment can be changed or removed on its own. */
+  id: string;
+  roleId: string;
+  status: string;
+  assignedAt: string;
+  expiresAt: string | null;
+  assignedBy: string;
+  scope: string;
+};
+
+export type AccessPerson = {
+  id: string;
+  fullName: string;
+  roleSlug: string;
+  status: string;
+  /**
+   * The person's first live role, kept because a few screens show one label -
+   * the ledger's "Recorded By" line, a directory row. The truth is
+   * `assignments`: several roles may be held, and all of them are merged.
+   */
+  roleId: string | null;
+  /** Every role appointment this person holds, live and lapsed. */
+  assignments: AccessAssignment[];
+  overrides: Override[];
+  heads: ModuleHead[];
+};
+/**
+ * Whether one role appointment grants anything right now.
+ *
+ * Two ways an appointment stops counting: it was revoked, or its term ran out.
+ * A term is written as a plain day (`2027-01-31`), and the office is held for the
+ * whole of its last day, so the comparison is on the day only - an appointment
+ * ending today still counts until midnight.
+ */
+export function assignmentIsLive(
+  assignment: Pick<AccessAssignment, "status" | "expiresAt">,
+  today: string = new Date().toISOString().slice(0, 10),
+): boolean {
+  const status = (assignment.status ?? "").trim().toLowerCase();
+  if (status !== "active") return false;
+  const ends = (assignment.expiresAt ?? "").trim();
+  if (!ends) return true;
+  return ends.slice(0, 10) >= today.slice(0, 10);
+}
+
+/**
+ * The scopes an appointment can be filed under.
+ *
+ * `church` is the only scope that grants anything today: the office is lived
+ * inside one church and every grant it carries is read against that church's own
+ * modules. `organization` records a person who serves the organization itself - a
+ * district officer, a convention committee member. It is kept and shown so the
+ * office is on the record, and it deliberately grants nothing inside a church's
+ * tenant, because a church's records are not the organization's to hand out. An
+ * organizational office that needs to reach inside a church goes through the
+ * governance screen's agreement, which is visible and revocable - never through a
+ * quiet widening of this column.
+ */
+export const assignmentScopes = ["church", "organization"] as const;
+export type AssignmentScope = (typeof assignmentScopes)[number];
+
+/**
+ * Whether an appointment grants permissions inside this church.
+ *
+ * Deny by default: a scope that was misspelled - "org", "Org Wide" - or invented
+ * later is recorded on the row but grants nothing, rather than being read as a
+ * normal church appointment. A row written before scopes existed reads as
+ * `church`, which is what every one of them meant.
+ */
+export function assignmentGrantsHere(
+  assignment: Pick<AccessAssignment, "scope">,
+): boolean {
+  const scope = (assignment.scope ?? "").trim().toLowerCase();
+  if (!scope) return true;
+  return scope === "church";
+}
+
+/** The appointments that count right now, whatever order they were filed in. */
+export function liveAssignments(
+  person: Pick<AccessPerson, "assignments">,
+  today?: string,
+): AccessAssignment[] {
+  return person.assignments.filter((assignment) => assignmentIsLive(assignment, today));
+}
+
+/**
+ * The appointments that count right now *and* grant inside this church.
+ *
+ * Kept apart from `liveAssignments` on purpose. The screen lists every live
+ * appointment so a term-limited or organizational office stays visible, and it
+ * round-trips that list when it saves - so filtering the display list would delete
+ * the office. Permissions, by contrast, are read from this narrower list.
+ */
+export function grantingAssignments(
+  person: Pick<AccessPerson, "assignments">,
+  today?: string,
+): AccessAssignment[] {
+  return liveAssignments(person, today).filter((assignment) => assignmentGrantsHere(assignment));
+}
+
+/**
+ * The grants a person actually holds: every live role merged into one list.
+ *
+ * This is the heart of multi-role access. A person with Treasurer, Youth Leader and
+ * Worship Leader receives the union of the three - never the last one assigned,
+ * and never an intersection. Roles are looked up by id; a role that is not in the
+ * list belongs to a sister church and is resolved separately, because its grants
+ * are filed under the church that owns it.
+ *
+ * Module appointments are added on top, then the person's own exceptions are
+ * applied by `resolveAccess`, which stays the only place an override can win.
+ */
+export function mergedRoleGrants(
+  person: Pick<AccessPerson, "assignments">,
+  roles: readonly AccessRole[],
+  today?: string,
+): { grants: Grant[]; missingRoleIds: string[] } {
+  const grants: Grant[] = [];
+  // A union, not a list with repeats: two roles may both grant membership read,
+  // and the merged answer should say so once.
+  const seen = new Set<string>();
+  const missingRoleIds: string[] = [];
+  for (const assignment of grantingAssignments(person, today)) {
+    const role = roles.find((row) => row.id === assignment.roleId);
+    if (!role) {
+      if (!missingRoleIds.includes(assignment.roleId)) missingRoleIds.push(assignment.roleId);
+      continue;
+    }
+    for (const grant of role.grants) {
+      const key = `${grant.resource}:${grant.action}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      grants.push(grant);
+    }
+  }
+  return { grants, missingRoleIds };
+}
+
+/** "Treasurer, Youth Leader and Worship Leader" - the roles a person holds now. */
+export function roleNamesLabel(names: readonly string[]): string {
+  const clean = names.map((name) => name.trim()).filter(Boolean);
+  if (!clean.length) return "No role";
+  if (clean.length === 1) return clean[0] ?? "No role";
+  return `${clean.slice(0, -1).join(", ")} and ${clean[clean.length - 1]}`;
+}
+
+/** The role names a person holds right now, in the order they were filed. */
+export function liveRoleNames(
+  person: Pick<AccessPerson, "assignments">,
+  roles: readonly AccessRole[],
+  today?: string,
+): string[] {
+  return grantingAssignments(person, today)
+    .map((assignment) => roles.find((role) => role.id === assignment.roleId)?.name)
+    .filter((name): name is string => Boolean(name));
+}
+
 export type AccessWorkspace = { churchId: string; roles: AccessRole[]; people: AccessPerson[]; resources?: AccessResource[] };
 
 /**
@@ -320,8 +488,11 @@ function canManageUsers(
   person: AccessPerson,
   roles: AccessRole[],
   enabledModules?: string[],
+  today?: string,
 ): boolean {
-  const grants: Grant[] = [...(roles.find((role) => role.id === person.roleId)?.grants ?? [])];
+  // Every live role counts, not just the first: a treasurer who was also given the
+  // church administrator role can manage users through either one.
+  const grants: Grant[] = [...mergedRoleGrants(person, roles, today).grants];
   for (const head of person.heads) {
     for (const action of HEAD_ACTIONS) grants.push({ resource: head.resource, action });
     if (head.canDelegate) grants.push({ resource: head.resource, action: "delegate" });
@@ -370,4 +541,18 @@ export function portalChangeRefusal(params: {
 }
 
 export const saveRoleSchema = z.object({ id: z.string().optional(), name: z.string().trim().min(1).max(80), description: z.string().max(500), grants: z.array(grantSchema).max(300) });
-export const savePersonAccessSchema = z.object({ roleId: z.string().nullable(), overrides: z.array(overrideSchema).max(300), heads: z.array(z.object({ resource: z.string().refine(v => permissionResources.some(r => r.id === v)), title: z.string().trim().min(1).max(80), canDelegate: z.boolean() })).max(40), reason: z.string().trim().min(3).max(500) });
+/** One role being handed to a person, with an optional term. */
+export const assignmentInputSchema = z.object({
+  roleId: z.string().min(1),
+  // A plain day, or nothing for an office held until it is taken away.
+  expiresAt: z.string().trim().max(10).nullable().optional(),
+});
+export const savePersonAccessSchema = z.object({
+  /** Every role this person should hold. Several may be held at once. */
+  roles: z.array(assignmentInputSchema).max(20).optional(),
+  /** Older single-role shape, still accepted so an existing screen keeps working. */
+  roleId: z.string().nullable().optional(),
+  overrides: z.array(overrideSchema).max(300),
+  heads: z.array(z.object({ resource: z.string().refine(v => permissionResources.some(r => r.id === v)), title: z.string().trim().min(1).max(80), canDelegate: z.boolean() })).max(40),
+  reason: z.string().trim().min(3).max(500),
+});

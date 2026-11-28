@@ -49,10 +49,16 @@ const memberRole: AccessRole = {
 };
 
 function person(over: Partial<AccessPerson> & { id: string; fullName: string }): AccessPerson {
+  // One appointment is filed for the role the fixture asks for, so a test that
+  // gives somebody the administrator role really holds it under multi-role rules.
+  const roleId = over.roleId === undefined ? MEMBER_ROLE_ID : over.roleId;
   return {
     roleSlug: "member",
     status: "active",
-    roleId: MEMBER_ROLE_ID,
+    roleId,
+    assignments: roleId
+      ? [{ id: `as_${over.id}`, roleId, status: "active", assignedAt: "", expiresAt: null, assignedBy: "", scope: "church" }]
+      : [],
     overrides: [],
     heads: [],
     ...over,

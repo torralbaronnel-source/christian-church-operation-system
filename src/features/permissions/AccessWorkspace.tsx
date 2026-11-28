@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Check, KeyRound, MoreHorizontal, Plus, RotateCcw, ShieldCheck, Save, Trash2, UserRound, UsersRound } from "lucide-react";
+import { Ban, Check, KeyRound, MoreHorizontal, Plus, RotateCcw, ShieldCheck, Save, Trash2, UserRound, UsersRound, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AccessSkeleton } from "@/components/portal-skeletons";
 import { useLoadingGate } from "@/lib/use-loading-gate";
@@ -39,6 +39,9 @@ import {
   resolveAccess,
   roleCoverage,
   roleIsOwnedBy,
+  liveAssignments,
+  mergedRoleGrants,
+  roleNamesLabel,
   type AccessPerson,
   type AccessResource,
   type AccessRole,
@@ -465,6 +468,9 @@ function OverrideToggle({
   );
 }
 
+/** One role being edited on a person, with the day its term ends (or nothing). */
+type DraftRole = { roleId: string; expiresAt: string | null };
+
 function PersonEditor({
   person,
   data,
@@ -475,13 +481,19 @@ function PersonEditor({
   data: Workspace;
   onRefresh: () => Promise<void>;
   onSave: (values: {
-    roleId: string | null;
+    roles: DraftRole[];
     overrides: Override[];
     heads: ModuleHead[];
     reason: string;
   }) => Promise<void>;
 }) {
-  const [roleId, setRoleId] = useState(person.roleId);
+  // Every live appointment becomes one editable row, so a person who is really a
+  // treasurer and a youth leader is shown as both instead of being squeezed into
+  // one "base role" with the rest hand-ticked as exceptions.
+  const [roles, setRoles] = useState<DraftRole[]>(() =>
+    liveAssignments(person).map((row) => ({ roleId: row.roleId, expiresAt: row.expiresAt })),
+  );
+  const [addingRole, setAddingRole] = useState("");
   const [overrides, setOverrides] = useState(person.overrides);
   const [heads, setHeads] = useState(person.heads);
   const [reason, setReason] = useState("");
@@ -489,7 +501,22 @@ function PersonEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [view, setView] = useState("permissions");
-  const role = data.roles.find((row) => row.id === roleId);
+  // What the chosen roles allow together, before any individual exception. This is
+  // the merged view the whole feature is about: the sum of every role held.
+  const chosenGrants: Grant[] = mergedRoleGrants(
+    {
+      assignments: roles.map((row, index) => ({
+        id: `draft-${index}`,
+        roleId: row.roleId,
+        status: "active",
+        assignedAt: "",
+        expiresAt: row.expiresAt,
+        assignedBy: "",
+        scope: "church",
+      })),
+    },
+    data.roles,
+  ).grants;
   const visible = resourceOptions(data.resources ?? []).filter((resource) =>
     resource.name.toLowerCase().includes(filter.toLowerCase()),
   );
@@ -501,7 +528,7 @@ function PersonEditor({
         setBusy(true);
         setError("");
         try {
-          await onSave({ roleId, overrides, heads, reason });
+          await onSave({ roles, overrides, heads, reason });
         } catch (err) {
           setError(err instanceof Error ? err.message : "Save failed");
         } finally {
@@ -514,26 +541,96 @@ function PersonEditor({
         description="Role defaults, individual exceptions and ministry appointments."
       />
       <div className="min-h-0 space-y-4 overflow-y-auto p-4">
-        <label className="block space-y-1 text-xs">
-          Base role
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="text-xs font-semibold">Roles</span>
+            <span className="text-[10px] text-muted-foreground">
+              {roles.length
+                ? roleNamesLabel(
+                    roles.map(
+                      (row) =>
+                        data.roles.find((role) => role.id === row.roleId)?.name ??
+                        "a role from another church",
+                    ),
+                  )
+                : "No role yet"}
+            </span>
+          </div>
+          <p className="text-[10px] text-muted-foreground">
+            Give every office the person actually holds. What they may do is the sum of
+            all of them; taking one away removes only what that one gave.
+          </p>
+          {roles.map((row, index) => {
+            const label =
+              data.roles.find((role) => role.id === row.roleId)?.name ??
+              "A role from another church";
+            return (
+              <div
+                key={row.roleId}
+                className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5"
+              >
+                <span className="min-w-0 flex-1 truncate text-xs">{label}</span>
+                <Input
+                  type="date"
+                  aria-label={`${label} ends on`}
+                  title="Leave empty for an office held until it is taken away"
+                  className="h-7 w-36 text-xs"
+                  value={row.expiresAt ?? ""}
+                  onChange={(event) =>
+                    setRoles((previous) =>
+                      previous.map((item, position) =>
+                        position === index
+                          ? { ...item, expiresAt: event.target.value || null }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Remove ${label}`}
+                  onClick={() => setRoles((previous) => previous.filter((_, position) => position !== index))}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+            );
+          })}
           <Select
-            value={roleId ?? "none"}
-            onValueChange={(value) => setRoleId(value === "none" ? null : value)}
+            value={addingRole}
+            onValueChange={(value) => {
+              if (!value) return;
+              setRoles((previous) =>
+                previous.some((row) => row.roleId === value)
+                  ? previous
+                  : [...previous, { roleId: value, expiresAt: null }],
+              );
+              setAddingRole("");
+            }}
           >
-            <SelectTrigger aria-label="Base role">
-              <SelectValue />
+            <SelectTrigger aria-label="Add a role">
+              <SelectValue placeholder="Add a role…" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="none">No base role</SelectItem>
-              {data.roles.map((row) => (
-                <SelectItem key={row.id} value={row.id}>
-                  {row.name}
-                  {roleIsOwnedBy(row, data.churchId) ? "" : ` · ${row.churchName ?? "a sister church"}`}
-                </SelectItem>
-              ))}
+              {data.roles
+                .filter((row) => !roles.some((chosen) => chosen.roleId === row.id))
+                .map((row) => (
+                  <SelectItem key={row.id} value={row.id}>
+                    {row.name}
+                    {roleIsOwnedBy(row, data.churchId) ? "" : ` · ${row.churchName ?? "a sister church"}`}
+                  </SelectItem>
+                ))}
             </SelectContent>
           </Select>
-        </label>
+          {roles.some((row) => row.expiresAt && row.expiresAt.slice(0, 10) < new Date().toISOString().slice(0, 10)) && (
+            <p className="text-[10px] text-destructive">
+              A role whose end date has passed grants nothing until the date is moved or
+              the end date cleared.
+            </p>
+          )}
+        </div>
         <Tabs value={view} onValueChange={setView}>
           <TabsList>
             <TabsTrigger value="permissions">Micro permissions</TabsTrigger>
@@ -592,7 +689,7 @@ function PersonEditor({
                           (row) => row.resource === resource.id && row.action === action,
                         );
                         const effective = resolveAccess(
-                          role?.grants ?? [],
+                          chosenGrants,
                           overrides,
                           resource.id,
                           action,
@@ -894,12 +991,24 @@ export function AccessWorkspace({
   const selected = personId ? data.people.find((row) => row.id === personId) : undefined;
   const roleName = (id: string | null) =>
     data.roles.find((row) => row.id === id)?.name ?? "No base role";
+  /**
+   * The roles a person holds right now, in plain words.
+   *
+   * A person may hold several at once, so this reads the live appointments rather
+   * than one column: a treasurer who is also a youth leader reads as both.
+   */
+  const personRoles = (person: AccessPerson) => {
+    const names = liveAssignments(person).map(
+      (row) => data.roles.find((role) => role.id === row.roleId)?.name ?? "a role from another church",
+    );
+    return names.length ? roleNamesLabel(names) : "No role";
+  };
   // Search runs in the browser: the workspace already holds the whole church's
   // people with access, which is a handful, not a member roll of thousands.
   const peopleNeedle = peopleFilter.trim().toLowerCase();
   const filteredPeople = peopleNeedle
     ? data.people.filter((person) =>
-        `${person.fullName} ${roleName(person.roleId)} ${person.status}`
+        `${person.fullName} ${personRoles(person)} ${person.status}`
           .toLowerCase()
           .includes(peopleNeedle),
       )
@@ -940,7 +1049,7 @@ export function AccessWorkspace({
             <div>
               <h3 className="text-sm font-semibold">Individual access</h3>
               <p className="text-xs text-muted-foreground">
-                {roleName(selected.roleId)} · {selected.overrides.length} exceptions ·{" "}
+                {personRoles(selected)} · {selected.overrides.length} exceptions ·{" "}
                 {selected.heads.length} appointments
               </p>
             </div>
@@ -962,7 +1071,9 @@ export function AccessWorkspace({
           </div>
           {data.roles.length ? (
             data.roles.map((role) => {
-              const holders = data.people.filter((person) => person.roleId === role.id).length;
+              const holders = data.people.filter((person) =>
+                liveAssignments(person).some((row) => row.roleId === role.id),
+              ).length;
               const coverage = roleCoverage(role, resourceOptions(data.resources ?? []));
               const owned = roleIsOwnedBy(role, data.churchId);
               return (
@@ -1065,7 +1176,7 @@ export function AccessWorkspace({
                   <div className="min-w-0">
                     <h3 className="truncate text-sm font-semibold">{person.fullName}</h3>
                     <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <span>{roleName(person.roleId)}</span>
+                      <span>{personRoles(person)}</span>
                       {person.overrides.length > 0 && (
                         <span className="rounded-full border border-border bg-muted/50 px-1.5 py-0.5 text-[10px]">
                           {person.overrides.length} exceptions
