@@ -1,6 +1,8 @@
 import { z } from "zod";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { KeyRound, ShieldCheck, Users } from "lucide-react";
 import { PageHeader } from "@/components/AppShell";
+import { MobileSectionNav, mobileSectionNavItemClass } from "@/components/MobileSectionNav";
 import { useActiveChurch } from "@/lib/active-church";
 import { AccessWorkspace } from "@/features/permissions/AccessWorkspace";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -26,6 +28,12 @@ const headings = {
     subtitle: "Granular capability breakdown and system module access matrix.",
   },
 } as const;
+
+const mobileSections = [
+  { id: "users", label: "Users", icon: Users },
+  { id: "roles", label: "Roles", icon: ShieldCheck },
+  { id: "permissions", label: "Permissions", icon: KeyRound },
+] as const;
 
 export const Route = createFileRoute("/users-roles")({
   validateSearch: searchSchema,
@@ -65,6 +73,22 @@ function Page() {
           </Select>
         )}
       </PageHeader>
+      <MobileSectionNav label="User management sections" activeId={tab}>
+        {mobileSections.map((entry) => (
+          <Link
+            key={entry.id}
+            to="/users-roles"
+            search={(previous) => ({ ...previous, tab: entry.id === "users" ? undefined : entry.id })}
+            resetScroll={false}
+            activeOptions={{ exact: true, includeSearch: true }}
+            aria-current={tab === entry.id ? "page" : "false"}
+            className={mobileSectionNavItemClass(tab === entry.id)}
+          >
+            <entry.icon className="h-4 w-4 shrink-0" />
+            {entry.label}
+          </Link>
+        ))}
+      </MobileSectionNav>
       {loading ? (
         <p className="text-xs text-muted-foreground">Loading churches…</p>
       ) : churchId ? (

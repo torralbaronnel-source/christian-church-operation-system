@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
 import {
@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { EmptyModule, PageHeader } from "@/components/AppShell";
+import { MobileSectionNav, mobileSectionNavItemClass } from "@/components/MobileSectionNav";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -51,6 +52,7 @@ import {
   setPrayerApprovalFn,
   submitPrayerRequestFn,
 } from "@/features/prayer/prayer.functions";
+import { prayerSections } from "@/lib/section-nav";
 
 const searchSchema = z.object({ tab: z.enum(prayerTabs).optional() });
 
@@ -148,6 +150,23 @@ function Page() {
         title="Prayer Requests"
         subtitle="Three walls, one church. A need sent to the pastors never appears on the public wall."
       />
+
+      <MobileSectionNav label="Prayer request sections" activeId={tab}>
+        {prayerSections.map((entry) => (
+          <Link
+            key={entry.id}
+            to="/prayer"
+            search={(previous) => ({ ...previous, tab: entry.id === "public" ? undefined : entry.id })}
+            resetScroll={false}
+            activeOptions={{ exact: true, includeSearch: true }}
+            aria-current={tab === entry.id ? "page" : "false"}
+            className={mobileSectionNavItemClass(tab === entry.id)}
+          >
+            <entry.icon className="h-4 w-4 shrink-0" />
+            {entry.label}
+          </Link>
+        ))}
+      </MobileSectionNav>
 
       {/* The three walls are picked from the side bar, so this row only carries
           the wall's own name and the actions that belong to it. */}

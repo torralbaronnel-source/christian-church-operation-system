@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Check, Loader2, Lock, Upload } from "lucide-react";
-import { PageHeader } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -127,8 +126,6 @@ export function BrandingWorkspace({ tab }: { tab: BrandingSectionId }) {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Church branding" subtitle="Configure your church's logo, colours and portal appearance." />
-
       {!canEdit && (
         <div className="rounded-md border border-border bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground">
           Viewing in read-only mode. Changing your church's name, logos or appearance needs church branding or settings

@@ -1,8 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { z } from "zod";
 import { PageHeader } from "@/components/AppShell";
+import { MobileSectionNav, mobileSectionNavItemClass } from "@/components/MobileSectionNav";
 import { LandingPageWorkspace } from "@/features/landing-page/LandingPageWorkspace";
-import { landingPageSectionIds } from "@/lib/section-nav";
+import { landingPageSectionIds, landingPageSections } from "@/lib/section-nav";
 
 // The six parts of the page are picked from the side bar, so the open one is
 // kept in the address: a section can be linked to and survives a refresh.
@@ -34,6 +35,22 @@ function LandingPageRoute() {
         title="Landing Page"
         subtitle="The public website anyone sees when they open your church's address. Only what you publish here is shown."
       />
+      <MobileSectionNav label="Landing page sections" activeId={tab}>
+        {landingPageSections.map((entry) => (
+          <Link
+            key={entry.id}
+            to="/landing-page"
+            search={(previous) => ({ ...previous, tab: entry.id === "hero" ? undefined : entry.id })}
+            resetScroll={false}
+            activeOptions={{ exact: true, includeSearch: true }}
+            aria-current={tab === entry.id ? "page" : "false"}
+            className={mobileSectionNavItemClass(tab === entry.id)}
+          >
+            <entry.icon className="h-4 w-4 shrink-0" />
+            {entry.label}
+          </Link>
+        ))}
+      </MobileSectionNav>
       <LandingPageWorkspace tab={tab} />
     </>
   );
